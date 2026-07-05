@@ -184,6 +184,8 @@ struct RsvRunStats {
 	int gaps_detected = 0;
 	int gap_frames_total = 0;
 	int silence_gap_chunks = 0;
+	int audio_chunks_noise_replaced = 0;
+	int midgop_keyframe_truncations = 0;
 	int min_frames = numeric_limits<int>::max();
 	int max_frames = 0;
 
@@ -212,11 +214,41 @@ AVCodecContext* createHevcValidationContext(const Codec& codec) {
 		avcodec_free_context(&ctx);
 		return nullptr;
 	}
+	// Strict mode: report bitstream damage instead of concealing it, so GOPs that
+	// would decode to visual garbage get dropped/frozen instead of glitching.
+	ctx->err_recognition = AV_EF_CRCCHECK | AV_EF_BITSTREAM | AV_EF_BUFFER | AV_EF_EXPLODE;
 	if (avcodec_open2(ctx, av_codec, nullptr) < 0) {
 		avcodec_free_context(&ctx);
 		return nullptr;
 	}
 	return ctx;
+}
+
+// Foreign compressed data played as PCM is loud white noise. Real 48 kHz PCM is
+// strongly correlated sample-to-sample; random bytes are not. s16be assumed.
+bool audioLooksLikePcmS16be(const uchar* data, size_t len) {
+	if (!data || len < 4096) return true;  // too little data to judge
+	size_t n = min(len, to_size_t(262144));
+	int64_t sum_abs = 0, sum_delta = 0;
+	size_t count = 0;
+	int prev = 0;
+	bool first = true;
+	for (size_t i = 0; i + 1 < n; i += 2) {
+		int s = (short)((data[i] << 8) | data[i + 1]);
+		sum_abs += s < 0 ? -s : s;
+		if (!first) {
+			int d = s - prev;
+			sum_delta += d < 0 ? -d : d;
+		}
+		prev = s;
+		first = false;
+		count++;
+	}
+	if (count < 128) return true;
+	double mean_abs = (double)sum_abs / count;
+	if (mean_abs < 12000.0) return true;  // real audio rarely sustains this level; random bytes average ~16384
+	double mean_delta = (double)sum_delta / (double)(count - 1);
+	return mean_delta < 1.0 * mean_abs;   // random data: ~1.33; even harsh real audio stays below 1.0
 }
 
 HevcDecoderValidationResult validateHevcGopWithDecoder(AVCodecContext* ctx, AVFrame* frame,
@@ -905,6 +937,26 @@ void Mp4::repairRsvBen(const string& filename) {
 		return false;
 	};
 
+	auto pushSilenceChunks = [&](int per_track_target) -> bool {
+		if (per_track_target <= 0) return false;
+		if (!findSilenceDonor((off_t)per_track_target * max(1, num_audio_tracks))) return false;
+		off_t per_track = min<off_t>(per_track_target, silence_donor_len / max(1, num_audio_tracks));
+		per_track -= per_track % audio_sample_size;
+		if (per_track <= 0) return false;
+		pushAudioChunks(silence_donor_off, (int)per_track);
+		return true;
+	};
+
+	// Returns true if the audio chunk bytes at a_start look like real PCM. Only
+	// meaningful when the chunk lies inside the current read buffer and the format
+	// is 16-bit; anything else gets the benefit of the doubt.
+	auto audioChunkPlausible = [&](off_t a_start, int total_size, const uchar* buf, size_t buf_len, off_t buf_base) -> bool {
+		if (g_rsv_no_fill || audio_sample_size > 4) return true;
+		off_t rel = a_start - buf_base;
+		if (rel < 0 || to_size_t(rel) + to_size_t(total_size) > buf_len) return true;
+		return audioLooksLikePcmS16be(buf + rel, total_size);
+	};
+
 	// Buffer for reading
 	const size_t buf_size = 128 * 1024 * 1024;  // 128MB buffer (GOPs can be 25MB+ at high bitrates)
 	vector<uchar> buffer(buf_size);
@@ -1027,14 +1079,9 @@ void Mp4::repairRsvBen(const string& filename) {
 				bool silence_added = false;
 				if (mid_stream && !g_rsv_no_fill && audio_track_idx >= 0 && audio_samples_per_video_sample > 0) {
 					off_t need_per_track = to_int64(gap_frames) * audio_samples_per_video_sample * audio_sample_size;
-					if (findSilenceDonor(need_per_track * max(1, num_audio_tracks))) {
-						off_t per_track = min(need_per_track, silence_donor_len / max(1, num_audio_tracks));
-						per_track -= per_track % audio_sample_size;
-						if (per_track > 0) {
-							pushAudioChunks(silence_donor_off, (int)per_track);
-							run_stats.silence_gap_chunks++;
-							silence_added = true;
-						}
+					if (pushSilenceChunks((int)min<off_t>(need_per_track, 1 << 30))) {
+						run_stats.silence_gap_chunks++;
+						silence_added = true;
 					}
 				}
 				damage_events.push_back({"gap_destroyed_gops", gop_count, pos, (int64_t)gap_frames, tc_last_counter + tc_step, silence_added});
@@ -1250,8 +1297,14 @@ void Mp4::repairRsvBen(const string& filename) {
 				freezeVideoGap(expected_frames_this_gop);
 				bool audio_added = false;
 				if (audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size) {
-					pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
-					run_stats.gops_video_dead_audio_saved++;
+					if (!audioChunkPlausible(audio_start, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)
+							&& pushSilenceChunks(audio_chunk_size_per_track_this_gop)) {
+						run_stats.audio_chunks_noise_replaced++;
+						logg(W, "GOP ", gop_count, ": rescued audio looks like foreign data, using silence instead\n");
+					} else {
+						pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
+						run_stats.gops_video_dead_audio_saved++;
+					}
 					total_audio_chunks++;
 					audio_added = true;
 				}
@@ -1309,8 +1362,14 @@ void Mp4::repairRsvBen(const string& filename) {
 			bool audio_available = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
 			bool audio_added = false;
 			if (audio_available && !g_rsv_no_fill && !tracks_[video_track_idx].times_.empty()) {
-				pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
-				run_stats.gops_video_dead_audio_saved++;
+				if (!audioChunkPlausible(audio_start, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)
+						&& pushSilenceChunks(audio_chunk_size_per_track_this_gop)) {
+					run_stats.audio_chunks_noise_replaced++;
+					logg(W, "GOP ", gop_count, ": rescued audio looks like foreign data, using silence instead\n");
+				} else {
+					pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
+					run_stats.gops_video_dead_audio_saved++;
+				}
 				total_audio_chunks++;
 				audio_added = true;
 			}
@@ -1345,6 +1404,14 @@ void Mp4::repairRsvBen(const string& filename) {
 			KeyframeGuess keyframe_guess = KeyframeGuess::Unknown;
 			if (frame_ptr) {
 				keyframe_guess = is_hevc ? guessHevcKeyframe(frame_ptr, frame_sz) : guessAvcKeyframe(frame_ptr, frame_sz);
+			}
+			// Sony fixed-GOP streams only put IRAP/IDR at the GOP start; a keyframe in
+			// the middle means a foreign fragment was spliced in by an overwrite.
+			if (f > 0 && keyframe_guess == KeyframeGuess::Yes && !g_rsv_no_fill) {
+				run_stats.suspicious_gops++;
+				run_stats.midgop_keyframe_truncations++;
+				logg(W, "GOP ", gop_count, ": unexpected keyframe at sample ", f, " (foreign splice suspected), truncating GOP here\n");
+				break;
 			}
 			bool is_keyframe = (f == 0) || (keyframe_guess == KeyframeGuess::Yes);
 
@@ -1397,7 +1464,24 @@ void Mp4::repairRsvBen(const string& filename) {
 		logg(V, "GOP ", gop_count, ": ", frames_in_gop, " video frames, audio at ", audio_start, "\n");
 		bool has_full_audio_chunk = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
 		if (has_full_audio_chunk) {
-			pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
+			off_t a_push = audio_start;
+			if (assume_audio_tail && !g_rsv_no_fill
+					&& video_end > video_start
+					&& video_end + total_audio_chunk_size_this_gop <= file_size
+					&& audioChunkPlausible(video_end, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)) {
+				// Finalized MP4s have zero padding + moov after the media data, so the
+				// file-end guess would grab those bytes; the real tail audio sits right
+				// after the last video frame.
+				a_push = video_end;
+				logg(V, "GOP ", gop_count, ": tail audio taken right after last video frame at ", fmtOff(video_end), "\n");
+			}
+			if (!audioChunkPlausible(a_push, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)
+					&& pushSilenceChunks(audio_chunk_size_per_track_this_gop)) {
+				run_stats.audio_chunks_noise_replaced++;
+				logg(W, "GOP ", gop_count, ": audio bytes look like foreign/compressed data, replaced with silence\n");
+			} else {
+				pushAudioChunks(a_push, audio_chunk_size_per_track_this_gop);
+			}
 			total_audio_chunks++;
 			pos = audio_start + total_audio_chunk_size_this_gop;
 		} else {
@@ -1465,6 +1549,8 @@ void Mp4::repairRsvBen(const string& filename) {
 	logg(I, "  Foreign rtmd blocks rejected by timecode: ", run_stats.phantom_blocks_rejected, "\n");
 	logg(I, "  Timecode gaps detected: ", run_stats.gaps_detected, " (", run_stats.gap_frames_total, " frames)\n");
 	logg(I, "  Silent audio chunks inserted for gaps: ", run_stats.silence_gap_chunks, "\n");
+	logg(I, "  Audio chunks replaced by silence (noise): ", run_stats.audio_chunks_noise_replaced, "\n");
+	logg(I, "  GOPs truncated at unexpected keyframe: ", run_stats.midgop_keyframe_truncations, "\n");
 
 	if (hevc_validation_frame) av_frame_free(&hevc_validation_frame);
 	if (hevc_validation_ctx) avcodec_free_context(&hevc_validation_ctx);
@@ -1521,7 +1607,9 @@ void Mp4::repairRsvBen(const string& filename) {
 				<< ", \"timecode_gaps\": " << run_stats.gaps_detected
 				<< ", \"gap_frames_total\": " << run_stats.gap_frames_total
 				<< ", \"gops_dropped_by_decoder\": " << run_stats.gops_dropped_by_decoder
-				<< ", \"gops_truncated\": " << run_stats.gops_truncated_for_stability << " },\n";
+				<< ", \"gops_truncated\": " << run_stats.gops_truncated_for_stability
+				<< ", \"audio_noise_replaced\": " << run_stats.audio_chunks_noise_replaced
+				<< ", \"midgop_keyframe_truncations\": " << run_stats.midgop_keyframe_truncations << " },\n";
 			rep << "  \"damage_events\": [";
 			for (size_t i = 0; i < damage_events.size(); ++i) {
 				auto& e = damage_events[i];
