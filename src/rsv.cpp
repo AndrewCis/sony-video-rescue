@@ -2,6 +2,9 @@
 #include "mp4.h"
 #include "common.h"
 #include "avc1/nal.h"
+#include "avc1/nal-slice.h"
+#include "avc1/sps-info.h"
+#include "avc1/avc-config.h"
 #include "hvc1/nal.h"
 #include "hvc1/nal-slice.h"
 
@@ -60,7 +63,7 @@ struct RtmdCandidate {
 };
 
 
-struct HevcSampleAnalysis {
+struct VideoSampleAnalysis {
 	uint valid_bytes = 0;
 	int nal_count = 0;
 	int slice_count = 0;
@@ -73,8 +76,8 @@ struct HevcSampleAnalysis {
 	bool parse_ok = false;
 };
 
-HevcSampleAnalysis analyzeHevcSample(const uchar* data, size_t len) {
-	HevcSampleAnalysis a;
+VideoSampleAnalysis analyzeHevcSample(const uchar* data, size_t len) {
+	VideoSampleAnalysis a;
 	if (!data || len < 6) return a;
 
 	size_t off = 0;
@@ -104,6 +107,49 @@ HevcSampleAnalysis analyzeHevcSample(const uchar* data, size_t len) {
 
 	if (a.valid_bytes < len) a.has_invalid_tail = a.has_invalid_tail || (a.valid_bytes > 0);
 	a.parse_ok = a.slice_count > 0 && a.first_slice_count == 1;
+	return a;
+}
+
+// H.264 counterpart of analyzeHevcSample. Needs the reference SPS to decode slice
+// headers; without it the slice-level checks degrade gracefully to a NAL walk.
+VideoSampleAnalysis analyzeAvcSample(const uchar* data, size_t len, const SpsInfo* sps) {
+	VideoSampleAnalysis a;
+	if (!data || len < 5) return a;
+
+	SliceInfo prev_slice;
+	bool have_prev = false;
+	size_t off = 0;
+	while (off + 5 <= len) {
+		NalInfo nal(data + off, len - off);
+		if (!nal.is_ok || nal.length_ == 0) {
+			a.has_invalid_tail = (a.valid_bytes > 0 && off < len);
+			break;
+		}
+		a.nal_count++;
+		a.valid_bytes = off + nal.length_;
+		if (nal.nal_type_ == NAL_AUD) a.has_aud = true;
+		if (nal.nal_type_ == NAL_SLICE || nal.nal_type_ == NAL_IDR_SLICE) {
+			a.slice_count++;
+			if (a.first_vcl_type < 0) a.first_vcl_type = nal.nal_type_;
+			else if (a.first_vcl_type != nal.nal_type_) a.mixed_vcl_types = true;
+			if (nal.nal_type_ == NAL_IDR_SLICE) a.keyframe = true;
+			if (sps && sps->is_ok) {
+				SliceInfo slice(nal, *sps);
+				if (!slice.is_ok) {
+					a.has_invalid_tail = true;
+					break;
+				}
+				if (!have_prev || slice.isInNewFrame(prev_slice)) a.first_slice_count++;
+				prev_slice = slice;
+				have_prev = true;
+			}
+		}
+		off += nal.length_;
+	}
+
+	if (a.valid_bytes < len) a.has_invalid_tail = a.has_invalid_tail || (a.valid_bytes > 0);
+	bool slice_headers_checked = sps && sps->is_ok;
+	a.parse_ok = a.slice_count > 0 && (!slice_headers_checked || a.first_slice_count == 1);
 	return a;
 }
 
@@ -570,7 +616,8 @@ void Mp4::repairRsvBen(const string& filename) {
 	AVFrame* hevc_validation_frame = nullptr;
 	int decoder_validation_attempts = 0;
 	int decoder_validation_successes = 0;
-	bool safe_start_locked = !is_hevc;
+	bool safe_start_locked = false;
+	const SpsInfo* avc_sps = nullptr;
 
 	if (video_track_idx >= 0) {
 		Track& video_track = tracks_[video_track_idx];
@@ -589,18 +636,21 @@ void Mp4::repairRsvBen(const string& filename) {
 		logg(V, "video timescale: ", video_timescale, ", duration per sample: ", video_duration_per_sample,
 			", source=", timing_source, "\n");
 		logg(V, "reference video: ", ref_video_keyframes.size(), " keyframes, ", ref_video_comp_offs.size(), " composition offsets\n");
-		if (is_hevc) {
-			hevc_validation_ctx = createHevcValidationContext(video_track.codec_);
-			if (hevc_validation_ctx) {
-				hevc_validation_frame = av_frame_alloc();
-				if (!hevc_validation_frame) {
-					avcodec_free_context(&hevc_validation_ctx);
-				} else {
-					logg(I, "HEVC decoder-guided GOP validation enabled\n");
-				}
+		if (!is_hevc && video_track.codec_.avc_config_) {
+			avc_sps = video_track.codec_.avc_config_->sps_info_;
+			if (avc_sps && avc_sps->is_ok)
+				logg(I, "H.264 slice-header validation enabled (SPS from reference)\n");
+		}
+		hevc_validation_ctx = createHevcValidationContext(video_track.codec_);
+		if (hevc_validation_ctx) {
+			hevc_validation_frame = av_frame_alloc();
+			if (!hevc_validation_frame) {
+				avcodec_free_context(&hevc_validation_ctx);
 			} else {
-				logg(W, "could not create HEVC validation decoder; continuing without decoder-guided GOP dropping\n");
+				logg(I, (is_hevc ? "HEVC" : "H.264"), " decoder-guided GOP validation enabled\n");
 			}
+		} else {
+			logg(W, "could not create validation decoder; continuing without decoder-guided GOP dropping\n");
 		}
 	}
 
@@ -695,7 +745,7 @@ void Mp4::repairRsvBen(const string& filename) {
 	logg(I, "derived parameters: fps=", fps, ", GOP duration=", gop_duration_sec, "s, audio chunk=", total_audio_chunk_size,
 		" bytes (", num_audio_tracks, " tracks, ", audio_samples_per_chunk, " audio samples per GOP per track)\n");
 
-	if (is_hevc && frames_per_gop > 0) learned_slice_hist_by_pos.resize(frames_per_gop);
+	if (frames_per_gop > 0) learned_slice_hist_by_pos.resize(frames_per_gop);
 
 	if (ref_gop_comp_offs.empty() && !ref_video_comp_offs.empty() && frames_per_gop > 0) {
 		vector<vector<int>> gop_patterns;
@@ -1130,15 +1180,17 @@ void Mp4::repairRsvBen(const string& filename) {
 
 		sanitizeFrameOffsets(frame_offsets, frame_sizes, audio_boundary);
 
-		vector<HevcSampleAnalysis> hevc_samples;
-		if (is_hevc && !frame_offsets.empty()) {
+		vector<VideoSampleAnalysis> hevc_samples;
+		if (!frame_offsets.empty()) {
 			hevc_samples.resize(frame_offsets.size());
 			for (size_t i = 0; i < frame_offsets.size(); ++i) {
 				off_t rel_off = frame_offsets[i] - video_start;
 				if (rel_off < 0 || to_size_t(rel_off) >= to_read) continue;
 				uint sample_size = frame_sizes[i];
 				if (to_size_t(rel_off) + sample_size > to_read) sample_size = to_read - to_size_t(rel_off);
-				hevc_samples[i] = analyzeHevcSample(buffer.data() + rel_off, sample_size);
+				hevc_samples[i] = is_hevc
+					? analyzeHevcSample(buffer.data() + rel_off, sample_size)
+					: analyzeAvcSample(buffer.data() + rel_off, sample_size, avc_sps);
 				if (hevc_samples[i].valid_bytes > 0 && hevc_samples[i].valid_bytes + 16 < sample_size) {
 					run_stats.samples_trimmed++;
 					frame_sizes[i] = hevc_samples[i].valid_bytes;
@@ -1224,7 +1276,7 @@ void Mp4::repairRsvBen(const string& filename) {
 		}
 
 		bool drop_gop_for_decoder = false;
-		if (is_hevc && hevc_validation_ctx && hevc_validation_frame && frames_in_gop > 0) {
+		if (hevc_validation_ctx && hevc_validation_frame && frames_in_gop > 0) {
 			decoder_validation_attempts++;
 			auto dec = validateHevcGopWithDecoder(hevc_validation_ctx, hevc_validation_frame, buffer.data(), video_start, frame_offsets, frame_sizes);
 			if (dec.available && !dec.ok) {
@@ -1332,7 +1384,7 @@ void Mp4::repairRsvBen(const string& filename) {
 			}
 		}
 
-		if (is_hevc && frames_in_gop == expected_frames_this_gop && !hevc_samples.empty()) {
+		if (frames_in_gop == expected_frames_this_gop && !hevc_samples.empty()) {
 			for (int f = 0; f < frames_in_gop && f < (int)hevc_samples.size() && f < (int)learned_slice_hist_by_pos.size(); ++f) {
 				if (hevc_samples[f].parse_ok && hevc_samples[f].slice_count > 0) {
 					learned_slice_hist_by_pos[f][hevc_samples[f].slice_count]++;
