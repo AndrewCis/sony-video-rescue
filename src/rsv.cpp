@@ -86,6 +86,8 @@ struct H265MiniParams {
 	bool separate_colour_plane = false;
 	bool output_flag_present = false;
 	int num_extra_slice_header_bits = 0;
+	bool dependent_slices = false;
+	int addr_bits = 0;  // width of slice_segment_address, for non-first slices
 };
 
 bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
@@ -114,8 +116,9 @@ bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
 	int chroma = readGolomb(pos, offset);
 	if (chroma < 0 || chroma > 3) return false;
 	if (chroma == 3) out.separate_colour_plane = readBits(1, pos, offset);
-	if (readGolomb(pos, offset) < 0) return false;  // pic_width_in_luma_samples
-	if (readGolomb(pos, offset) < 0) return false;  // pic_height_in_luma_samples
+	int width = readGolomb(pos, offset);   // pic_width_in_luma_samples
+	int height = readGolomb(pos, offset);  // pic_height_in_luma_samples
+	if (width <= 0 || height <= 0) return false;
 	if (readBits(1, pos, offset)) {                 // conformance_window_flag
 		for (int i = 0; i < 4; i++) readGolomb(pos, offset);
 	}
@@ -124,6 +127,25 @@ bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
 	int log2_minus4 = readGolomb(pos, offset);
 	if (log2_minus4 < 0 || log2_minus4 > 12) return false;
 	out.log2_max_poc_lsb = log2_minus4 + 4;
+
+	// Continue to the CTB size so we can skip slice_segment_address in non-first
+	// slice headers (needed to reach their POC field).
+	int ordering_present = readBits(1, pos, offset);  // sps_sub_layer_ordering_info_present_flag
+	int iters = ordering_present ? (max_sub_layers + 1) : 1;
+	for (int i = 0; i < iters; i++) {
+		readGolomb(pos, offset);  // sps_max_dec_pic_buffering_minus1
+		readGolomb(pos, offset);  // sps_max_num_reorder_pics
+		readGolomb(pos, offset);  // sps_max_latency_increase_plus1
+	}
+	int log2_min_cb = readGolomb(pos, offset);   // log2_min_luma_coding_block_size_minus3
+	int log2_diff = readGolomb(pos, offset);     // log2_diff_max_min_luma_coding_block_size
+	if (log2_min_cb >= 0 && log2_min_cb <= 3 && log2_diff >= 0 && log2_diff <= 4) {
+		int ctb = 1 << (log2_min_cb + 3 + log2_diff);
+		int64_t ctbs = (int64_t)((width + ctb - 1) / ctb) * ((height + ctb - 1) / ctb);
+		int bits = 0;
+		while ((1LL << bits) < ctbs) bits++;
+		if (bits > 0 && bits <= 24) out.addr_bits = bits;
+	}
 	return true;
 }
 
@@ -134,7 +156,7 @@ bool parseH265PpsMini(const uchar* data, int size, H265MiniParams& out) {
 	int offset = 0;
 	if (readGolomb(pos, offset) < 0) return false;  // pps_pic_parameter_set_id
 	if (readGolomb(pos, offset) < 0) return false;  // pps_seq_parameter_set_id
-	readBits(1, pos, offset);                       // dependent_slice_segments_enabled_flag
+	out.dependent_slices = readBits(1, pos, offset);  // dependent_slice_segments_enabled_flag
 	out.output_flag_present = readBits(1, pos, offset);
 	out.num_extra_slice_header_bits = readBits(3, pos, offset);
 	return true;
@@ -167,17 +189,22 @@ bool parseHvccParams(const uchar* extra, int size, H265MiniParams& out) {
 	return true;
 }
 
-// Reads slice_pic_order_cnt_lsb from the FIRST slice segment of an access unit.
-// Returns -1 when it cannot be determined.
-int hevcFirstSlicePocLsb(const uchar* rbsp, size_t len, int nal_type, const H265MiniParams& p) {
+// Reads slice_pic_order_cnt_lsb from any independent slice segment (first or
+// not). Returns -1 when it cannot be determined.
+int hevcSlicePocLsb(const uchar* rbsp, size_t len, int nal_type, const H265MiniParams& p) {
 	if (!rbsp || len < 8 || p.log2_max_poc_lsb < 4 || p.log2_max_poc_lsb > 16) return -1;
-	auto buf = stripEpb(rbsp, (int)min(len, to_size_t(32)));
-	if (buf.size() < 6) return -1;
+	auto buf = stripEpb(rbsp, (int)min(len, to_size_t(48)));
+	if (buf.size() < 8) return -1;
 	const uchar* pos = buf.data();
 	int offset = 0;
-	if (!readBits(1, pos, offset)) return -1;       // must be first_slice_segment_in_pic
+	int first = readBits(1, pos, offset);           // first_slice_segment_in_pic_flag
 	if (nal_type >= 16 && nal_type <= 23) readBits(1, pos, offset);  // no_output_of_prior_pics_flag
 	if (readGolomb(pos, offset) < 0) return -1;     // slice_pic_parameter_set_id
+	if (!first) {
+		if (p.dependent_slices && readBits(1, pos, offset)) return -1;  // dependent slice: header is inherited
+		if (p.addr_bits <= 0 || p.addr_bits > 24) return -1;
+		readBits(p.addr_bits, pos, offset);         // slice_segment_address
+	}
 	for (int i = 0; i < p.num_extra_slice_header_bits; i++) readBits(1, pos, offset);
 	if (readGolomb(pos, offset) < 0) return -1;     // slice_type
 	if (p.output_flag_present) readBits(1, pos, offset);
@@ -194,6 +221,7 @@ struct VideoSampleAnalysis {
 	int first_slice_count = 0;
 	int first_vcl_type = -1;
 	int poc_lsb = -1;  // picture order count of the first slice, -1 if unknown
+	bool poc_inconsistent = false;  // a slice inside the AU carries a different POC/frame_num
 	bool has_aud = false;
 	bool has_invalid_tail = false;
 	bool mixed_vcl_types = false;
@@ -222,18 +250,24 @@ VideoSampleAnalysis analyzeHevcSample(const uchar* data, size_t len, const H265M
 				break;
 			}
 			a.slice_count++;
-			if (slice.first_slice_segment_in_pic_flag) {
-				a.first_slice_count++;
-				if (a.poc_lsb == -1 && params && params->ok && nal.data_) {
-					if (nal.nal_type_ == 19 || nal.nal_type_ == 20) {
-						a.poc_lsb = 0;  // IDR resets POC and carries no poc field
-					} else {
-						const uchar* nal_end = data + off + nal.length_;
-						if (nal.data_ < nal_end) {
-							a.poc_lsb = hevcFirstSlicePocLsb(nal.data_, to_size_t(nal_end - nal.data_), nal.nal_type_, *params);
-						}
+			int slice_poc = -1;
+			if (params && params->ok && nal.data_) {
+				if (nal.nal_type_ == 19 || nal.nal_type_ == 20) {
+					slice_poc = 0;  // IDR resets POC and carries no poc field
+				} else {
+					const uchar* nal_end = data + off + nal.length_;
+					if (nal.data_ < nal_end) {
+						slice_poc = hevcSlicePocLsb(nal.data_, to_size_t(nal_end - nal.data_), nal.nal_type_, *params);
 					}
 				}
+			}
+			if (slice.first_slice_segment_in_pic_flag) {
+				a.first_slice_count++;
+				if (a.poc_lsb == -1) a.poc_lsb = slice_poc;
+			} else if (slice_poc >= 0 && a.poc_lsb >= 0 && slice_poc != a.poc_lsb) {
+				// A slice belonging to a different picture spliced into this AU: this is
+				// what a partially-overwritten frame looks like (garbage band on screen).
+				a.poc_inconsistent = true;
 			}
 			if (a.first_vcl_type < 0) a.first_vcl_type = nal.nal_type_;
 			else if (a.first_vcl_type != nal.nal_type_) a.mixed_vcl_types = true;
@@ -255,6 +289,7 @@ VideoSampleAnalysis analyzeAvcSample(const uchar* data, size_t len, const SpsInf
 
 	SliceInfo prev_slice;
 	bool have_prev = false;
+	int first_frame_num = -1;
 	size_t off = 0;
 	while (off + 5 <= len) {
 		NalInfo nal(data + off, len - off);
@@ -281,6 +316,11 @@ VideoSampleAnalysis analyzeAvcSample(const uchar* data, size_t len, const SpsInf
 					if (a.poc_lsb == -1 && sps->poc_type == 0) {
 						a.poc_lsb = (nal.nal_type_ == NAL_IDR_SLICE) ? 0 : slice.poc_lsb;
 					}
+					first_frame_num = slice.frame_num;
+				} else {
+					if (first_frame_num >= 0 && slice.frame_num != first_frame_num) a.poc_inconsistent = true;
+					if (sps->poc_type == 0 && a.poc_lsb >= 0 && nal.nal_type_ != NAL_IDR_SLICE
+							&& slice.poc_lsb != a.poc_lsb) a.poc_inconsistent = true;
 				}
 				prev_slice = slice;
 				have_prev = true;
@@ -1480,6 +1520,7 @@ void Mp4::repairRsvBen(const string& filename) {
 				if (!a.parse_ok) { suspicious = true; why = "invalid AU structure"; }
 				else if (a.has_invalid_tail && frame_sizes[i] > a.valid_bytes + 16) { suspicious = true; why = "garbage after valid NAL data"; }
 				else if (a.mixed_vcl_types) { suspicious = true; why = "mixed VCL NAL types inside AU"; }
+				else if (a.poc_inconsistent) { suspicious = true; why = "slice POC/frame_num mismatch inside AU (foreign slice band)"; }
 
 				int expected_slices = -1;
 				if (learned_clean_gops >= 3 && i < learned_slice_hist_by_pos.size()) {
@@ -1524,9 +1565,13 @@ void Mp4::repairRsvBen(const string& filename) {
 			}
 
 			if (suspicious_from >= 0) {
-				frame_offsets.resize(suspicious_from);
-				frame_sizes.resize(suspicious_from);
-				hevc_samples.resize(max(0, suspicious_from));
+				// Trim one extra frame: damage regions usually start mid-payload of the
+				// sample BEFORE the first detectably-suspicious one, and that grazed
+				// sample decodes as valid-looking garbage (glitch band on screen).
+				int cut = max(0, suspicious_from - 1);
+				frame_offsets.resize(cut);
+				frame_sizes.resize(cut);
+				hevc_samples.resize(cut);
 				run_stats.gops_truncated_for_stability++;
 			}
 		}
