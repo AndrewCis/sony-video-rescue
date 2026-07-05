@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <map>
 
@@ -793,8 +794,21 @@ void Mp4::repairRsvBen(const string& filename) {
 	int64_t tc_step = 1;
 	int64_t tc_last_counter = -1;  // timecode of the LAST packet of the last accepted block
 	int64_t tc_last_first = -1;    // timecode of the FIRST packet of the last accepted block
+	int64_t tc_first_abs = -1;     // timecode of the very first accepted block (clip start)
 	off_t tc_last_pos = -1;
 	double tc_bytes_per_frame = 0;
+
+	// Damage events collected during the walk, written as a JSON report at the end
+	// so the user knows exactly what was lost and where.
+	struct RsvDamageEvent {
+		const char* type;
+		int gop;
+		off_t file_off;
+		int64_t frames;
+		int64_t tc_start;  // absolute frame index from the rtmd timecode, -1 if unknown
+		bool audio_kept;
+	};
+	vector<RsvDamageEvent> damage_events;
 
 	// For gap audio we point chunks at a long run of zero bytes inside the damaged
 	// file itself (PCM zeros = perfect silence), avoiding any writer surgery. Sony
@@ -950,6 +964,7 @@ void Mp4::repairRsvBen(const string& filename) {
 					logg(W, "GOP ", gop_count, ": rtmd block at ", fmtOff(pos), " fails timecode continuity (counter ",
 						block_counters[0], ", last accepted ", tc_last_counter, ", jump of ", gap_frames,
 						" frame(s)), skipping as foreign/overwritten data\n");
+					damage_events.push_back({"foreign_data_skipped", gop_count, pos, 0, (int64_t)-1, false});
 					pos += to_int64(rtmd_count) * rtmd_packet_size;
 					continue;
 				}
@@ -959,6 +974,7 @@ void Mp4::repairRsvBen(const string& filename) {
 				logg(W, "GOP ", gop_count, ": timecode gap of ", gap_frames, " frame(s) before this block (destroyed GOPs), freezing timeline\n");
 				bool mid_stream = !tracks_[video_track_idx].times_.empty();
 				freezeVideoGap(gap_frames);
+				bool silence_added = false;
 				if (mid_stream && !g_rsv_no_fill && audio_track_idx >= 0 && audio_samples_per_video_sample > 0) {
 					off_t need_per_track = to_int64(gap_frames) * audio_samples_per_video_sample * audio_sample_size;
 					if (findSilenceDonor(need_per_track * max(1, num_audio_tracks))) {
@@ -967,9 +983,11 @@ void Mp4::repairRsvBen(const string& filename) {
 						if (per_track > 0) {
 							pushAudioChunks(silence_donor_off, (int)per_track);
 							run_stats.silence_gap_chunks++;
+							silence_added = true;
 						}
 					}
 				}
+				damage_events.push_back({"gap_destroyed_gops", gop_count, pos, (int64_t)gap_frames, tc_last_counter + tc_step, silence_added});
 			}
 		}
 		if (tc_valid && !block_counters.empty()) {
@@ -986,6 +1004,7 @@ void Mp4::repairRsvBen(const string& filename) {
 			tc_last_counter = block_counters.back();
 			tc_last_first = block_counters[0];
 			tc_last_pos = pos;
+			if (tc_first_abs < 0) tc_first_abs = block_counters[0];
 		}
 
 		off_t rtmd_end = pos + to_int64(rtmd_count) * rtmd_packet_size;
@@ -1177,11 +1196,15 @@ void Mp4::repairRsvBen(const string& filename) {
 				logg(W, "GOP ", gop_count, ": no video frames found in damaged GOP, freezing ",
 					expected_frames_this_gop, " frame(s) to preserve the timeline\n");
 				freezeVideoGap(expected_frames_this_gop);
+				bool audio_added = false;
 				if (audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size) {
 					pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
 					run_stats.gops_video_dead_audio_saved++;
 					total_audio_chunks++;
+					audio_added = true;
 				}
+				damage_events.push_back({"video_lost_gop", gop_count, gop_start, (int64_t)expected_frames_this_gop,
+					block_counters.empty() ? (int64_t)-1 : block_counters[0], audio_added});
 				pos = next_rtmd_start;
 				gop_count++;
 				continue;
@@ -1232,11 +1255,15 @@ void Mp4::repairRsvBen(const string& filename) {
 		if (drop_gop_for_decoder) {
 			freezeVideoGap(expected_frames_this_gop);
 			bool audio_available = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
+			bool audio_added = false;
 			if (audio_available && !g_rsv_no_fill && !tracks_[video_track_idx].times_.empty()) {
 				pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
 				run_stats.gops_video_dead_audio_saved++;
 				total_audio_chunks++;
+				audio_added = true;
 			}
+			damage_events.push_back({"video_undecodable_gop", gop_count, gop_start, (int64_t)expected_frames_this_gop,
+				block_counters.empty() ? (int64_t)-1 : block_counters[0], audio_added});
 			if (audio_available) {
 				pos = audio_start + total_audio_chunk_size_this_gop;
 			} else {
@@ -1248,6 +1275,8 @@ void Mp4::repairRsvBen(const string& filename) {
 
 		if (!has_next_rtmd && expected_frames_this_gop > 0 && frames_in_gop < max(2, expected_frames_this_gop / 2)) {
 			logg(W, "GOP ", gop_count, ": dropping truncated tail GOP from output to preserve decoder stability\n");
+			damage_events.push_back({"trailing_gop_dropped", gop_count, gop_start, (int64_t)expected_frames_this_gop,
+				block_counters.empty() ? (int64_t)-1 : block_counters[0], false});
 			break;
 		}
 		int frames_added_this_gop = 0;
@@ -1297,6 +1326,10 @@ void Mp4::repairRsvBen(const string& filename) {
 			int missing = expected_frames_this_gop - frames_added_this_gop;
 			logg(V, "GOP ", gop_count, ": freezing ", missing, " missing frame(s) to preserve the timeline\n");
 			freezeVideoGap(missing);
+			if (!g_rsv_no_fill) {
+				damage_events.push_back({"partial_gop", gop_count, gop_start, (int64_t)missing,
+					block_counters.empty() ? (int64_t)-1 : block_counters[0] + frames_added_this_gop, true});
+			}
 		}
 
 		if (is_hevc && frames_in_gop == expected_frames_this_gop && !hevc_samples.empty()) {
@@ -1387,7 +1420,73 @@ void Mp4::repairRsvBen(const string& filename) {
 	// Fix track timing
 	for (auto& track : tracks_) track.fixTimes();
 
-	// Save the recovered video
 	auto filename_fixed = getPathRepaired(filename_ok_, filename);
+
+	// Damage report (fase 1): machine-readable account of what was lost and where.
+	if (!g_dont_write) {
+		string report_path = filename_fixed + ".report.json";
+		ofstream rep(report_path.c_str(), ios::binary);
+		if (rep) {
+			auto esc = [](const string& s) {
+				string r;
+				for (char c : s) {
+					if (c == '\\' || c == '"') { r += '\\'; r += c; }
+					else if (c == '\n') r += "\\n";
+					else r += c;
+				}
+				return r;
+			};
+			double frame_ms = 1000.0 * video_duration_per_sample / max(1, video_timescale);
+			auto clip_ms = [&](int64_t tc) -> int64_t {
+				if (tc < 0 || tc_first_abs < 0) return -1;
+				return (int64_t)((tc - tc_first_abs) * frame_ms + 0.5);
+			};
+			int64_t video_dur_ms = video_track_idx >= 0 ? tracks_[video_track_idx].getDurationInMs() : -1;
+			int64_t audio_dur_ms = audio_track_idx >= 0 ? tracks_[audio_track_idx].getDurationInMs() : -1;
+
+			rep << "{\n";
+			rep << "  \"tool\": \"untrunc rsv-ben\",\n";
+			rep << "  \"damaged_file\": \"" << esc(filename) << "\",\n";
+			rep << "  \"reference_file\": \"" << esc(filename_ok_) << "\",\n";
+			rep << "  \"timecode_available\": " << (tc_valid ? "true" : "false") << ",\n";
+			if (tc_first_abs >= 0) {
+				rep << "  \"clip_start_timecode\": \""
+					<< (tc_first_abs / (3600LL * tc_fps_nom)) << ":" << ((tc_first_abs / (60LL * tc_fps_nom)) % 60)
+					<< ":" << ((tc_first_abs / tc_fps_nom) % 60) << ":" << (tc_first_abs % tc_fps_nom) << "\",\n";
+			}
+			rep << "  \"fps_nominal\": " << tc_fps_nom << ",\n";
+			rep << "  \"gops_processed\": " << gop_count << ",\n";
+			rep << "  \"video\": { \"frames_real\": " << total_video_frames
+				<< ", \"frames_frozen\": " << run_stats.frames_frozen
+				<< ", \"duration_ms\": " << video_dur_ms << " },\n";
+			rep << "  \"audio\": { \"chunks\": " << total_audio_chunks
+				<< ", \"silence_gap_chunks\": " << run_stats.silence_gap_chunks
+				<< ", \"gops_video_dead_audio_saved\": " << run_stats.gops_video_dead_audio_saved
+				<< ", \"duration_ms\": " << audio_dur_ms << " },\n";
+			rep << "  \"stats\": { \"suspicious_gops\": " << run_stats.suspicious_gops
+				<< ", \"resyncs\": " << run_stats.resyncs
+				<< ", \"foreign_blocks_rejected\": " << run_stats.phantom_blocks_rejected
+				<< ", \"timecode_gaps\": " << run_stats.gaps_detected
+				<< ", \"gap_frames_total\": " << run_stats.gap_frames_total
+				<< ", \"gops_dropped_by_decoder\": " << run_stats.gops_dropped_by_decoder
+				<< ", \"gops_truncated\": " << run_stats.gops_truncated_for_stability << " },\n";
+			rep << "  \"damage_events\": [";
+			for (size_t i = 0; i < damage_events.size(); ++i) {
+				auto& e = damage_events[i];
+				int64_t t0 = clip_ms(e.tc_start);
+				int64_t t1 = (t0 >= 0) ? (int64_t)(t0 + e.frames * frame_ms + 0.5) : -1;
+				rep << (i ? "," : "") << "\n    { \"type\": \"" << e.type << "\", \"gop\": " << e.gop
+					<< ", \"file_offset\": " << e.file_off << ", \"frames\": " << e.frames
+					<< ", \"clip_time_start_ms\": " << t0 << ", \"clip_time_end_ms\": " << t1
+					<< ", \"audio_kept\": " << (e.audio_kept ? "true" : "false") << " }";
+			}
+			rep << "\n  ]\n}\n";
+			logg(I, "damage report written: ", report_path, "\n");
+		} else {
+			logg(W, "could not write damage report next to the repaired file\n");
+		}
+	}
+
+	// Save the recovered video
 	saveVideo(filename_fixed);
 }
