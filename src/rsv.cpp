@@ -62,6 +62,130 @@ struct RtmdCandidate {
 	int consecutive = 0;
 };
 
+// ---- Minimal HEVC parameter-set parsing for POC validation -------------------
+// Foreign HEVC slices spliced in by an overwrite are bitstream-valid and decode
+// without errors, but their picture order count doesn't match the GOP pattern.
+// To read slice_pic_order_cnt_lsb we need a few SPS/PPS fields from the
+// reference file's hvcC extradata.
+
+vector<uchar> stripEpb(const uchar* d, int n) {
+	vector<uchar> out;
+	out.reserve(n);
+	int zeros = 0;
+	for (int i = 0; i < n; i++) {
+		if (zeros >= 2 && d[i] == 3) { zeros = 0; continue; }
+		zeros = (d[i] == 0) ? zeros + 1 : 0;
+		out.push_back(d[i]);
+	}
+	return out;
+}
+
+struct H265MiniParams {
+	bool ok = false;
+	int log2_max_poc_lsb = 0;
+	bool separate_colour_plane = false;
+	bool output_flag_present = false;
+	int num_extra_slice_header_bits = 0;
+};
+
+bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
+	if (!data || size < 16) return false;
+	auto buf = stripEpb(data, min(size, 160));
+	const uchar* pos = buf.data();
+	int offset = 0;
+	readBits(4, pos, offset);  // sps_video_parameter_set_id
+	int max_sub_layers = readBits(3, pos, offset);
+	readBits(1, pos, offset);  // sps_temporal_id_nesting_flag
+	// profile_tier_level: general part is 12 fixed bytes
+	for (int i = 0; i < 12; i++) readBits(8, pos, offset);
+	if (max_sub_layers > 0 && max_sub_layers <= 7) {
+		int prof_present[8] = {0}, lvl_present[8] = {0};
+		for (int i = 0; i < max_sub_layers; i++) {
+			prof_present[i] = readBits(1, pos, offset);
+			lvl_present[i] = readBits(1, pos, offset);
+		}
+		for (int i = max_sub_layers; i < 8; i++) readBits(2, pos, offset);
+		for (int i = 0; i < max_sub_layers; i++) {
+			if (prof_present[i]) for (int j = 0; j < 11; j++) readBits(8, pos, offset);
+			if (lvl_present[i]) readBits(8, pos, offset);
+		}
+	}
+	if (readGolomb(pos, offset) < 0) return false;  // sps_seq_parameter_set_id
+	int chroma = readGolomb(pos, offset);
+	if (chroma < 0 || chroma > 3) return false;
+	if (chroma == 3) out.separate_colour_plane = readBits(1, pos, offset);
+	if (readGolomb(pos, offset) < 0) return false;  // pic_width_in_luma_samples
+	if (readGolomb(pos, offset) < 0) return false;  // pic_height_in_luma_samples
+	if (readBits(1, pos, offset)) {                 // conformance_window_flag
+		for (int i = 0; i < 4; i++) readGolomb(pos, offset);
+	}
+	if (readGolomb(pos, offset) < 0) return false;  // bit_depth_luma_minus8
+	if (readGolomb(pos, offset) < 0) return false;  // bit_depth_chroma_minus8
+	int log2_minus4 = readGolomb(pos, offset);
+	if (log2_minus4 < 0 || log2_minus4 > 12) return false;
+	out.log2_max_poc_lsb = log2_minus4 + 4;
+	return true;
+}
+
+bool parseH265PpsMini(const uchar* data, int size, H265MiniParams& out) {
+	if (!data || size < 2) return false;
+	auto buf = stripEpb(data, min(size, 32));
+	const uchar* pos = buf.data();
+	int offset = 0;
+	if (readGolomb(pos, offset) < 0) return false;  // pps_pic_parameter_set_id
+	if (readGolomb(pos, offset) < 0) return false;  // pps_seq_parameter_set_id
+	readBits(1, pos, offset);                       // dependent_slice_segments_enabled_flag
+	out.output_flag_present = readBits(1, pos, offset);
+	out.num_extra_slice_header_bits = readBits(3, pos, offset);
+	return true;
+}
+
+bool parseHvccParams(const uchar* extra, int size, H265MiniParams& out) {
+	if (!extra || size < 24 || extra[0] != 1) return false;
+	int num_arrays = extra[22];
+	int off = 23;
+	const uchar* sps = nullptr; int sps_len = 0;
+	const uchar* pps = nullptr; int pps_len = 0;
+	for (int a = 0; a < num_arrays && off + 3 <= size; a++) {
+		int type = extra[off] & 0x3F;
+		int count = (extra[off + 1] << 8) | extra[off + 2];
+		off += 3;
+		for (int n = 0; n < count && off + 2 <= size; n++) {
+			int len = (extra[off] << 8) | extra[off + 1];
+			off += 2;
+			if (off + len > size) return false;
+			if (type == 33 && !sps) { sps = extra + off; sps_len = len; }
+			if (type == 34 && !pps) { pps = extra + off; pps_len = len; }
+			off += len;
+		}
+	}
+	if (!sps || sps_len < 18 || !pps || pps_len < 4) return false;
+	// +2 skips the 2-byte NAL header
+	if (!parseH265SpsMini(sps + 2, sps_len - 2, out)) return false;
+	if (!parseH265PpsMini(pps + 2, pps_len - 2, out)) return false;
+	out.ok = true;
+	return true;
+}
+
+// Reads slice_pic_order_cnt_lsb from the FIRST slice segment of an access unit.
+// Returns -1 when it cannot be determined.
+int hevcFirstSlicePocLsb(const uchar* rbsp, size_t len, int nal_type, const H265MiniParams& p) {
+	if (!rbsp || len < 8 || p.log2_max_poc_lsb < 4 || p.log2_max_poc_lsb > 16) return -1;
+	auto buf = stripEpb(rbsp, (int)min(len, to_size_t(32)));
+	if (buf.size() < 6) return -1;
+	const uchar* pos = buf.data();
+	int offset = 0;
+	if (!readBits(1, pos, offset)) return -1;       // must be first_slice_segment_in_pic
+	if (nal_type >= 16 && nal_type <= 23) readBits(1, pos, offset);  // no_output_of_prior_pics_flag
+	if (readGolomb(pos, offset) < 0) return -1;     // slice_pic_parameter_set_id
+	for (int i = 0; i < p.num_extra_slice_header_bits; i++) readBits(1, pos, offset);
+	if (readGolomb(pos, offset) < 0) return -1;     // slice_type
+	if (p.output_flag_present) readBits(1, pos, offset);
+	if (p.separate_colour_plane) readBits(2, pos, offset);
+	if (pos - buf.data() + 4 > (long)buf.size()) return -1;
+	return (int)readBits(p.log2_max_poc_lsb, pos, offset);
+}
+
 
 struct VideoSampleAnalysis {
 	uint valid_bytes = 0;
@@ -69,6 +193,7 @@ struct VideoSampleAnalysis {
 	int slice_count = 0;
 	int first_slice_count = 0;
 	int first_vcl_type = -1;
+	int poc_lsb = -1;  // picture order count of the first slice, -1 if unknown
 	bool has_aud = false;
 	bool has_invalid_tail = false;
 	bool mixed_vcl_types = false;
@@ -76,7 +201,7 @@ struct VideoSampleAnalysis {
 	bool parse_ok = false;
 };
 
-VideoSampleAnalysis analyzeHevcSample(const uchar* data, size_t len) {
+VideoSampleAnalysis analyzeHevcSample(const uchar* data, size_t len, const H265MiniParams* params = nullptr) {
 	VideoSampleAnalysis a;
 	if (!data || len < 6) return a;
 
@@ -97,7 +222,19 @@ VideoSampleAnalysis analyzeHevcSample(const uchar* data, size_t len) {
 				break;
 			}
 			a.slice_count++;
-			if (slice.first_slice_segment_in_pic_flag) a.first_slice_count++;
+			if (slice.first_slice_segment_in_pic_flag) {
+				a.first_slice_count++;
+				if (a.poc_lsb == -1 && params && params->ok && nal.data_) {
+					if (nal.nal_type_ == 19 || nal.nal_type_ == 20) {
+						a.poc_lsb = 0;  // IDR resets POC and carries no poc field
+					} else {
+						const uchar* nal_end = data + off + nal.length_;
+						if (nal.data_ < nal_end) {
+							a.poc_lsb = hevcFirstSlicePocLsb(nal.data_, to_size_t(nal_end - nal.data_), nal.nal_type_, *params);
+						}
+					}
+				}
+			}
 			if (a.first_vcl_type < 0) a.first_vcl_type = nal.nal_type_;
 			else if (a.first_vcl_type != nal.nal_type_) a.mixed_vcl_types = true;
 			if (h265IsKeyframe(nal.nal_type_)) a.keyframe = true;
@@ -139,7 +276,12 @@ VideoSampleAnalysis analyzeAvcSample(const uchar* data, size_t len, const SpsInf
 					a.has_invalid_tail = true;
 					break;
 				}
-				if (!have_prev || slice.isInNewFrame(prev_slice)) a.first_slice_count++;
+				if (!have_prev || slice.isInNewFrame(prev_slice)) {
+					a.first_slice_count++;
+					if (a.poc_lsb == -1 && sps->poc_type == 0) {
+						a.poc_lsb = (nal.nal_type_ == NAL_IDR_SLICE) ? 0 : slice.poc_lsb;
+					}
+				}
 				prev_slice = slice;
 				have_prev = true;
 			}
@@ -650,6 +792,8 @@ void Mp4::repairRsvBen(const string& filename) {
 	int decoder_validation_successes = 0;
 	bool safe_start_locked = false;
 	const SpsInfo* avc_sps = nullptr;
+	H265MiniParams h265_params;
+	vector<map<int, int>> learned_poc_by_pos;
 
 	if (video_track_idx >= 0) {
 		Track& video_track = tracks_[video_track_idx];
@@ -672,6 +816,16 @@ void Mp4::repairRsvBen(const string& filename) {
 			avc_sps = video_track.codec_.avc_config_->sps_info_;
 			if (avc_sps && avc_sps->is_ok)
 				logg(I, "H.264 slice-header validation enabled (SPS from reference)\n");
+		}
+		if (is_hevc) {
+			AVCodecParameters* cp = video_track.codec_.av_codec_params_;
+			if (cp && cp->extradata && cp->extradata_size > 23
+					&& parseHvccParams(cp->extradata, cp->extradata_size, h265_params)) {
+				logg(I, "HEVC POC validation enabled (log2_max_poc_lsb=", h265_params.log2_max_poc_lsb,
+					", extra_slice_header_bits=", h265_params.num_extra_slice_header_bits, ")\n");
+			} else {
+				logg(W, "could not parse hvcC SPS/PPS; POC validation disabled\n");
+			}
 		}
 		hevc_validation_ctx = createHevcValidationContext(video_track.codec_);
 		if (hevc_validation_ctx) {
@@ -777,7 +931,9 @@ void Mp4::repairRsvBen(const string& filename) {
 	logg(I, "derived parameters: fps=", fps, ", GOP duration=", gop_duration_sec, "s, audio chunk=", total_audio_chunk_size,
 		" bytes (", num_audio_tracks, " tracks, ", audio_samples_per_chunk, " audio samples per GOP per track)\n");
 
-	if (frames_per_gop > 0) learned_slice_hist_by_pos.resize(frames_per_gop);
+	// sized generously: frames_per_gop may be a fallback smaller than the real GOP
+	learned_slice_hist_by_pos.resize(256);
+	learned_poc_by_pos.resize(256);
 
 	if (ref_gop_comp_offs.empty() && !ref_video_comp_offs.empty() && frames_per_gop > 0) {
 		vector<vector<int>> gop_patterns;
@@ -1236,7 +1392,7 @@ void Mp4::repairRsvBen(const string& filename) {
 				uint sample_size = frame_sizes[i];
 				if (to_size_t(rel_off) + sample_size > to_read) sample_size = to_read - to_size_t(rel_off);
 				hevc_samples[i] = is_hevc
-					? analyzeHevcSample(buffer.data() + rel_off, sample_size)
+					? analyzeHevcSample(buffer.data() + rel_off, sample_size, h265_params.ok ? &h265_params : nullptr)
 					: analyzeAvcSample(buffer.data() + rel_off, sample_size, avc_sps);
 				if (hevc_samples[i].valid_bytes > 0 && hevc_samples[i].valid_bytes + 16 < sample_size) {
 					run_stats.samples_trimmed++;
@@ -1261,6 +1417,30 @@ void Mp4::repairRsvBen(const string& filename) {
 				if (!suspicious && expected_slices > 0 && a.slice_count + 1 < expected_slices) {
 					suspicious = true;
 					why = string("slice count ") + to_string(a.slice_count) + " < expected " + to_string(expected_slices);
+				}
+
+				// POC continuity: foreign slices are bitstream-valid but their picture
+				// order count doesn't match the fixed GOP pattern. POCs are lsb values
+				// and can wrap (leading pictures carry small NEGATIVE pocs), so the
+				// range check uses the sign-centered interpretation.
+				if (!suspicious && a.poc_lsb >= 0) {
+					int log2lsb = is_hevc ? h265_params.log2_max_poc_lsb
+						: ((avc_sps && avc_sps->is_ok) ? avc_sps->log2_max_poc_lsb : 0);
+					if (log2lsb >= 4 && log2lsb <= 16) {
+						int centered = a.poc_lsb;
+						if (centered >= (1 << (log2lsb - 1))) centered -= (1 << log2lsb);
+						int abs_centered = centered < 0 ? -centered : centered;
+						if (abs_centered >= 4 * max(1, expected_frames_this_gop)) {
+							suspicious = true;
+							why = string("POC ") + to_string(centered) + " out of GOP range";
+						} else if (learned_clean_gops >= 3 && i < learned_poc_by_pos.size()) {
+							int expected_poc = dominantHistogramValue(learned_poc_by_pos[i]);
+							if (expected_poc >= 0 && a.poc_lsb != expected_poc) {
+								suspicious = true;
+								why = string("POC ") + to_string(a.poc_lsb) + " != expected " + to_string(expected_poc);
+							}
+						}
+					}
 				}
 
 				if (suspicious) {
@@ -1456,6 +1636,9 @@ void Mp4::repairRsvBen(const string& filename) {
 				if (hevc_samples[f].parse_ok && hevc_samples[f].slice_count > 0) {
 					learned_slice_hist_by_pos[f][hevc_samples[f].slice_count]++;
 					learned_slice_hist_global[hevc_samples[f].slice_count]++;
+				}
+				if (hevc_samples[f].poc_lsb >= 0 && f < (int)learned_poc_by_pos.size()) {
+					learned_poc_by_pos[f][hevc_samples[f].poc_lsb]++;
 				}
 			}
 			learned_clean_gops++;
