@@ -1,0 +1,1393 @@
+#include "rsv.h"
+#include "mp4.h"
+#include "common.h"
+#include "avc1/nal.h"
+#include "hvc1/nal.h"
+#include "hvc1/nal-slice.h"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <map>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/frame.h>
+}
+
+using namespace std;
+
+namespace {
+
+enum class KeyframeGuess {
+	No,
+	Yes,
+	Unknown
+};
+
+KeyframeGuess guessHevcKeyframe(const uchar* data, size_t len) {
+	if (!data || len < 6) return KeyframeGuess::Unknown;
+
+	size_t off = 0;
+	while (off + 6 <= len) {
+		H265NalInfo nal(data + off, len - off);
+		if (!nal.is_ok || nal.length_ == 0) return KeyframeGuess::Unknown;
+		if (h265IsKeyframe(nal.nal_type_)) return KeyframeGuess::Yes;
+		if (h265IsSlice(nal.nal_type_)) return KeyframeGuess::No;
+		off += nal.length_;
+	}
+	return KeyframeGuess::Unknown;
+}
+
+KeyframeGuess guessAvcKeyframe(const uchar* data, size_t len) {
+	if (!data || len < 5) return KeyframeGuess::Unknown;
+
+	size_t off = 0;
+	while (off + 5 <= len) {
+		NalInfo nal(data + off, len - off);
+		if (!nal.is_ok || nal.length_ == 0) return KeyframeGuess::Unknown;
+		if (nal.nal_type_ == NAL_IDR_SLICE) return KeyframeGuess::Yes;
+		if (nal.nal_type_ == NAL_SLICE) return KeyframeGuess::No;
+		off += nal.length_;
+	}
+	return KeyframeGuess::Unknown;
+}
+
+struct RtmdCandidate {
+	off_t pos = -1;
+	int consecutive = 0;
+};
+
+
+struct HevcSampleAnalysis {
+	uint valid_bytes = 0;
+	int nal_count = 0;
+	int slice_count = 0;
+	int first_slice_count = 0;
+	int first_vcl_type = -1;
+	bool has_aud = false;
+	bool has_invalid_tail = false;
+	bool mixed_vcl_types = false;
+	bool keyframe = false;
+	bool parse_ok = false;
+};
+
+HevcSampleAnalysis analyzeHevcSample(const uchar* data, size_t len) {
+	HevcSampleAnalysis a;
+	if (!data || len < 6) return a;
+
+	size_t off = 0;
+	while (off + 6 <= len) {
+		H265NalInfo nal(data + off, len - off);
+		if (!nal.is_ok || nal.length_ == 0) {
+			a.has_invalid_tail = (a.valid_bytes > 0 && off < len);
+			break;
+		}
+		a.nal_count++;
+		a.valid_bytes = off + nal.length_;
+		if (nal.nal_type_ == H265_NAL_AUD) a.has_aud = true;
+		if (h265IsSlice(nal.nal_type_)) {
+			H265SliceInfo slice(nal);
+			if (!slice.is_ok) {
+				a.has_invalid_tail = true;
+				break;
+			}
+			a.slice_count++;
+			if (slice.first_slice_segment_in_pic_flag) a.first_slice_count++;
+			if (a.first_vcl_type < 0) a.first_vcl_type = nal.nal_type_;
+			else if (a.first_vcl_type != nal.nal_type_) a.mixed_vcl_types = true;
+			if (h265IsKeyframe(nal.nal_type_)) a.keyframe = true;
+		}
+		off += nal.length_;
+	}
+
+	if (a.valid_bytes < len) a.has_invalid_tail = a.has_invalid_tail || (a.valid_bytes > 0);
+	a.parse_ok = a.slice_count > 0 && a.first_slice_count == 1;
+	return a;
+}
+
+int dominantHistogramValue(const map<int, int>& hist) {
+	int best_value = -1;
+	int best_hits = -1;
+	for (const auto& kv : hist) {
+		if (kv.second > best_hits) {
+			best_value = kv.first;
+			best_hits = kv.second;
+		}
+	}
+	return best_value;
+}
+
+struct RsvRunStats {
+	int resyncs = 0;
+	int suspicious_gops = 0;
+	int gops_without_next_rtmd = 0;
+	int gops_with_partial_audio = 0;
+	int gops_with_assumed_audio_tail = 0;
+	int gops_truncated_for_stability = 0;
+	int samples_trimmed = 0;
+	int suspicious_samples = 0;
+	int gops_dropped_by_decoder = 0;
+	int leading_gops_dropped = 0;
+	int decoder_validation_disabled = 0;
+	int gops_video_dead_audio_saved = 0;
+	int freeze_events = 0;
+	int frames_frozen = 0;
+	int phantom_blocks_rejected = 0;
+	int gaps_detected = 0;
+	int gap_frames_total = 0;
+	int silence_gap_chunks = 0;
+	int min_frames = numeric_limits<int>::max();
+	int max_frames = 0;
+
+	void observeFrames(int frames) {
+		min_frames = min(min_frames, frames);
+		max_frames = max(max_frames, frames);
+	}
+};
+
+struct HevcDecoderValidationResult {
+	bool available = false;
+	bool ok = true;
+	int first_bad_sample = -1;
+	int decoded_frames = 0;
+	int corrupt_frames = 0;
+	string reason;
+};
+
+AVCodecContext* createHevcValidationContext(const Codec& codec) {
+	if (!codec.av_codec_params_) return nullptr;
+	const AVCodec* av_codec = avcodec_find_decoder(codec.av_codec_params_->codec_id);
+	if (!av_codec) return nullptr;
+	AVCodecContext* ctx = avcodec_alloc_context3(av_codec);
+	if (!ctx) return nullptr;
+	if (avcodec_parameters_to_context(ctx, codec.av_codec_params_) < 0) {
+		avcodec_free_context(&ctx);
+		return nullptr;
+	}
+	if (avcodec_open2(ctx, av_codec, nullptr) < 0) {
+		avcodec_free_context(&ctx);
+		return nullptr;
+	}
+	return ctx;
+}
+
+HevcDecoderValidationResult validateHevcGopWithDecoder(AVCodecContext* ctx, AVFrame* frame,
+		const uchar* gop_data, off_t video_start, const vector<off_t>& frame_offsets, const vector<uint>& frame_sizes) {
+	HevcDecoderValidationResult r;
+	r.available = ctx && frame && gop_data && !frame_offsets.empty() && frame_offsets.size() == frame_sizes.size();
+	if (!r.available) return r;
+
+	avcodec_flush_buffers(ctx);
+
+	AVPacket pkt;
+	av_init_packet(&pkt);
+	pkt.data = nullptr;
+	pkt.size = 0;
+
+	auto receive_all = [&](int current_sample) -> bool {
+		while (true) {
+			int ret = avcodec_receive_frame(ctx, frame);
+			if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) return true;
+			if (ret < 0) {
+				r.ok = false;
+				r.first_bad_sample = current_sample;
+				r.reason = "receive_frame failed";
+				return false;
+			}
+			r.decoded_frames++;
+			if (frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT)) {
+				r.corrupt_frames++;
+				r.ok = false;
+				r.first_bad_sample = current_sample;
+				r.reason = frame->decode_error_flags ? "decode_error_flags" : "corrupt frame flag";
+				av_frame_unref(frame);
+				return false;
+			}
+			av_frame_unref(frame);
+		}
+	};
+
+	for (size_t i = 0; i < frame_offsets.size(); ++i) {
+		off_t rel = frame_offsets[i] - video_start;
+		if (rel < 0 || frame_sizes[i] == 0) {
+			r.ok = false;
+			r.first_bad_sample = (int)i;
+			r.reason = "invalid sample bounds";
+			return r;
+		}
+		pkt.data = const_cast<uint8_t*>(gop_data + rel);
+		pkt.size = frame_sizes[i];
+		int ret = avcodec_send_packet(ctx, &pkt);
+		if (ret < 0) {
+			r.ok = false;
+			r.first_bad_sample = (int)i;
+			r.reason = "send_packet failed";
+			return r;
+		}
+		if (!receive_all((int)i)) return r;
+	}
+
+	int ret = avcodec_send_packet(ctx, nullptr);
+	if (ret < 0 && ret != AVERROR_EOF) {
+		r.ok = false;
+		r.first_bad_sample = (int)frame_offsets.size() - 1;
+		r.reason = "flush send_packet failed";
+		return r;
+	}
+	if (!receive_all((int)frame_offsets.size() - 1)) return r;
+
+	if (r.decoded_frames <= 0) {
+		r.ok = false;
+		r.first_bad_sample = 0;
+		r.reason = "decoder produced no frames";
+		return r;
+	}
+	if (r.decoded_frames + 1 < (int)frame_offsets.size()) {
+		r.ok = false;
+		r.first_bad_sample = r.decoded_frames;
+		r.reason = string("decoder output count ") + to_string(r.decoded_frames) + " < input " + to_string(frame_offsets.size());
+		return r;
+	}
+
+	return r;
+}
+
+bool validateRtmdSequence(const uchar* data, size_t len, size_t start, int packet_size, int required_consecutive, int max_to_check = 8) {
+	if (packet_size <= 0 || start + 12 > len) return false;
+
+	int hits = 0;
+	for (int i = 0; i < max_to_check; ++i) {
+		size_t pos = start + to_size_t(i) * packet_size;
+		if (pos + 12 > len) break;
+		if (!isRtmdHeader(data + pos)) break;
+		hits++;
+	}
+
+	return hits >= required_consecutive;
+}
+
+int countConsecutiveRtmdPackets(const uchar* data, size_t len, size_t start, int packet_size, int max_packets = 100) {
+	if (packet_size <= 0 || start + 12 > len) return 0;
+
+	int count = 0;
+	for (; count < max_packets; ++count) {
+		size_t pos = start + to_size_t(count) * packet_size;
+		if (pos + 12 > len) break;
+		if (!isRtmdHeader(data + pos)) break;
+	}
+	return count;
+}
+
+RtmdCandidate findNextRtmdInMemory(const uchar* data, size_t len, size_t start, int packet_size,
+		int preferred_consecutive = 2, int fallback_consecutive = 1) {
+	RtmdCandidate best;
+	if (!data || start + 12 > len) return best;
+
+	const uchar* begin = data + start;
+	const uchar* end = data + len - 12;
+	const uchar* p = begin;
+
+	while (p <= end) {
+		p = (const uchar*)memchr(p, 0x00, end - p + 1);
+		if (!p) break;
+
+		size_t pos = p - data;
+		if (isRtmdHeader(p)) {
+			int consecutive = countConsecutiveRtmdPackets(data, len, pos, packet_size, 8);
+			if (consecutive >= preferred_consecutive ||
+				(best.pos < 0 && consecutive >= fallback_consecutive)) {
+				best.pos = pos;
+				best.consecutive = consecutive;
+				if (consecutive >= preferred_consecutive) break;
+			}
+		}
+		++p;
+	}
+
+	return best;
+}
+
+RtmdCandidate findRtmdNearFileOffset(FileRead& file, off_t start, off_t file_size, int packet_size,
+		off_t search_window, int preferred_consecutive = 2) {
+	RtmdCandidate best;
+	if (start < 0 || start >= file_size || search_window <= 0) return best;
+
+	vector<uchar> buf(to_size_t(min<off_t>(search_window, 8 * 1024 * 1024)));
+	file.seek(start);
+	size_t to_read = min<off_t>(buf.size(), file_size - start);
+	if (!to_read) return best;
+	file.readChar((char*)buf.data(), to_read);
+
+	best = findNextRtmdInMemory(buf.data(), to_read, 0, packet_size, preferred_consecutive, 1);
+	if (best.pos >= 0) best.pos += start;
+	return best;
+}
+
+
+
+bool isHevcPrefixNal(int nal_type) {
+	return nal_type == H265_NAL_AUD ||
+		nal_type == 32 || // VPS
+		nal_type == 33 || // SPS
+		nal_type == 34 || // PPS
+		nal_type == 39 || // prefix SEI
+		nal_type == H265_NAL_FILLER_DATA;
+}
+
+vector<off_t> findHevcAccessUnitOffsets(const uchar* data, size_t len, off_t base_offset) {
+	vector<off_t> frame_offsets;
+	if (!data || len < 6) return frame_offsets;
+
+	size_t rel = 0;
+	bool seen_vcl = false;
+	size_t pending_prefix_start = numeric_limits<size_t>::max();
+
+	while (rel + 6 <= len) {
+		H265NalInfo nal(data + rel, len - rel);
+		if (!nal.is_ok || nal.length_ == 0) break;
+
+		if (frame_offsets.empty()) {
+			frame_offsets.push_back(base_offset + rel);
+		}
+
+		const bool is_slice = h265IsSlice(nal.nal_type_);
+		bool start_new_au = false;
+		size_t next_start = rel;
+
+		if (nal.nal_type_ == H265_NAL_AUD && seen_vcl) {
+			start_new_au = true;
+			next_start = rel;
+		} else if (is_slice) {
+			H265SliceInfo slice(nal);
+			if (seen_vcl && slice.is_ok && slice.isInNewFrame()) {
+				start_new_au = true;
+				if (pending_prefix_start != numeric_limits<size_t>::max() && pending_prefix_start < rel) {
+					next_start = pending_prefix_start;
+				}
+			}
+		} else if (seen_vcl && pending_prefix_start == numeric_limits<size_t>::max() && isHevcPrefixNal(nal.nal_type_)) {
+			pending_prefix_start = rel;
+		}
+
+		if (start_new_au) {
+			off_t absolute_next_start = base_offset + next_start;
+			if (frame_offsets.empty() || frame_offsets.back() != absolute_next_start) {
+				frame_offsets.push_back(absolute_next_start);
+			}
+			seen_vcl = false;
+			pending_prefix_start = numeric_limits<size_t>::max();
+		}
+
+		if (is_slice) {
+			seen_vcl = true;
+			pending_prefix_start = numeric_limits<size_t>::max();
+		}
+
+		rel += nal.length_;
+	}
+
+	return frame_offsets;
+}
+
+vector<off_t> findAudOffsets(const uchar* data, size_t len, off_t base_offset, const uchar* aud_pattern) {
+	vector<off_t> frame_offsets;
+	if (!data || len < 5) return frame_offsets;
+
+	const uchar* buf_ptr = data;
+	const uchar* buf_end = buf_ptr + len - 5;
+	const uchar* p = buf_ptr;
+	const int aud_pattern_len = 5;
+
+	while (p < buf_end) {
+		p = (const uchar*)memchr(p, 0x00, buf_end - p);
+		if (!p) break;
+
+		if (p + aud_pattern_len <= buf_end && memcmp(p, aud_pattern, aud_pattern_len) == 0) {
+			frame_offsets.push_back(base_offset + (p - buf_ptr));
+			p += aud_pattern_len;
+		} else {
+			++p;
+		}
+	}
+
+	return frame_offsets;
+}
+
+int detectRtmdPacketSize(const uchar* data, size_t len, int fallback) {
+	vector<off_t> positions;
+	size_t limit = min(len, to_size_t(512 * 1024));
+	for (size_t i = 0; i + 12 <= limit && positions.size() < 32; ++i) {
+		if (isRtmdHeader(data + i)) positions.push_back(i);
+	}
+
+	if (positions.size() < 2) return fallback;
+
+	map<int, int> delta_count;
+	for (size_t i = 1; i < positions.size(); ++i) {
+		int delta = positions[i] - positions[i - 1];
+		if (delta > 1000 && delta < 100000) delta_count[delta]++;
+	}
+
+	int best_delta = fallback;
+	int best_hits = 0;
+	for (auto& [delta, hits] : delta_count) {
+		if (hits > best_hits) {
+			best_hits = hits;
+			best_delta = delta;
+		}
+	}
+
+	return best_hits ? best_delta : fallback;
+}
+
+void sanitizeFrameOffsets(vector<off_t>& frame_offsets, vector<uint>& frame_sizes, off_t boundary) {
+	while (!frame_offsets.empty() && frame_offsets.back() >= boundary) {
+		frame_offsets.pop_back();
+	}
+
+	frame_sizes.clear();
+	for (size_t i = 0; i < frame_offsets.size(); ++i) {
+		off_t end = (i + 1 < frame_offsets.size()) ? frame_offsets[i + 1] : boundary;
+		if (end <= frame_offsets[i]) break;
+		frame_sizes.push_back(end - frame_offsets[i]);
+	}
+
+	if (frame_sizes.size() != frame_offsets.size()) {
+		frame_offsets.resize(frame_sizes.size());
+	}
+}
+
+string fmtOff(off_t v) {
+	return hexIf(v);
+}
+
+}
+
+bool isRtmdHeader(const uchar* buff) {
+	// Real rtmd packets have:
+	//   - Bytes 0-3: 001c0100 (constant prefix)
+	//   - Bytes 4-7: variable (camera metadata like timestamp)
+	//   - Bytes 8-11: f0010010 (constant Sony tag)
+	// False positives (random video data) match bytes 0-3 but NOT bytes 8-11
+
+	// Check constant prefix (bytes 0-3): 00 1c 01 00
+	if (buff[0] != 0x00 || buff[1] != 0x1c || buff[2] != 0x01 || buff[3] != 0x00)
+		return false;
+
+	// Check Sony tag (bytes 8-11): f0 01 00 10
+	if (buff[8] != 0xf0 || buff[9] != 0x01 || buff[10] != 0x00 || buff[11] != 0x10)
+		return false;
+
+	return true;
+}
+
+bool isPointingAtRtmdHeader(FileRead& file) {
+	if (file.atEnd()) return false;
+	return isRtmdHeader(file.getPtr(12));
+}
+
+// RSV file repair (Ben's method) - processes GOP-based structure
+// For more details see:
+// https://github.com/anthwlock/untrunc/pull/254
+// https://github.com/anthwlock/untrunc/blob/rsv-ben/RSV_FILE_FORMAT.md
+void Mp4::repairRsvBen(const string& filename) {
+	logg(I, "using RSV Ben recovery mode\n");
+
+	auto& file_read = openFile(filename);
+
+	// Set up current_mdat_ for the RSV file as if it were an mdat starting at offset 0
+	delete current_mdat_;
+	current_mdat_ = new BufferedAtom(file_read);
+	current_mdat_->name_ = "mdat";
+	current_mdat_->start_ = -8;  // Pretend mdat header is at -8 so content starts at 0
+	current_mdat_->file_end_ = file_read.length();
+
+	// RSV structure parameters - all auto-detected from RSV file itself
+	// - rtmd_packet_size: distance between consecutive rtmd patterns (fallback: 19456)
+	// - frames_per_gop: count of video frames in first GOP (fallback: 12)
+	int rtmd_packet_size = 19456;
+	int frames_per_gop = 12;
+
+	// AUD (Access Unit Delimiter) patterns with length prefix
+	// H.264: NAL type 9 (0x09), typically 2-byte payload: 00 00 00 02 09 XX
+	// HEVC:  NAL type 35 (0x23), in 2-byte header: 00 00 00 03 46 01 XX
+	//        HEVC NAL type = (first_byte >> 1) & 0x3F = (0x46 >> 1) & 0x3F = 35
+	const uchar aud_pattern_h264[] = {0x00, 0x00, 0x00, 0x02, 0x09};
+	const uchar aud_pattern_hevc[] = {0x00, 0x00, 0x00, 0x03, 0x46};
+
+	// Find video and audio track indices BEFORE clearing tracks
+	// (clear() wipes out the keyframes_ we need)
+	// Support both H.264 (avc1) and H.265/HEVC (hvc1)
+	int video_track_idx = getTrackIdx2("avc1");
+	bool is_hevc = false;
+	if (video_track_idx < 0) {
+		video_track_idx = getTrackIdx2("hvc1");
+		is_hevc = true;
+	}
+
+	// Find all audio tracks (some cameras have multiple mono tracks)
+	vector<int> audio_track_indices;
+	for (uint i = 0; i < tracks_.size(); i++) {
+		const string& codec = tracks_[i].codec_.name_;
+		if (codec == "twos" || codec == "sowt" || codec == "ipcm") {
+			audio_track_indices.push_back(i);
+		}
+	}
+	int audio_track_idx = audio_track_indices.empty() ? -1 : audio_track_indices[0];
+	int num_audio_tracks = audio_track_indices.size();
+
+	// Find rtmd track
+	int rtmd_track_idx = getTrackIdx2("rtmd");
+
+	if (video_track_idx < 0) {
+		logg(ET, "no video track (avc1/hvc1) found in reference file\n");
+		return;
+	}
+	logg(I, "video track: ", video_track_idx, " (", (is_hevc ? "HEVC" : "H.264"), "), audio tracks: ", num_audio_tracks, ", rtmd track: ", rtmd_track_idx, "\n");
+
+	// Select AUD pattern based on codec
+	const uchar* aud_pattern = is_hevc ? aud_pattern_hevc : aud_pattern_h264;
+
+	// Get audio and video parameters from reference file BEFORE clearing
+	int audio_sample_size = 4;  // default: stereo 16-bit = 4 bytes per sample
+	int audio_sample_rate = 48000;  // default
+	int video_timescale = 25000;    // default (for 25fps)
+	int video_duration_per_sample = 1000;  // default (25fps = 25000/1000)
+	size_t ref_video_samples = 0;
+	size_t ref_rtmd_samples = 0;
+	size_t ref_audio_samples_per_track = 0;
+	int video_samples_per_rtmd = 0;
+	int audio_samples_per_video_sample = 0;
+	vector<int> ref_video_keyframes;
+	vector<int> ref_video_comp_offs;
+	vector<int> ref_gop_comp_offs;
+	vector<map<int, int>> learned_slice_hist_by_pos;
+	map<int, int> learned_slice_hist_global;
+	int learned_clean_gops = 0;
+	AVCodecContext* hevc_validation_ctx = nullptr;
+	AVFrame* hevc_validation_frame = nullptr;
+	int decoder_validation_attempts = 0;
+	int decoder_validation_successes = 0;
+	bool safe_start_locked = !is_hevc;
+
+	if (video_track_idx >= 0) {
+		Track& video_track = tracks_[video_track_idx];
+		ref_video_samples = video_track.getNumSamples();
+		video_timescale = video_track.timescale_;
+		const char* timing_source = "fallback";
+		if (video_track.constant_duration_ > 0) {
+			video_duration_per_sample = video_track.constant_duration_;
+			timing_source = "constant_duration";
+		} else if (!video_track.times_.empty()) {
+			video_duration_per_sample = video_track.times_[0];
+			timing_source = "stts[0]";
+		}
+		ref_video_keyframes = video_track.keyframes_;
+		ref_video_comp_offs = video_track.orig_comp_offs_;
+		logg(V, "video timescale: ", video_timescale, ", duration per sample: ", video_duration_per_sample,
+			", source=", timing_source, "\n");
+		logg(V, "reference video: ", ref_video_keyframes.size(), " keyframes, ", ref_video_comp_offs.size(), " composition offsets\n");
+		if (is_hevc) {
+			hevc_validation_ctx = createHevcValidationContext(video_track.codec_);
+			if (hevc_validation_ctx) {
+				hevc_validation_frame = av_frame_alloc();
+				if (!hevc_validation_frame) {
+					avcodec_free_context(&hevc_validation_ctx);
+				} else {
+					logg(I, "HEVC decoder-guided GOP validation enabled\n");
+				}
+			} else {
+				logg(W, "could not create HEVC validation decoder; continuing without decoder-guided GOP dropping\n");
+			}
+		}
+	}
+
+	if (audio_track_idx >= 0) {
+		Track& audio_track = tracks_[audio_track_idx];
+		ref_audio_samples_per_track = audio_track.getNumSamples();
+		if (audio_track.constant_size_ > 0) {
+			audio_sample_size = audio_track.constant_size_;
+		}
+		audio_sample_rate = audio_track.timescale_;  // For audio, timescale is sample rate
+		logg(V, "audio sample size: ", audio_sample_size, ", sample rate: ", audio_sample_rate, ", tracks: ", num_audio_tracks, "\n");
+	}
+	if (rtmd_track_idx >= 0) {
+		ref_rtmd_samples = tracks_[rtmd_track_idx].getNumSamples();
+	}
+	if (ref_video_samples > 0 && ref_rtmd_samples > 0 && ref_video_samples % ref_rtmd_samples == 0) {
+		video_samples_per_rtmd = ref_video_samples / ref_rtmd_samples;
+		logg(I, "reference ratio: ", ref_video_samples, " video samples / ", ref_rtmd_samples,
+			" rtmd samples => ", video_samples_per_rtmd, " video sample(s) per rtmd sample\n");
+	}
+	if (ref_video_samples > 0 && ref_audio_samples_per_track > 0 && ref_audio_samples_per_track % ref_video_samples == 0) {
+		audio_samples_per_video_sample = ref_audio_samples_per_track / ref_video_samples;
+		logg(I, "reference ratio: ", ref_audio_samples_per_track, " audio samples / ", ref_video_samples,
+			" video samples => ", audio_samples_per_video_sample, " audio samples per video frame per track\n");
+	}
+
+	// NOW clear tracks to prepare for RSV parsing
+	duration_ = 0;
+	for (uint i = 0; i < tracks_.size(); i++)
+		tracks_[i].clear();
+
+	// Get file size
+	off_t file_size = file_read.length();
+	logg(I, "RSV file size: ", file_size, " bytes\n");
+
+	if (file_size > (1LL<<32)) {
+		broken_is_64_ = true;
+		logg(I, "using 64-bit offsets for the RSV file\n");
+	}
+
+	// Auto-detect RSV structure parameters from the file itself
+	{
+		vector<uchar> detect_buf(128 * 1024 * 1024);
+		file_read.seek(0);
+		size_t detect_read = min((off_t)detect_buf.size(), file_size);
+		file_read.readChar((char*)detect_buf.data(), detect_read);
+
+		rtmd_packet_size = detectRtmdPacketSize(detect_buf.data(), detect_read, rtmd_packet_size);
+		logg(I, "rtmd packet size auto-detected from RSV: ", rtmd_packet_size, " bytes\n");
+
+		int first_rtmd_count = countConsecutiveRtmdPackets(detect_buf.data(), detect_read, 0, rtmd_packet_size, 100);
+		if (first_rtmd_count > 0) {
+			if (video_samples_per_rtmd > 0) {
+				frames_per_gop = first_rtmd_count * video_samples_per_rtmd;
+				logg(I, "frames per GOP derived from reference sample ratio and first rtmd block: ", frames_per_gop,
+					" (", first_rtmd_count, " rtmd packets * ", video_samples_per_rtmd, ")\n");
+			} else {
+				off_t video_start = to_int64(first_rtmd_count) * rtmd_packet_size;
+				auto next_rtmd = findNextRtmdInMemory(detect_buf.data(), detect_read,
+					min(detect_read, to_size_t(video_start + 64 * 1024)), rtmd_packet_size, 2, 1);
+				if (next_rtmd.pos >= 0) {
+					auto detected_frame_offsets = findAudOffsets(detect_buf.data() + video_start,
+						max<off_t>(0, next_rtmd.pos - video_start), video_start, aud_pattern);
+					if (detected_frame_offsets.size() >= 6 && detected_frame_offsets.size() <= 120) {
+						frames_per_gop = detected_frame_offsets.size();
+						logg(I, "frames per GOP auto-detected from RSV: ", frames_per_gop, " (AUD search)\n");
+					} else {
+						logg(W, "could not confidently auto-detect frames per GOP, using default/reference-friendly value: ", frames_per_gop, "\n");
+					}
+				} else {
+					logg(W, "could not locate next rtmd block during detection, using default/reference-friendly GOP size: ", frames_per_gop, "\n");
+				}
+			}
+		} else {
+			logg(W, "could not count the first rtmd block cleanly, using fallback GOP size: ", frames_per_gop, "\n");
+		}
+	}
+
+	// Calculate audio chunk size based on the reference sample ratios when available.
+	double fps = (double)video_timescale / video_duration_per_sample;
+	double gop_duration_sec = (double)frames_per_gop / fps;
+	int audio_samples_per_chunk = 0;
+	if (audio_samples_per_video_sample > 0) {
+		audio_samples_per_chunk = frames_per_gop * audio_samples_per_video_sample;
+		gop_duration_sec = (double)audio_samples_per_chunk / audio_sample_rate;
+	} else {
+		audio_samples_per_chunk = (int)(gop_duration_sec * audio_sample_rate);
+	}
+	int audio_chunk_size_per_track = audio_samples_per_chunk * audio_sample_size;
+	int total_audio_chunk_size = audio_chunk_size_per_track * max(1, num_audio_tracks);
+
+	logg(I, "derived parameters: fps=", fps, ", GOP duration=", gop_duration_sec, "s, audio chunk=", total_audio_chunk_size,
+		" bytes (", num_audio_tracks, " tracks, ", audio_samples_per_chunk, " audio samples per GOP per track)\n");
+
+	if (is_hevc && frames_per_gop > 0) learned_slice_hist_by_pos.resize(frames_per_gop);
+
+	if (ref_gop_comp_offs.empty() && !ref_video_comp_offs.empty() && frames_per_gop > 0) {
+		vector<vector<int>> gop_patterns;
+		for (size_t i = 0; i + 1 < ref_video_keyframes.size(); ++i) {
+			int a = ref_video_keyframes[i];
+			int b = ref_video_keyframes[i + 1];
+			if (a < 0 || b > (int)ref_video_comp_offs.size()) continue;
+			if (b - a != frames_per_gop) continue;
+			vector<int> pat(ref_video_comp_offs.begin() + a, ref_video_comp_offs.begin() + b);
+			gop_patterns.push_back(move(pat));
+		}
+
+		if (!gop_patterns.empty()) {
+			ref_gop_comp_offs.resize(frames_per_gop);
+			for (int idx = 0; idx < frames_per_gop; ++idx) {
+				map<int, int> hist;
+				for (const auto& pat : gop_patterns) hist[pat[idx]]++;
+				int best_off = 0;
+				int best_count = -1;
+				for (auto& kv : hist) {
+					if (kv.second > best_count) {
+						best_off = kv.first;
+						best_count = kv.second;
+					}
+				}
+				ref_gop_comp_offs[idx] = best_off;
+			}
+			logg(I, "reference GOP ctts consensus extracted from ", gop_patterns.size(),
+				" full GOP(s) of ", frames_per_gop, " frames\n");
+		} else if (!ref_video_keyframes.empty()) {
+			int fallback_start = ref_video_keyframes.front();
+			if (fallback_start >= 0 && fallback_start + frames_per_gop <= (int)ref_video_comp_offs.size()) {
+				ref_gop_comp_offs.assign(ref_video_comp_offs.begin() + fallback_start,
+					ref_video_comp_offs.begin() + fallback_start + frames_per_gop);
+				logg(W, "fallback reference GOP ctts pattern taken from samples ", fallback_start, "..",
+					fallback_start + frames_per_gop - 1, "\n");
+			}
+		}
+
+		if (ref_gop_comp_offs.empty())
+			logg(W, "could not extract a full reference GOP ctts pattern; falling back to generic ctts repetition\n");
+	}
+	// Process file GOP by GOP
+	off_t pos = 0;
+	int gop_count = 0;
+	int total_video_frames = 0;
+	int total_audio_chunks = 0;
+	int total_rtmd_packets = 0;
+	RsvRunStats run_stats;
+
+	// Timeline preservation: when a GOP loses video frames, extend the duration of
+	// the last emitted video sample so total duration and A/V sync are kept (the
+	// player holds the last picture over the gap). Variable durations need per-sample
+	// stts entries, so constant_duration_ is reset the first time this fires.
+	auto freezeVideoGap = [&](int missing_frames) {
+		if (g_rsv_no_fill || missing_frames <= 0) return;
+		Track& vt = tracks_[video_track_idx];
+		if (vt.times_.empty()) return;  // gap before the first valid video frame: stream just starts later
+		vt.constant_duration_ = -1;
+		vt.times_.back() += missing_frames * video_duration_per_sample;
+		run_stats.freeze_events++;
+		run_stats.frames_frozen += missing_frames;
+	};
+
+	auto pushAudioChunks = [&](off_t audio_chunk_start, int chunk_size_per_track) {
+		int samples_in_chunk = chunk_size_per_track / audio_sample_size;
+		for (int t = 0; t < num_audio_tracks; t++) {
+			Track& audio_track = tracks_[audio_track_indices[t]];
+			audio_track.num_samples_ += samples_in_chunk;
+			Track::Chunk audio_chunk;
+			audio_chunk.off_ = audio_chunk_start + to_int64(t) * chunk_size_per_track;
+			audio_chunk.size_ = chunk_size_per_track;
+			audio_chunk.n_samples_ = samples_in_chunk;
+			audio_track.chunks_.push_back(audio_chunk);
+			pkt_idx_ += samples_in_chunk;
+		}
+	};
+
+	// rtmd timecode continuity: Sony rtmd packets carry an SMPTE timecode in the
+	// header (byte 13 = HH, 14 = MM, 15 = SS, u16be at 16 = frame field modulo fps).
+	// We convert it to an absolute frame index. A block whose timecode contradicts
+	// the expected sequence is foreign data (another clip/recording overwritten on
+	// top) and gets skipped; a plausible forward jump means GOPs were destroyed in
+	// between and is compensated as a frozen-timeline gap. The pattern is verified
+	// on the first block, so this degrades gracefully on cameras without it.
+	const int tc_fps_nom = max(1, (int)(((double)video_timescale / max(1, video_duration_per_sample)) + 0.5));
+	auto tcAbsFromBytes = [&](const uchar* p) -> int64_t {
+		int hh = p[13], mm = p[14], ss = p[15];
+		int ff = (p[16] << 8) | p[17];
+		return ((to_int64(hh) * 60 + mm) * 60 + ss) * tc_fps_nom + ff;
+	};
+	auto tcPlausibleBytes = [&](const uchar* p) -> bool {
+		return p[14] < 60 && p[15] < 60 && ((p[16] << 8) | p[17]) < 4 * tc_fps_nom;
+	};
+	bool tc_checked = false, tc_valid = false;
+	int64_t tc_step = 1;
+	int64_t tc_last_counter = -1;  // timecode of the LAST packet of the last accepted block
+	int64_t tc_last_first = -1;    // timecode of the FIRST packet of the last accepted block
+	off_t tc_last_pos = -1;
+	double tc_bytes_per_frame = 0;
+
+	// For gap audio we point chunks at a long run of zero bytes inside the damaged
+	// file itself (PCM zeros = perfect silence), avoiding any writer surgery. Sony
+	// files typically contain megabytes of zero padding, and zero-overwritten damage
+	// provides runs too.
+	off_t silence_donor_off = -1;
+	off_t silence_donor_len = 0;
+	bool silence_donor_searched = false;
+	const off_t donor_scan_target = 16LL * max(1, total_audio_chunk_size);
+
+	auto findSilenceDonor = [&](off_t needed) -> bool {
+		if (silence_donor_off >= 0 && silence_donor_len >= needed) return true;
+		if (silence_donor_searched) return silence_donor_off >= 0;
+		silence_donor_searched = true;
+		const size_t SCAN_BUF = 8 * 1024 * 1024;
+		vector<uchar> sbuf(SCAN_BUF);
+		off_t run_start = -1, run_len = 0, best_start = -1, best_len = 0;
+		off_t spos = 0;
+		while (spos < file_size) {
+			size_t n = to_size_t(min<off_t>((off_t)SCAN_BUF, file_size - spos));
+			file_read.seek(spos);
+			file_read.readChar((char*)sbuf.data(), n);
+			for (size_t i = 0; i < n; i++) {
+				if (sbuf[i] == 0) {
+					if (run_start < 0) { run_start = spos + to_int64(i); run_len = 0; }
+					run_len++;
+				} else {
+					if (run_len > best_len) { best_start = run_start; best_len = run_len; }
+					run_start = -1;
+					run_len = 0;
+				}
+			}
+			if (best_len >= max(needed, donor_scan_target) || run_len >= max(needed, donor_scan_target)) break;
+			spos += n;
+		}
+		if (run_len > best_len) { best_start = run_start; best_len = run_len; }
+		if (best_len >= needed) {
+			silence_donor_off = best_start;
+			silence_donor_len = best_len;
+			logg(I, "silence donor region for lost audio: ", fmtOff(silence_donor_off), " (", silence_donor_len, " zero bytes)\n");
+			return true;
+		}
+		logg(W, "no all-zero region of ", needed, " bytes found for silent gap audio\n");
+		return false;
+	};
+
+	// Buffer for reading
+	const size_t buf_size = 128 * 1024 * 1024;  // 128MB buffer (GOPs can be 25MB+ at high bitrates)
+	vector<uchar> buffer(buf_size);
+
+	while (pos < file_size) {
+		off_t gop_start = pos;
+
+		// First, count rtmd packets to skip past them.
+		// If the estimated next GOP start drifted, try a short resync scan before giving up.
+		int rtmd_count = 0;
+		uchar rtmd_header[20];
+		vector<int64_t> block_counters;
+		while (pos + to_int64(rtmd_count) * rtmd_packet_size + 20 <= file_size && rtmd_count < 100) {
+			file_read.seek(pos + to_int64(rtmd_count) * rtmd_packet_size);
+			file_read.readChar((char*)rtmd_header, 20);
+			if (!isRtmdHeader(rtmd_header)) break;
+			int64_t counter = tcAbsFromBytes(rtmd_header);
+			if (tc_valid) {
+				if (!tcPlausibleBytes(rtmd_header)) {
+					logg(W, "GOP ", gop_count, ": rtmd packet ", rtmd_count, " has an implausible timecode, truncating block\n");
+					break;
+				}
+				if (!block_counters.empty() && counter - block_counters.back() != tc_step) {
+					logg(W, "GOP ", gop_count, ": rtmd packet ", rtmd_count, " breaks in-block timecode sequence (",
+						block_counters.back(), " -> ", counter, "), truncating block\n");
+					break;
+				}
+			}
+			block_counters.push_back(counter);
+			rtmd_count++;
+		}
+
+		int expected_frames_this_gop = frames_per_gop;
+		if (video_samples_per_rtmd > 0 && rtmd_count > 0) {
+			expected_frames_this_gop = rtmd_count * video_samples_per_rtmd;
+		}
+		int audio_samples_this_gop = audio_samples_per_chunk;
+		if (audio_samples_per_video_sample > 0) {
+			audio_samples_this_gop = expected_frames_this_gop * audio_samples_per_video_sample;
+		}
+		int audio_chunk_size_per_track_this_gop = audio_samples_this_gop * audio_sample_size;
+		int total_audio_chunk_size_this_gop = audio_chunk_size_per_track_this_gop * max(1, num_audio_tracks);
+
+		if (rtmd_count == 0) {
+			off_t search_window = max<off_t>(2 * 1024 * 1024, total_audio_chunk_size_this_gop * 2LL + rtmd_packet_size * 4LL);
+			auto resync = findRtmdNearFileOffset(file_read, pos, file_size, rtmd_packet_size, search_window, 2);
+			if (resync.pos < 0) {
+				// Escalate: overwritten regions can be much larger than one GOP, so scan
+				// forward in 8MB windows (up to 64MB) before declaring the stream over.
+				const off_t step = 8 * 1024 * 1024;
+				off_t scan_end = min(file_size, pos + 64LL * 1024 * 1024);
+				for (off_t s = pos + search_window; s < scan_end && resync.pos < 0; s += step - 32) {
+					resync = findRtmdNearFileOffset(file_read, s, file_size, rtmd_packet_size, step, 2);
+				}
+			}
+			if (resync.pos >= 0 && resync.pos > pos) {
+				run_stats.resyncs++;
+				logg(W, "RSV resync: expected rtmd at ", fmtOff(pos), " but found a better candidate at ", fmtOff(resync.pos), " (", resync.consecutive, " packets)\n");
+				pos = resync.pos;
+				continue;
+			}
+			logg(V, "no rtmd packets found at ", pos, ", ending\n");
+			break;
+		}
+
+		// Learn the rtmd timecode pattern from the first healthy block.
+		if (!tc_checked && rtmd_count >= 4) {
+			tc_checked = true;
+			map<int64_t, int> delta_hist;
+			for (size_t i = 1; i < block_counters.size(); ++i) {
+				delta_hist[block_counters[i] - block_counters[i - 1]]++;
+			}
+			int64_t best_d = 0;
+			int best_n = 0;
+			for (auto& kv : delta_hist) {
+				if (kv.second > best_n) { best_d = kv.first; best_n = kv.second; }
+			}
+			if (best_d > 0 && best_d <= 4 && best_n >= rtmd_count - 2) {
+				tc_valid = true;
+				tc_step = best_d;
+				int64_t c0 = block_counters[0];
+				logg(I, "rtmd timecode continuity enabled (", tc_fps_nom, " fps nominal, step ", tc_step,
+					" frame(s) per packet, start ", c0 / (3600 * tc_fps_nom), ":", (c0 / (60 * tc_fps_nom)) % 60,
+					":", (c0 / tc_fps_nom) % 60, ":", c0 % tc_fps_nom, ")\n");
+			} else {
+				logg(W, "rtmd timecode pattern not detected; timecode continuity validation disabled\n");
+			}
+		}
+
+		// Validate this block against the expected timecode sequence.
+		if (tc_valid && tc_last_counter >= 0 && !block_counters.empty()) {
+			int64_t d = block_counters[0] - tc_last_counter;
+			int64_t gap_frames64 = d - tc_step;
+			int gap_frames = (int)max<int64_t>(min<int64_t>(gap_frames64, numeric_limits<int>::max()), numeric_limits<int>::min());
+			if (gap_frames != 0) {
+				bool reject;
+				if (gap_frames < 0) {
+					reject = true;
+				} else {
+					double max_gap = tc_bytes_per_frame > 0
+						? (double)(pos - tc_last_pos) / tc_bytes_per_frame * 1.5 + 2.0 * max(1, frames_per_gop)
+						: 8.0 * max(1, frames_per_gop);
+					reject = (double)gap_frames > max_gap;
+				}
+				if (reject) {
+					run_stats.phantom_blocks_rejected++;
+					logg(W, "GOP ", gop_count, ": rtmd block at ", fmtOff(pos), " fails timecode continuity (counter ",
+						block_counters[0], ", last accepted ", tc_last_counter, ", jump of ", gap_frames,
+						" frame(s)), skipping as foreign/overwritten data\n");
+					pos += to_int64(rtmd_count) * rtmd_packet_size;
+					continue;
+				}
+				// Genuine gap: GOPs between the last block and this one were destroyed.
+				run_stats.gaps_detected++;
+				run_stats.gap_frames_total += gap_frames;
+				logg(W, "GOP ", gop_count, ": timecode gap of ", gap_frames, " frame(s) before this block (destroyed GOPs), freezing timeline\n");
+				bool mid_stream = !tracks_[video_track_idx].times_.empty();
+				freezeVideoGap(gap_frames);
+				if (mid_stream && !g_rsv_no_fill && audio_track_idx >= 0 && audio_samples_per_video_sample > 0) {
+					off_t need_per_track = to_int64(gap_frames) * audio_samples_per_video_sample * audio_sample_size;
+					if (findSilenceDonor(need_per_track * max(1, num_audio_tracks))) {
+						off_t per_track = min(need_per_track, silence_donor_len / max(1, num_audio_tracks));
+						per_track -= per_track % audio_sample_size;
+						if (per_track > 0) {
+							pushAudioChunks(silence_donor_off, (int)per_track);
+							run_stats.silence_gap_chunks++;
+						}
+					}
+				}
+			}
+		}
+		if (tc_valid && !block_counters.empty()) {
+			// bytes-per-frame oracle: measure block-start to block-start, so the frame
+			// span is the whole GOP (first counter to first counter), not just the
+			// 1-frame step between adjacent packets.
+			if (tc_last_pos >= 0 && tc_last_first >= 0) {
+				int64_t d_acc = block_counters[0] - tc_last_first;
+				if (d_acc > 0) {
+					double obs = (double)(pos - tc_last_pos) / (double)d_acc;
+					tc_bytes_per_frame = tc_bytes_per_frame > 0 ? 0.8 * tc_bytes_per_frame + 0.2 * obs : obs;
+				}
+			}
+			tc_last_counter = block_counters.back();
+			tc_last_first = block_counters[0];
+			tc_last_pos = pos;
+		}
+
+		off_t rtmd_end = pos + to_int64(rtmd_count) * rtmd_packet_size;
+		off_t video_start = rtmd_end;
+		logg(V, "GOP ", gop_count, ": rtmd at ", pos, " (", rtmd_count, " packets), video starts at ", video_start,
+			", expected video frames=", expected_frames_this_gop, ", expected audio bytes=", total_audio_chunk_size_this_gop, "\n");
+
+		file_read.seek(video_start);
+		size_t to_read = min((off_t)buf_size, file_size - video_start);
+		file_read.readChar((char*)buffer.data(), to_read);
+
+		vector<off_t> frame_offsets;
+		vector<uint> frame_sizes;
+
+		size_t min_search_offset = min(
+			to_read,
+			max<size_t>(64 * 1024, min<size_t>(to_read / 16, max(1, total_audio_chunk_size_this_gop / 8)))
+		);
+		auto next_rtmd = findNextRtmdInMemory(buffer.data(), to_read, min_search_offset, rtmd_packet_size, 2, 1);
+
+		// Reject in-buffer candidates that fail timecode continuity (rtmd blocks of a
+		// foreign clip overwritten inside this GOP would otherwise corrupt the audio
+		// boundary and get walked as phantom GOPs). Keep searching past them.
+		bool rejected_in_buffer = false;
+		size_t last_rejected_cpos = 0;
+		while (tc_valid && !block_counters.empty() && next_rtmd.pos >= 0) {
+			size_t cpos = to_size_t(next_rtmd.pos);
+			if (cpos + 18 > to_read) break;  // cannot check, give it the benefit of the doubt
+			int64_t cctr = tcAbsFromBytes(buffer.data() + cpos);
+			int64_t gapf = (cctr - block_counters.back()) - tc_step;
+			bool plausible = (gapf == 0) && tcPlausibleBytes(buffer.data() + cpos);
+			if (!plausible && gapf > 0 && tcPlausibleBytes(buffer.data() + cpos)) {
+				off_t anchor = tc_last_pos >= 0 ? tc_last_pos : video_start;
+				double dist = (double)max<off_t>(1, video_start + next_rtmd.pos - anchor);
+				double max_gap = tc_bytes_per_frame > 0
+					? dist / tc_bytes_per_frame * 1.5 + 2.0 * max(1, frames_per_gop)
+					: 8.0 * max(1, frames_per_gop);
+				plausible = (double)gapf <= max_gap;
+			}
+			if (plausible) break;
+			run_stats.phantom_blocks_rejected++;
+			rejected_in_buffer = true;
+			last_rejected_cpos = cpos;
+			logg(W, "GOP ", gop_count, ": in-buffer rtmd candidate at ", fmtOff(video_start + next_rtmd.pos),
+				" fails timecode continuity (abs frame ", cctr, ", expected ~", block_counters.back() + tc_step,
+				"), searching past it\n");
+			next_rtmd = findNextRtmdInMemory(buffer.data(), to_read, cpos + to_size_t(rtmd_packet_size), rtmd_packet_size, 2, 1);
+		}
+
+		bool has_next_rtmd = next_rtmd.pos >= 0;
+		if (!has_next_rtmd && rejected_in_buffer) {
+			// Everything left in the buffer was foreign data. Do not mistake this for
+			// the file tail: skip past the last rejected candidate and keep scanning.
+			logg(W, "GOP ", gop_count, ": only foreign rtmd candidates in buffer, skipping ahead to keep scanning\n");
+			pos = video_start + to_int64(last_rejected_cpos) + rtmd_packet_size;
+			gop_count++;
+			continue;
+		}
+		off_t next_rtmd_start = has_next_rtmd ? video_start + next_rtmd.pos : file_size;
+		if (!has_next_rtmd) {
+			run_stats.gops_without_next_rtmd++;
+			logg(V, "GOP ", gop_count, ": no validated next rtmd block found in buffer, treating as tail GOP\n");
+		}
+
+		off_t audio_boundary = next_rtmd_start;
+		bool assume_audio_tail = false;
+		if (audio_track_idx >= 0) {
+			if (has_next_rtmd) {
+				audio_boundary = next_rtmd_start - total_audio_chunk_size_this_gop;
+			} else {
+				off_t candidate = file_size - total_audio_chunk_size_this_gop;
+				if (candidate > video_start) {
+					audio_boundary = candidate;
+					assume_audio_tail = true;
+					run_stats.gops_with_assumed_audio_tail++;
+				} else {
+					audio_boundary = file_size;
+				}
+			}
+		}
+		if (audio_boundary < video_start) {
+			run_stats.suspicious_gops++;
+			logg(W, "GOP ", gop_count, ": computed audio boundary before video start (", fmtOff(audio_boundary), " < ", fmtOff(video_start), "), clamping to file boundary\n");
+			audio_boundary = has_next_rtmd ? next_rtmd_start : file_size;
+		}
+
+		off_t parse_len = max<off_t>(0, audio_boundary - video_start);
+		size_t parse_len_clamped = to_size_t(min<off_t>(to_read, parse_len));
+		if (is_hevc) {
+			auto aud_frame_offsets = findAudOffsets(buffer.data(), parse_len_clamped, video_start, aud_pattern);
+			auto parsed_frame_offsets = findHevcAccessUnitOffsets(buffer.data(), parse_len_clamped, video_start);
+			const int aud_delta = expected_frames_this_gop > 0 ? abs((int)aud_frame_offsets.size() - expected_frames_this_gop) : numeric_limits<int>::max();
+			const int parsed_delta = expected_frames_this_gop > 0 ? abs((int)parsed_frame_offsets.size() - expected_frames_this_gop) : numeric_limits<int>::max();
+			if (expected_frames_this_gop > 0 && parsed_frame_offsets.size() == to_size_t(expected_frames_this_gop)) {
+				frame_offsets = move(parsed_frame_offsets);
+				if (!aud_frame_offsets.empty() && aud_frame_offsets.size() != frame_offsets.size()) {
+					logg(W, "GOP ", gop_count, ": AUD search counted ", aud_frame_offsets.size(),
+						" frame markers but HEVC parser matched expected ", expected_frames_this_gop,
+						"; preferring parser-validated access units\n");
+				} else {
+					logg(V, "GOP ", gop_count, ": using HEVC access-unit parser with expected frame count ", expected_frames_this_gop, "\n");
+				}
+			} else if (expected_frames_this_gop > 0 && aud_frame_offsets.size() == to_size_t(expected_frames_this_gop)) {
+				frame_offsets = move(aud_frame_offsets);
+				if (parsed_frame_offsets.size() != frame_offsets.size()) {
+					logg(W, "GOP ", gop_count, ": HEVC parser counted ", parsed_frame_offsets.size(),
+						" access units but AUD search matched the expected ", expected_frames_this_gop,
+						"; preferring AUD boundaries for Sony XAVC RSV\n");
+				}
+			} else if (aud_delta <= parsed_delta && !aud_frame_offsets.empty()) {
+				frame_offsets = move(aud_frame_offsets);
+				logg(W, "GOP ", gop_count, ": neither HEVC parser (", parsed_frame_offsets.size(), ") nor AUD search (", frame_offsets.size(),
+					") matched expected frame count ", expected_frames_this_gop, "; preferring AUD because it is closer\n");
+			} else if (!parsed_frame_offsets.empty()) {
+				frame_offsets = move(parsed_frame_offsets);
+				logg(W, "GOP ", gop_count, ": neither split matched expected frame count ", expected_frames_this_gop,
+					"; preferring HEVC parser count ", frame_offsets.size(), "\n");
+			}
+		}
+		if (frame_offsets.empty()) {
+			frame_offsets = findAudOffsets(buffer.data(), parse_len_clamped, video_start, aud_pattern);
+		}
+
+		sanitizeFrameOffsets(frame_offsets, frame_sizes, audio_boundary);
+
+		vector<HevcSampleAnalysis> hevc_samples;
+		if (is_hevc && !frame_offsets.empty()) {
+			hevc_samples.resize(frame_offsets.size());
+			for (size_t i = 0; i < frame_offsets.size(); ++i) {
+				off_t rel_off = frame_offsets[i] - video_start;
+				if (rel_off < 0 || to_size_t(rel_off) >= to_read) continue;
+				uint sample_size = frame_sizes[i];
+				if (to_size_t(rel_off) + sample_size > to_read) sample_size = to_read - to_size_t(rel_off);
+				hevc_samples[i] = analyzeHevcSample(buffer.data() + rel_off, sample_size);
+				if (hevc_samples[i].valid_bytes > 0 && hevc_samples[i].valid_bytes + 16 < sample_size) {
+					run_stats.samples_trimmed++;
+					frame_sizes[i] = hevc_samples[i].valid_bytes;
+				}
+			}
+
+			int suspicious_from = -1;
+			for (size_t i = 0; i < hevc_samples.size(); ++i) {
+				auto &a = hevc_samples[i];
+				bool suspicious = false;
+				string why;
+				if (!a.parse_ok) { suspicious = true; why = "invalid AU structure"; }
+				else if (a.has_invalid_tail && frame_sizes[i] > a.valid_bytes + 16) { suspicious = true; why = "garbage after valid NAL data"; }
+				else if (a.mixed_vcl_types) { suspicious = true; why = "mixed VCL NAL types inside AU"; }
+
+				int expected_slices = -1;
+				if (learned_clean_gops >= 3 && i < learned_slice_hist_by_pos.size()) {
+					expected_slices = dominantHistogramValue(learned_slice_hist_by_pos[i]);
+					if (expected_slices < 0) expected_slices = dominantHistogramValue(learned_slice_hist_global);
+				}
+				if (!suspicious && expected_slices > 0 && a.slice_count + 1 < expected_slices) {
+					suspicious = true;
+					why = string("slice count ") + to_string(a.slice_count) + " < expected " + to_string(expected_slices);
+				}
+
+				if (suspicious) {
+					run_stats.suspicious_samples++;
+					suspicious_from = (int)i;
+					logg(W, "GOP ", gop_count, ": suspicious HEVC frame ", i, " (", why, "), truncating GOP for decoder stability\n");
+					break;
+				}
+			}
+
+			if (suspicious_from >= 0) {
+				frame_offsets.resize(suspicious_from);
+				frame_sizes.resize(suspicious_from);
+				hevc_samples.resize(max(0, suspicious_from));
+				run_stats.gops_truncated_for_stability++;
+			}
+		}
+
+		off_t video_end = video_start;
+		if (!frame_offsets.empty() && !frame_sizes.empty()) {
+			video_end = frame_offsets.back() + frame_sizes.back();
+		}
+		logg(V, "GOP ", gop_count, ": found ", frame_offsets.size(), " frames, video ends at ", video_end,
+			", next rtmd=", (has_next_rtmd ? fmtOff(next_rtmd_start) : string("<none>")),
+			", audio boundary=", fmtOff(audio_boundary), (assume_audio_tail ? " (assumed tail audio)" : ""), "\n");
+
+		off_t audio_start = audio_boundary;
+		if (frame_offsets.empty()) {
+			bool mid_stream = !tracks_[video_track_idx].times_.empty();
+			if (mid_stream && has_next_rtmd && !g_rsv_no_fill) {
+				run_stats.suspicious_gops++;
+				logg(W, "GOP ", gop_count, ": no video frames found in damaged GOP, freezing ",
+					expected_frames_this_gop, " frame(s) to preserve the timeline\n");
+				freezeVideoGap(expected_frames_this_gop);
+				if (audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size) {
+					pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
+					run_stats.gops_video_dead_audio_saved++;
+					total_audio_chunks++;
+				}
+				pos = next_rtmd_start;
+				gop_count++;
+				continue;
+			}
+			logg(V, "no more video frames found, ending\n");
+			if (!has_next_rtmd) break;
+			pos = next_rtmd_start;
+			gop_count++;
+			continue;
+		}
+
+		int frames_in_gop = frame_offsets.size();
+		run_stats.observeFrames(frames_in_gop);
+		if (expected_frames_this_gop > 0 && frames_in_gop != expected_frames_this_gop) {
+			run_stats.suspicious_gops++;
+			logg(W, "GOP ", gop_count, ": frame count differs from expected GOP size (", frames_in_gop, " vs ", expected_frames_this_gop, ")\n");
+		}
+
+		bool drop_gop_for_decoder = false;
+		if (is_hevc && hevc_validation_ctx && hevc_validation_frame && frames_in_gop > 0) {
+			decoder_validation_attempts++;
+			auto dec = validateHevcGopWithDecoder(hevc_validation_ctx, hevc_validation_frame, buffer.data(), video_start, frame_offsets, frame_sizes);
+			if (dec.available && !dec.ok) {
+				if (decoder_validation_attempts >= 3 && decoder_validation_successes == 0) {
+					logg(W, "HEVC decoder validation rejected the first ", decoder_validation_attempts,
+						" GOPs (likely incompatible with this FFmpeg build), disabling decoder-guided GOP dropping\n");
+					run_stats.decoder_validation_disabled++;
+					av_frame_free(&hevc_validation_frame);
+					avcodec_free_context(&hevc_validation_ctx);
+					safe_start_locked = true;
+				} else {
+					drop_gop_for_decoder = true;
+					run_stats.gops_dropped_by_decoder++;
+					run_stats.suspicious_gops++;
+					if (!safe_start_locked) run_stats.leading_gops_dropped++;
+					logg(W, "GOP ", gop_count, ": decoder validation failed at sample ", dec.first_bad_sample,
+						" (", dec.reason, ", decoded=", dec.decoded_frames, ", corrupt=", dec.corrupt_frames, "), dropping GOP for stability\n");
+				}
+			} else if (dec.available) {
+				decoder_validation_successes++;
+				if (!safe_start_locked) {
+					safe_start_locked = true;
+					logg(I, "GOP ", gop_count, ": first decoder-clean GOP found; locking repaired stream start here\n");
+				}
+			}
+		}
+
+		if (drop_gop_for_decoder) {
+			freezeVideoGap(expected_frames_this_gop);
+			bool audio_available = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
+			if (audio_available && !g_rsv_no_fill && !tracks_[video_track_idx].times_.empty()) {
+				pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
+				run_stats.gops_video_dead_audio_saved++;
+				total_audio_chunks++;
+			}
+			if (audio_available) {
+				pos = audio_start + total_audio_chunk_size_this_gop;
+			} else {
+				pos = has_next_rtmd ? next_rtmd_start : file_size;
+			}
+			gop_count++;
+			continue;
+		}
+
+		if (!has_next_rtmd && expected_frames_this_gop > 0 && frames_in_gop < max(2, expected_frames_this_gop / 2)) {
+			logg(W, "GOP ", gop_count, ": dropping truncated tail GOP from output to preserve decoder stability\n");
+			break;
+		}
+		int frames_added_this_gop = 0;
+		for (int f = 0; f < frames_in_gop; f++) {
+			off_t frame_off = frame_offsets[f];
+			uint frame_sz = frame_sizes[f];
+			if (!frame_sz) continue;
+
+			off_t rel_off = frame_off - video_start;
+			const uchar* frame_ptr = (rel_off >= 0 && to_size_t(rel_off) + frame_sz <= to_read)
+				? buffer.data() + rel_off
+				: nullptr;
+
+			KeyframeGuess keyframe_guess = KeyframeGuess::Unknown;
+			if (frame_ptr) {
+				keyframe_guess = is_hevc ? guessHevcKeyframe(frame_ptr, frame_sz) : guessAvcKeyframe(frame_ptr, frame_sz);
+			}
+			bool is_keyframe = (f == 0) || (keyframe_guess == KeyframeGuess::Yes);
+
+			Track& video_track = tracks_[video_track_idx];
+			video_track.num_samples_++;
+			video_track.times_.push_back(video_duration_per_sample);
+			if (!ref_gop_comp_offs.empty()) {
+				video_track.forced_comp_offs_.push_back(ref_gop_comp_offs[min<int>(f, (int)ref_gop_comp_offs.size() - 1)]);
+			}
+			if (is_keyframe) {
+				video_track.keyframes_.push_back(video_track.sizes_.size());
+			}
+			video_track.sizes_.push_back(frame_sz);
+
+			Track::Chunk chunk;
+			chunk.off_ = frame_off;
+			chunk.size_ = frame_sz;
+			chunk.n_samples_ = 1;
+			video_track.chunks_.push_back(chunk);
+
+			if (f == 0 && keyframe_guess == KeyframeGuess::No) {
+				run_stats.suspicious_gops++;
+				logg(W, "GOP ", gop_count, ": first frame is not a detected keyframe/IRAP; seek/edit stability may suffer\n");
+			}
+			total_video_frames++;
+			frames_added_this_gop++;
+			pkt_idx_++;
+		}
+
+		if (expected_frames_this_gop > 0 && frames_added_this_gop < expected_frames_this_gop) {
+			int missing = expected_frames_this_gop - frames_added_this_gop;
+			logg(V, "GOP ", gop_count, ": freezing ", missing, " missing frame(s) to preserve the timeline\n");
+			freezeVideoGap(missing);
+		}
+
+		if (is_hevc && frames_in_gop == expected_frames_this_gop && !hevc_samples.empty()) {
+			for (int f = 0; f < frames_in_gop && f < (int)hevc_samples.size() && f < (int)learned_slice_hist_by_pos.size(); ++f) {
+				if (hevc_samples[f].parse_ok && hevc_samples[f].slice_count > 0) {
+					learned_slice_hist_by_pos[f][hevc_samples[f].slice_count]++;
+					learned_slice_hist_global[hevc_samples[f].slice_count]++;
+				}
+			}
+			learned_clean_gops++;
+		}
+
+		logg(V, "GOP ", gop_count, ": ", frames_in_gop, " video frames, audio at ", audio_start, "\n");
+		bool has_full_audio_chunk = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
+		if (has_full_audio_chunk) {
+			pushAudioChunks(audio_start, audio_chunk_size_per_track_this_gop);
+			total_audio_chunks++;
+			pos = audio_start + total_audio_chunk_size_this_gop;
+		} else {
+			if (audio_track_idx >= 0 && audio_start < file_size) {
+				run_stats.gops_with_partial_audio++;
+				logg(W, "GOP ", gop_count, ": skipping audio because the remaining tail is incomplete or ambiguous (audio start=", fmtOff(audio_start), ", file end=", fmtOff(file_size), ")\n");
+			}
+
+			// No usable audio chunk - still move forward.
+			pos = has_next_rtmd ? next_rtmd_start : file_size;
+		}
+
+		// Add rtmd packets to rtmd track if it exists
+		if (rtmd_track_idx >= 0 && rtmd_count > 0) {
+			Track& rtmd_track = tracks_[rtmd_track_idx];
+			off_t rtmd_block_start = video_start - to_int64(rtmd_count) * rtmd_packet_size;
+
+			Track::Chunk rtmd_chunk;
+			rtmd_chunk.off_ = rtmd_block_start;
+			rtmd_chunk.size_ = to_int64(rtmd_count) * rtmd_packet_size;
+			rtmd_chunk.n_samples_ = rtmd_count;
+			rtmd_track.chunks_.push_back(rtmd_chunk);
+			rtmd_track.num_samples_ += rtmd_count;
+
+			total_rtmd_packets += rtmd_count;
+			pkt_idx_ += rtmd_count;
+		}
+
+		gop_count++;
+
+		if (pos <= gop_start) {
+			run_stats.suspicious_gops++;
+			logg(W, "GOP ", gop_count - 1, ": parser did not advance (pos=", fmtOff(pos), "), forcing stop to avoid infinite loop\n");
+			break;
+		}
+
+		// Progress indicator
+		if (gop_count % 10 == 0) {
+			outProgress(pos, file_size);
+		}
+	}
+
+	logg(I, "RSV recovery complete:\n");
+	logg(I, "  GOPs processed: ", gop_count, "\n");
+	logg(I, "  Video frames: ", total_video_frames, "\n");
+	logg(I, "  Audio chunks: ", total_audio_chunks, "\n");
+	logg(I, "  RTMD packets: ", total_rtmd_packets, "\n");
+	if (gop_count > 0) {
+		logg(I, "  Observed GOP frame range: ", run_stats.min_frames, "..", run_stats.max_frames, "\n");
+	}
+	logg(I, "  Suspicious GOPs: ", run_stats.suspicious_gops, "\n");
+	logg(I, "  RSV resyncs: ", run_stats.resyncs, "\n");
+	logg(I, "  GOPs without next rtmd in buffer: ", run_stats.gops_without_next_rtmd, "\n");
+	logg(I, "  GOPs with assumed tail audio: ", run_stats.gops_with_assumed_audio_tail, "\n");
+	logg(I, "  GOPs with skipped/partial audio: ", run_stats.gops_with_partial_audio, "\n");
+	logg(I, "  GOPs truncated for stability: ", run_stats.gops_truncated_for_stability, "\n");
+	logg(I, "  Trimmed HEVC samples: ", run_stats.samples_trimmed, "\n");
+	logg(I, "  Suspicious HEVC samples: ", run_stats.suspicious_samples, "\n");
+	logg(I, "  GOPs dropped by decoder validation: ", run_stats.gops_dropped_by_decoder, "\n");
+	logg(I, "  Leading GOPs dropped before stable start: ", run_stats.leading_gops_dropped, "\n");
+	logg(I, "  Decoder validation disabled automatically: ", run_stats.decoder_validation_disabled, "\n");
+	logg(I, "  GOPs with video lost but audio kept: ", run_stats.gops_video_dead_audio_saved, "\n");
+	logg(I, "  Freeze events: ", run_stats.freeze_events, "\n");
+	logg(I, "  Frames frozen to preserve timeline: ", run_stats.frames_frozen, "\n");
+	logg(I, "  Foreign rtmd blocks rejected by timecode: ", run_stats.phantom_blocks_rejected, "\n");
+	logg(I, "  Timecode gaps detected: ", run_stats.gaps_detected, " (", run_stats.gap_frames_total, " frames)\n");
+	logg(I, "  Silent audio chunks inserted for gaps: ", run_stats.silence_gap_chunks, "\n");
+
+	if (hevc_validation_frame) av_frame_free(&hevc_validation_frame);
+	if (hevc_validation_ctx) avcodec_free_context(&hevc_validation_ctx);
+
+	// Fix track timing
+	for (auto& track : tracks_) track.fixTimes();
+
+	// Save the recovered video
+	auto filename_fixed = getPathRepaired(filename_ok_, filename);
+	saveVideo(filename_fixed);
+}

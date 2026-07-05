@@ -1,0 +1,18 @@
+*.d
+*.o
+.build_*
+untrunc
+untrunc-*
+ffmpeg-*
+libav-*
+build
+*.pro.user
+
+# build artifacts / test data (added 2026-07-05)
+untrunc.exe
+*.dll
+*.exe
+testbed/original/
+testbed/patients/
+testbed/results/
+testbed/logs/
