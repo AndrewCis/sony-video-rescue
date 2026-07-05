@@ -863,6 +863,26 @@ void Mp4::repairRsvBen(const string& filename) {
 			" video samples => ", audio_samples_per_video_sample, " audio samples per video frame per track\n");
 	}
 
+	// Capture the reference's first video samples (offsets+sizes) before clear(),
+	// to seed the per-position pattern histograms from known-healthy GOPs.
+	vector<off_t> ref_seed_offs;
+	vector<int> ref_seed_sizes;
+	if (video_track_idx >= 0) {
+		Track& vt = tracks_[video_track_idx];
+		size_t si = 0;
+		for (auto& ch : vt.chunks_) {
+			if (ch.n_samples_ <= 0) break;
+			off_t off = ch.off_;
+			for (int k = 0; k < ch.n_samples_ && si < vt.sizes_.size(); k++, si++) {
+				if (ref_seed_offs.size() >= 130) break;
+				ref_seed_offs.push_back(off);
+				ref_seed_sizes.push_back(vt.sizes_[si]);
+				off += vt.sizes_[si];
+			}
+			if (ref_seed_offs.size() >= 130) break;
+		}
+	}
+
 	// NOW clear tracks to prepare for RSV parsing
 	duration_ = 0;
 	for (uint i = 0; i < tracks_.size(); i++)
@@ -934,6 +954,58 @@ void Mp4::repairRsvBen(const string& filename) {
 	// sized generously: frames_per_gop may be a fallback smaller than the real GOP
 	learned_slice_hist_by_pos.resize(256);
 	learned_poc_by_pos.resize(256);
+
+	// Seed the pattern histograms from the healthy reference so foreign slices in
+	// the very first GOPs of the damaged file are caught too (otherwise the
+	// positional checks only arm after 3 clean GOPs — a bootstrap blind spot).
+	if (!ref_seed_offs.empty() && ref_video_keyframes.size() >= 2) {
+		map<int, int> len_hist;
+		for (size_t i = 1; i < ref_video_keyframes.size(); ++i) {
+			int d = ref_video_keyframes[i] - ref_video_keyframes[i - 1];
+			if (d > 0 && d <= 255) len_hist[d]++;
+		}
+		int dom_len = dominantHistogramValue(len_hist);
+		int seeded = 0;
+		if (dom_len > 0) {
+			FileRead ref_read(filename_ok_);
+			vector<uchar> sample_buf;
+			for (size_t g = 0; g + 1 < ref_video_keyframes.size() && seeded < 4; ++g) {
+				int a = ref_video_keyframes[g], b = ref_video_keyframes[g + 1];
+				if (b - a != dom_len || a < 0) continue;
+				if (to_size_t(b) > ref_seed_offs.size()) break;
+				bool gop_ok = true;
+				vector<VideoSampleAnalysis> gop_samples(to_size_t(b - a));
+				for (int s = a; s < b; ++s) {
+					int sz = ref_seed_sizes[s];
+					if (sz <= 0 || sz > 64 * 1024 * 1024) { gop_ok = false; break; }
+					sample_buf.resize(to_size_t(sz));
+					ref_read.seek(ref_seed_offs[s]);
+					ref_read.readChar((char*)sample_buf.data(), sz);
+					auto an = is_hevc
+						? analyzeHevcSample(sample_buf.data(), sz, h265_params.ok ? &h265_params : nullptr)
+						: analyzeAvcSample(sample_buf.data(), sz, avc_sps);
+					if (!an.parse_ok) { gop_ok = false; break; }
+					gop_samples[to_size_t(s - a)] = an;
+				}
+				if (!gop_ok) continue;
+				for (int f = 0; f < b - a && f < (int)learned_slice_hist_by_pos.size(); ++f) {
+					auto& an = gop_samples[to_size_t(f)];
+					if (an.slice_count > 0) {
+						learned_slice_hist_by_pos[f][an.slice_count]++;
+						learned_slice_hist_global[an.slice_count]++;
+					}
+					if (an.poc_lsb >= 0) learned_poc_by_pos[f][an.poc_lsb]++;
+				}
+				learned_clean_gops++;
+				seeded++;
+			}
+		}
+		if (seeded > 0) {
+			logg(I, "pattern histograms seeded from ", seeded, " reference GOP(s) of ", dom_len, " frames\n");
+		} else {
+			logg(W, "could not seed pattern histograms from the reference; positional checks arm after 3 clean GOPs\n");
+		}
+	}
 
 	if (ref_gop_comp_offs.empty() && !ref_video_comp_offs.empty() && frames_per_gop > 0) {
 		vector<vector<int>> gop_patterns;
