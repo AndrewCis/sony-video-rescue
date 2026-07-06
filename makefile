@@ -43,6 +43,9 @@ else
 	#LDFLAGS += -L$(FFDIR)/libavresample -lavresample
 	#LDFLAGS += -lz -lbz2 -lX11 -lva -lva-drm -lva-x11 -llzma
 	LDFLAGS += -lpthread -lbcrypt -liconv -lws2_32
+	# static runtime: the exe carries no MinGW DLL dependencies, so it can sit
+	# next to a Qt GUI built with a different MinGW without DLL clashes
+	LDFLAGS += -static
 
 	ifeq ($(_OS), Darwin)
 		LDFLAGS += -liconv
