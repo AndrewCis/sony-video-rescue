@@ -752,8 +752,9 @@ bool isPointingAtRtmdHeader(FileRead& file) {
 // For more details see:
 // https://github.com/anthwlock/untrunc/pull/254
 // https://github.com/anthwlock/untrunc/blob/rsv-ben/RSV_FILE_FORMAT.md
-void Mp4::repairRsvBen(const string& filename) {
+void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_end, const string& out_tag) {
 	logg(I, "using RSV Ben recovery mode\n");
+	if (range_start < 0) range_start = 0;
 
 	auto& file_read = openFile(filename);
 
@@ -932,7 +933,20 @@ void Mp4::repairRsvBen(const string& filename) {
 	off_t file_size = file_read.length();
 	logg(I, "RSV file size: ", file_size, " bytes\n");
 
-	if (file_size > (1LL<<32)) {
+	// Carving support: the walk (and the output mdat) can be confined to a byte
+	// range of the image; everything outside is excluded from the written mdat via
+	// the existing sequences_to_exclude_ machinery.
+	off_t data_end = (range_end > 0) ? min(range_end, file_size) : file_size;
+	if (range_start > 0 || data_end < file_size) {
+		logg(I, "carving range: ", fmtOff(range_start), " .. ", fmtOff(data_end), "\n");
+		if (range_start > 0)
+			current_mdat_->sequences_to_exclude_.emplace_back(0, to_uint64(range_start));
+		if (data_end < file_size)
+			current_mdat_->sequences_to_exclude_.emplace_back(data_end, to_uint64(file_size - data_end));
+		current_mdat_->total_excluded_yet_ = range_start + (file_size - data_end);
+	}
+
+	if (data_end - range_start > (1LL<<32)) {
 		broken_is_64_ = true;
 		logg(I, "using 64-bit offsets for the RSV file\n");
 	}
@@ -940,8 +954,8 @@ void Mp4::repairRsvBen(const string& filename) {
 	// Auto-detect RSV structure parameters from the file itself
 	{
 		vector<uchar> detect_buf(128 * 1024 * 1024);
-		file_read.seek(0);
-		size_t detect_read = min((off_t)detect_buf.size(), file_size);
+		file_read.seek(range_start);
+		size_t detect_read = min((off_t)detect_buf.size(), data_end - range_start);
 		file_read.readChar((char*)detect_buf.data(), detect_read);
 
 		rtmd_packet_size = detectRtmdPacketSize(detect_buf.data(), detect_read, rtmd_packet_size);
@@ -1089,7 +1103,7 @@ void Mp4::repairRsvBen(const string& filename) {
 			logg(W, "could not extract a full reference GOP ctts pattern; falling back to generic ctts repetition\n");
 	}
 	// Process file GOP by GOP
-	off_t pos = 0;
+	off_t pos = range_start;
 	int gop_count = 0;
 	int total_video_frames = 0;
 	int total_audio_chunks = 0;
@@ -1176,9 +1190,9 @@ void Mp4::repairRsvBen(const string& filename) {
 		const size_t SCAN_BUF = 8 * 1024 * 1024;
 		vector<uchar> sbuf(SCAN_BUF);
 		off_t run_start = -1, run_len = 0, best_start = -1, best_len = 0;
-		off_t spos = 0;
-		while (spos < file_size) {
-			size_t n = to_size_t(min<off_t>((off_t)SCAN_BUF, file_size - spos));
+		off_t spos = range_start;
+		while (spos < data_end) {
+			size_t n = to_size_t(min<off_t>((off_t)SCAN_BUF, data_end - spos));
 			file_read.seek(spos);
 			file_read.readChar((char*)sbuf.data(), n);
 			for (size_t i = 0; i < n; i++) {
@@ -1229,7 +1243,7 @@ void Mp4::repairRsvBen(const string& filename) {
 	const size_t buf_size = 128 * 1024 * 1024;  // 128MB buffer (GOPs can be 25MB+ at high bitrates)
 	vector<uchar> buffer(buf_size);
 
-	while (pos < file_size) {
+	while (pos < data_end) {
 		off_t gop_start = pos;
 
 		// First, count rtmd packets to skip past them.
@@ -1237,7 +1251,7 @@ void Mp4::repairRsvBen(const string& filename) {
 		int rtmd_count = 0;
 		uchar rtmd_header[20];
 		vector<int64_t> block_counters;
-		while (pos + to_int64(rtmd_count) * rtmd_packet_size + 20 <= file_size && rtmd_count < 100) {
+		while (pos + to_int64(rtmd_count) * rtmd_packet_size + 20 <= data_end && rtmd_count < 100) {
 			file_read.seek(pos + to_int64(rtmd_count) * rtmd_packet_size);
 			file_read.readChar((char*)rtmd_header, 20);
 			if (!isRtmdHeader(rtmd_header)) break;
@@ -1270,14 +1284,14 @@ void Mp4::repairRsvBen(const string& filename) {
 
 		if (rtmd_count == 0) {
 			off_t search_window = max<off_t>(2 * 1024 * 1024, total_audio_chunk_size_this_gop * 2LL + rtmd_packet_size * 4LL);
-			auto resync = findRtmdNearFileOffset(file_read, pos, file_size, rtmd_packet_size, search_window, 2);
+			auto resync = findRtmdNearFileOffset(file_read, pos, data_end, rtmd_packet_size, search_window, 2);
 			if (resync.pos < 0) {
 				// Escalate: overwritten regions can be much larger than one GOP, so scan
 				// forward in 8MB windows (up to 64MB) before declaring the stream over.
 				const off_t step = 8 * 1024 * 1024;
-				off_t scan_end = min(file_size, pos + 64LL * 1024 * 1024);
+				off_t scan_end = min(data_end, pos + 64LL * 1024 * 1024);
 				for (off_t s = pos + search_window; s < scan_end && resync.pos < 0; s += step - 32) {
-					resync = findRtmdNearFileOffset(file_read, s, file_size, rtmd_packet_size, step, 2);
+					resync = findRtmdNearFileOffset(file_read, s, data_end, rtmd_packet_size, step, 2);
 				}
 			}
 			if (resync.pos >= 0 && resync.pos > pos) {
@@ -1378,7 +1392,7 @@ void Mp4::repairRsvBen(const string& filename) {
 			", expected video frames=", expected_frames_this_gop, ", expected audio bytes=", total_audio_chunk_size_this_gop, "\n");
 
 		file_read.seek(video_start);
-		size_t to_read = min((off_t)buf_size, file_size - video_start);
+		size_t to_read = min((off_t)buf_size, data_end - video_start);
 		file_read.readChar((char*)buffer.data(), to_read);
 
 		vector<off_t> frame_offsets;
@@ -1428,7 +1442,7 @@ void Mp4::repairRsvBen(const string& filename) {
 			gop_count++;
 			continue;
 		}
-		off_t next_rtmd_start = has_next_rtmd ? video_start + next_rtmd.pos : file_size;
+		off_t next_rtmd_start = has_next_rtmd ? video_start + next_rtmd.pos : data_end;
 		if (!has_next_rtmd) {
 			run_stats.gops_without_next_rtmd++;
 			logg(V, "GOP ", gop_count, ": no validated next rtmd block found in buffer, treating as tail GOP\n");
@@ -1440,20 +1454,20 @@ void Mp4::repairRsvBen(const string& filename) {
 			if (has_next_rtmd) {
 				audio_boundary = next_rtmd_start - total_audio_chunk_size_this_gop;
 			} else {
-				off_t candidate = file_size - total_audio_chunk_size_this_gop;
+				off_t candidate = data_end - total_audio_chunk_size_this_gop;
 				if (candidate > video_start) {
 					audio_boundary = candidate;
 					assume_audio_tail = true;
 					run_stats.gops_with_assumed_audio_tail++;
 				} else {
-					audio_boundary = file_size;
+					audio_boundary = data_end;
 				}
 			}
 		}
 		if (audio_boundary < video_start) {
 			run_stats.suspicious_gops++;
 			logg(W, "GOP ", gop_count, ": computed audio boundary before video start (", fmtOff(audio_boundary), " < ", fmtOff(video_start), "), clamping to file boundary\n");
-			audio_boundary = has_next_rtmd ? next_rtmd_start : file_size;
+			audio_boundary = has_next_rtmd ? next_rtmd_start : data_end;
 		}
 
 		off_t parse_len = max<off_t>(0, audio_boundary - video_start);
@@ -1593,7 +1607,7 @@ void Mp4::repairRsvBen(const string& filename) {
 					expected_frames_this_gop, " frame(s) to preserve the timeline\n");
 				freezeVideoGap(expected_frames_this_gop);
 				bool audio_added = false;
-				if (audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size) {
+				if (audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= data_end) {
 					if (!audioChunkPlausible(audio_start, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)
 							&& pushSilenceChunks(audio_chunk_size_per_track_this_gop)) {
 						run_stats.audio_chunks_noise_replaced++;
@@ -1656,7 +1670,7 @@ void Mp4::repairRsvBen(const string& filename) {
 
 		if (drop_gop_for_decoder) {
 			freezeVideoGap(expected_frames_this_gop);
-			bool audio_available = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
+			bool audio_available = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= data_end;
 			bool audio_added = false;
 			if (audio_available && !g_rsv_no_fill && !tracks_[video_track_idx].times_.empty()) {
 				if (!audioChunkPlausible(audio_start, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)
@@ -1675,7 +1689,7 @@ void Mp4::repairRsvBen(const string& filename) {
 			if (audio_available) {
 				pos = audio_start + total_audio_chunk_size_this_gop;
 			} else {
-				pos = has_next_rtmd ? next_rtmd_start : file_size;
+				pos = has_next_rtmd ? next_rtmd_start : data_end;
 			}
 			gop_count++;
 			continue;
@@ -1762,12 +1776,12 @@ void Mp4::repairRsvBen(const string& filename) {
 		}
 
 		logg(V, "GOP ", gop_count, ": ", frames_in_gop, " video frames, audio at ", audio_start, "\n");
-		bool has_full_audio_chunk = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= file_size;
+		bool has_full_audio_chunk = audio_track_idx >= 0 && audio_start + total_audio_chunk_size_this_gop <= data_end;
 		if (has_full_audio_chunk) {
 			off_t a_push = audio_start;
 			if (assume_audio_tail && !g_rsv_no_fill
 					&& video_end > video_start
-					&& video_end + total_audio_chunk_size_this_gop <= file_size
+					&& video_end + total_audio_chunk_size_this_gop <= data_end
 					&& audioChunkPlausible(video_end, total_audio_chunk_size_this_gop, buffer.data(), to_read, video_start)) {
 				// Finalized MP4s have zero padding + moov after the media data, so the
 				// file-end guess would grab those bytes; the real tail audio sits right
@@ -1785,13 +1799,13 @@ void Mp4::repairRsvBen(const string& filename) {
 			total_audio_chunks++;
 			pos = audio_start + total_audio_chunk_size_this_gop;
 		} else {
-			if (audio_track_idx >= 0 && audio_start < file_size) {
+			if (audio_track_idx >= 0 && audio_start < data_end) {
 				run_stats.gops_with_partial_audio++;
-				logg(W, "GOP ", gop_count, ": skipping audio because the remaining tail is incomplete or ambiguous (audio start=", fmtOff(audio_start), ", file end=", fmtOff(file_size), ")\n");
+				logg(W, "GOP ", gop_count, ": skipping audio because the remaining tail is incomplete or ambiguous (audio start=", fmtOff(audio_start), ", file end=", fmtOff(data_end), ")\n");
 			}
 
 			// No usable audio chunk - still move forward.
-			pos = has_next_rtmd ? next_rtmd_start : file_size;
+			pos = has_next_rtmd ? next_rtmd_start : data_end;
 		}
 
 		// Add rtmd packets to rtmd track if it exists
@@ -1820,7 +1834,7 @@ void Mp4::repairRsvBen(const string& filename) {
 
 		// Progress indicator
 		if (gop_count % 10 == 0) {
-			outProgress(pos, file_size);
+			outProgress(pos - range_start, data_end - range_start);
 		}
 	}
 
@@ -1855,10 +1869,23 @@ void Mp4::repairRsvBen(const string& filename) {
 	if (hevc_validation_frame) av_frame_free(&hevc_validation_frame);
 	if (hevc_validation_ctx) avcodec_free_context(&hevc_validation_ctx);
 
+	// Carving: chunk offsets are absolute into the image; stamp the leading
+	// exclusion so applyExcludedToOffs() maps them into the trimmed output mdat.
+	if (range_start > 0) {
+		for (auto& track : tracks_)
+			for (auto& c : track.chunks_)
+				c.already_excluded_ = range_start;
+	}
+
 	// Fix track timing
 	for (auto& track : tracks_) track.fixTimes();
 
 	auto filename_fixed = getPathRepaired(filename_ok_, filename);
+	if (!out_tag.empty()) {
+		auto dot = filename_fixed.find_last_of('.');
+		if (dot == string::npos) filename_fixed += out_tag;
+		else filename_fixed.insert(dot, out_tag);
+	}
 
 	// Damage report (fase 1): machine-readable account of what was lost and where.
 	if (!g_dont_write) {
@@ -1936,7 +1963,7 @@ void Mp4::repairRsvBen(const string& filename) {
 // consecutive packets into blocks, groups blocks into clip candidates by timecode
 // continuity, prints a census and writes <image>.clipmap.json.
 
-void rsvScanImage(const string& filename) {
+vector<RsvClipCandidate> rsvScanImage(const string& filename) {
 	FileRead file(filename);
 	off_t file_size = file.length();
 	logg(I, "scanning ", filename, " (", file_size, " bytes) for Sony rtmd islands\n");
@@ -2136,4 +2163,17 @@ void rsvScanImage(const string& filename) {
 		rep << "\n  ]\n}\n";
 		logg(I, "clip map written: ", json_path, "\n");
 	}
+
+	vector<RsvClipCandidate> result;
+	for (size_t c = 0; c < clips.size(); ++c) {
+		RsvClipCandidate rc;
+		rc.first_off = clips[c].first_off;
+		rc.end_off = clips[c].last_end;
+		rc.tc_start_sec = clips[c].tc_start_sec;
+		rc.tc_end_sec = clips[c].tc_end_sec;
+		rc.packets = clips[c].packets;
+		rc.continuation_of = continuation_of[c];
+		result.push_back(rc);
+	}
+	return result;
 }

@@ -61,6 +61,7 @@ void usage() {
 	     << "-f  - find all atoms and check their lenghts\n"
 	     << "-lsm - find all mdat,moov atoms\n"
 	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
+	     << "-rsv-carve - scan a raw image and reconstruct every clip found: untrunc -rsv-carve <ok.mp4> <image>\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
 	     << "\n"
@@ -107,6 +108,7 @@ int main(int argc, char *argv[]) {
 	bool unite = false;
 	bool listm = false;
 	bool rsv_scan = false;
+	bool rsv_carve = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	off_t arg_offset = -1;
@@ -161,6 +163,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "rsv-ben") g_rsv_ben_mode = true;
 			else if (a == "rsv-nofill") g_rsv_no_fill = true;
 			else if (a == "rsv-scan") rsv_scan = true;
+			else if (a == "rsv-carve") rsv_carve = true;
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
 			else if (a == "skip") g_skip_existing = true;
@@ -206,6 +209,32 @@ int main(int argc, char *argv[]) {
 	try {
 		if (find_atoms) {Atom::findAtomNames(ok); return 0;}
 		if (rsv_scan) {rsvScanImage(ok); return 0;}
+		if (rsv_carve) {
+			chkC();
+			g_rsv_ben_mode = true;
+			auto clips = rsvScanImage(corrupt);
+			if (clips.empty()) {
+				logg(W, "no Sony clips found in the image\n");
+				return 0;
+			}
+			off_t img_size = 0;
+			{
+				FileRead img(corrupt);
+				img_size = img.length();
+			}
+			for (size_t i = 0; i < clips.size(); ++i) {
+				// each clip owns the image up to where the next one begins, so its
+				// trailing video/audio (which live after the last rtmd block) fit
+				off_t carve_end = (i + 1 < clips.size()) ? clips[i + 1].first_off : img_size;
+				cout << '\n';
+				logg(I, "=== reconstructing clip ", i, " [", clips[i].first_off, " .. ", carve_end, ") ===\n");
+				Mp4 mp4c;
+				g_mp4 = &mp4c;
+				mp4c.parseOk(ok);
+				mp4c.repairRsvBen(corrupt, clips[i].first_off, carve_end, ss("_clip", (int)i));
+			}
+			return 0;
+		}
 		if (unite) {chkC(); Mp4::unite(ok, corrupt); return 0;}
 		if (shorten) {Mp4::shorten(ok, corrupt.size() ? stoi(corrupt) : 500, force_shorten); return 0;}
 		if (listm) {Mp4::listm(ok); return 0;}

@@ -90,7 +90,8 @@ public:
 	void dumpSamples();
 	void analyze(bool gen_off_map=false);
 	void repair(const std::string& filename);
-	void repairRsvBen(const std::string& filename);
+	void repairRsvBen(const std::string& filename, off_t range_start = 0, off_t range_end = -1,
+	                  const std::string& out_tag = "");
 
 	bool wouldMatch(const WouldMatchCfg& cfg);
 	bool wouldMatch2(const uchar* start);
