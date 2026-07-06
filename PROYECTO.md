@@ -1,0 +1,301 @@
+# Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
+
+> Documento vivo. Última actualización: 2026-07-06.
+> Repos locales: motor `C:\work\untrunc-master` (14 commits) · GUI `C:\work\untrunc-gui` (2 commits).
+> Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
+
+---
+
+## 1. Qué es esto y por qué existe
+
+Herramienta de **rescate forense de video** para material de cámara Sony (XAVC).
+Nació de un caso real: videos borrados de una tarjeta/disco, "recuperados" por
+software genérico como cáscaras de ceros, e imposibles de abrir. La conclusión
+—esos archivos concretos eran irrecuperables (ceros físicos)— llevó al objetivo
+mayor: **una herramienta útil para el mundo que rescate video de archivos
+parcialmente corruptos, fragmentos e imágenes de disco crudas**, con una
+filosofía que ningún producto comercial ofrece:
+
+> **Freeze beats glitch, and honesty beats both.**
+> (Mejor congelar que mostrar basura; mejor decir la verdad que fingir magia.)
+
+Punto de partida técnico: un fork de **untrunc** que Juan ya había modificado
+para reparar RSV de Sony. Ese fork solo sabía reparar archivos *truncados*
+(cortados al final). Todo lo demás en este documento se construyó encima.
+
+**Diferenciadores frente a lo que existe:**
+- untrunc clásico: solo truncamiento; corrupción a mitad de archivo lo rompe.
+- Herramientas comerciales (Stellar, Repairit…): opacas, caras, sin decir qué se perdió.
+- FFmpeg: decodifica tolerando errores, pero no reconstruye índices ni entiende la cámara.
+- **Nadie** hace bien: fragmentos carveados + regiones sobrescritas + línea de
+  tiempo preservada + informe honesto del daño. Ese es el hueco que llenamos.
+
+---
+
+## 2. Dónde estamos (mapa de versiones)
+
+| Versión | Alcance | Estado |
+|---|---|---|
+| **v0.1 — Sony XAVC** | Banco de pruebas, mapa de daño, rescate parcial, freeze+audio, informe JSON | ✅ **Completa y superada** |
+| **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ⚠️ ~35% (H.264 escrito sin validar; perfiles embrionarios; multi-marca 0%) |
+| **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ⚠️ ~60% (lado Sony hecho; falta MPEG-TS y otras marcas) |
+| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~50% (GUI ✅, docs ✅, GitHub y biblioteca pendientes) |
+
+**Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
+caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona
+de punta a punta. El camino a v1.0 pasa por **un solo desafío grande**
+(generalizar más allá de las balizas Sony) + dos trámites (validar H.264 con un
+clip XAVC S real, publicar en GitHub).
+
+---
+
+## 3. Capacidades actuales (lo que antes NO podía)
+
+El untrunc original hacía **una** cosa: reparar un RSV truncado con una
+referencia. Todo lo siguiente es nuevo:
+
+### Tipos de daño que ahora entiende
+- ✅ RSV truncado (apagón) — lo que ya hacía
+- ✅ MP4 **finalizado** dañado (no solo RSV)
+- ✅ **Índice destruido** (átomo `moov` perdido) → recuperación 100%
+- ✅ **Regiones sobrescritas en medio del archivo**: por ceros, por texto/
+  documentos, o por **otro video encima** (el caso que motivó todo)
+- ✅ Archivos fragmentados o mezclados con datos ajenos en un disco
+
+### Inteligencia nueva
+- **Timecode SMPTE del rtmd como oráculo**: los paquetes de metadatos Sony
+  llevan HH:MM:SS:FF (bytes 13-17). Se usa para: expulsar pedazos de otros
+  clips sobrescritos, medir huecos con precisión de frame, y agrupar fragmentos
+  dispersos de una misma toma.
+- **Validación a nivel de códec** (HEVC + H.264): estructura NAL, conteo de
+  slices, y **POC (picture order count) por slice** — un slice ajeno que "parece
+  válido" pero referencia el frame equivocado se detecta y se corta.
+- **Patrones aprendidos de la referencia**: histogramas de slices y POC por
+  posición del GOP se **siembran desde el archivo sano** antes de tocar el
+  dañado → protección desde el primer GOP (sin punto ciego de arranque).
+- **Decodificador en modo estricto** (`AV_EF_EXPLODE`): el daño de bitstream se
+  reporta en vez de ocultarse con concealment.
+- **Recorte preventivo**: al truncar un GOP se corta un frame extra hacia atrás
+  (el sample "rozado" que contiene el inicio de la región decodifica basura
+  válida-en-apariencia).
+
+### Preservación y honestidad
+- **Nunca desincroniza**: cada hueco de video se cubre congelando el último
+  frame válido (vía stts por muestra); cada hueco de audio se rellena con
+  silencio apuntado a un run de ceros del propio archivo. Duración y sync A/V
+  exactas de punta a punta, siempre.
+- **Audio anti-ruido**: chunks PCM cuyos bytes parecen datos comprimidos (video
+  ajeno sonando como ruido a todo volumen) se reemplazan por silencio.
+- **Informe JSON de daños** junto a cada salida: cada evento (tipo, GOP, offset
+  físico, frames, rango de tiempo del clip en ms, si el audio sobrevivió).
+- **Compactado**: el MP4 de salida contiene solo los bytes referenciados → su
+  peso refleja lo que realmente sobrevivió.
+- **Sin falsos positivos de éxito**: si no hay nada recuperable (cáscara de
+  ceros), no escribe un MP4 vacío "negro" — solo el informe, con aviso claro.
+
+---
+
+## 4. Los tres modos
+
+| Modo | Comando | Qué hace | Cuándo usarlo |
+|---|---|---|---|
+| **Reparar** | `untrunc -n -rsv-ben <ref.mp4> <dañado>` | Un archivo enfermo + un clip sano de la misma cámara → video reparado + informe | El paciente es *un archivo* (RSV o MP4) |
+| **Escanear** | `untrunc -rsv-scan <imagen>` | Sin referencia: censa qué grabaciones Sony sobreviven en un blob/imagen cruda (cuántas, timecode, duración, cuáles son la misma toma). No modifica nada | "¿Queda algo de mis videos en este disco?" |
+| **Carve** | `untrunc -n -rsv-carve <ref.mp4> <imagen>` | Censo + reconstruye cada grabación como su propio MP4, fusionando fragmentos dispersos (huecos congelados) y descartando lo ajeno | Rescatar todo lo rescatable de un disco revuelto |
+
+Flags auxiliares: `-rsv-nofill` (desactiva la preservación de línea de tiempo,
+para comparaciones A/B), `-vv` (log detallado), `-dst <dir>` (carpeta de salida).
+
+La GUI (`UntruncGui.exe`) envuelve los tres modos con un selector, validaciones
+por modo, log en vivo, y el panel **"Mapa del daño"** que pinta cada informe
+como barra de línea de tiempo con colores y tooltips.
+
+---
+
+## 5. Arquitectura / Pipeline
+
+Todo el trabajo propio vive en **`src/rsv.cpp`** (~2.100 líneas). El resto es el
+untrunc heredado (parser de átomos MP4, tracks, escritura).
+
+### Tubería de una reparación (`repairRsvBen`)
+```
+1. Parse de la referencia sana  →  parámetros del códec (SPS/PPS/hvcC),
+                                    timescale, ratios audio/video/rtmd,
+                                    SIEMBRA de histogramas (slices+POC por pos)
+2. Auto-detección               →  tamaño de paquete rtmd, frames por GOP
+3. Walk GOP por GOP:            (opcionalmente confinado a un rango [start,end))
+     a. contar paquetes rtmd + leer su timecode
+     b. validar continuidad de timecode → expulsar bloques ajenos,
+        medir/congelar huecos de GOPs destruidos
+     c. localizar frames (AUD + parser de access units)
+     d. análisis estructural por sample (NAL, slices, POC, colas de basura)
+     e. validación por decodificador (libavcodec estricto)
+     f. truncar en el primer sample sospechoso (−1 preventivo)
+     g. emitir video válido; congelar lo perdido (stts); coser audio o silencio
+4. Compactar mdat               →  excluir todo byte no referenciado
+5. Escribir MP4 + informe JSON  (o solo informe si no hay nada)
+```
+
+### Tubería de carving (`rsvScanImage` + driver `-rsv-carve`)
+```
+1. Escaneo de la imagen         →  islas de paquetes rtmd → bloques → clips
+                                    (agrupados por continuidad de timecode)
+2. Detección de continuaciones  →  clips que son fragmentos de una misma toma
+3. Por cada cadena de clips:    →  repairRsvBen confinado al rango de la cadena
+                                    (el walker rechaza intrusos y congela huecos)
+4. Salidas                      →  <imagen>_fixed-rsvBen_clipN.MP4 + report.json
+                                    + <imagen>.clipmap.json (censo)
+```
+
+### Piezas clave y lecciones aprendidas (para no repetir errores)
+- `constant_duration_` debe resetearse a −1 al primer freeze, o `fixTimes()`
+  ignora las duraciones por muestra.
+- El campo u16 del rtmd NO es un contador lineal: es **frames módulo fps** del
+  timecode (rompe en el wrap 23→0). Convertir a frame absoluto con HH:MM:SS.
+- POC con `log2_max_poc_lsb=16` usa valores **negativos** en leading pictures
+  (0xFFFE = −2) → el chequeo de rango debe centrar con signo.
+- El EMA bytes/frame se mide **bloque-inicio a bloque-inicio**, no entre
+  paquetes adyacentes (esos difieren en 1 frame, no en un GOP).
+- El audio "assumed tail" del último GOP apuntaba a `file_size - chunk`, que en
+  un MP4 finalizado es el moov+XML → ráfaga de ruido al final de TODA
+  reparación. Ahora se toma tras el último frame de video.
+- untrunc se linkea **`-static`**: su runtime MinGW (msys64) chocaba con el de
+  Qt (mingw1310) al convivir en la misma carpeta.
+
+---
+
+## 6. Roadmap detallado
+
+### ✅ v0.1 — Sony XAVC (COMPLETA)
+- [x] Banco de pruebas sintético (7 pacientes desde C7418 + arnés de medición)
+- [x] Mapa/informe de daño (JSON por reparación)
+- [x] Rescate parcial de GOPs (truncado en el primer sample malo)
+- [x] Preservación de línea de tiempo (freeze vía stts)
+- [x] Rescate de audio PCM + silencio sintético
+- [x] Validación por timecode rtmd (anti-fantasmas, medición de huecos)
+- [x] Validación POC (por AU y por slice) + siembra desde la referencia
+- [x] Anti-glitch: decoder estricto, IRAP a mitad de GOP, recorte preventivo
+- [x] Audio anti-ruido (heurística de verosimilitud PCM)
+- [x] Carving: scan de islas + carve por clip + fusión de continuaciones
+- [x] Compactado del mdat de salida
+- [x] GUI con mapa de daño visual
+- [x] Verificado visualmente por el usuario (5 rondas VLC, cero glitches)
+
+### ⚠️ v0.2 — ISO-BMFF genérico (SIGUIENTE GRAN BLOQUE)
+- [~] **H.264 en paridad**: código escrito, sin regresiones — **falta validar
+  con un clip XAVC S real** (Juan debe grabar: MENU → Formato de archivo →
+  XAVC S; los "XAVC HS" son HEVC). ~80%.
+- [ ] **Perfiles de cámara formalizados**: hoy el aprendizaje de la referencia
+  es en memoria. Falta: guardar/cargar un perfil como archivo (patrón de
+  entrelazado, tamaños de paquete, GOP, SPS/PPS, balizas) reutilizable sin
+  re-analizar la referencia cada vez.
+- [ ] **Multi-marca (Canon/DJI/GoPro/iPhone)** — el salto técnico grande: el
+  motor navega hoy con las balizas rtmd de Sony. Otras cámaras no las tienen →
+  se necesita una **segunda estrategia de navegación** (GOPs por keyframes +
+  firmas de códec, estilo untrunc clásico, con todas nuestras capas de
+  tolerancia encima). 0%.
+- [ ] Corpus de prueba multi-marca (samples de Canon/DJI/GoPro/iPhone).
+
+### ⚠️ v0.3 — Entrada universal (PARCIAL, nos adelantamos)
+- [x] Archivo corrupto, RSV, MP4 finalizado o imagen de disco cruda por la
+  misma tubería (lado Sony).
+- [x] Fusión de fragmentos dispersos de una misma toma.
+- [ ] **MPEG-TS / AVCHD** (.MTS/.M2TS) — "el regalo": TS es auto-sincronizante
+  (paquetes de 188 bytes con byte de sync), el formato más fácil de carvear.
+- [ ] Que la tubería universal sirva a las otras marcas (depende de v0.2).
+
+### ⚠️ v1.0 — Para el mundo
+- [x] GUI (con mapa de daño — más completa de lo prometido).
+- [x] Documentación técnica (README_RSV_PATCH.md + este documento).
+- [ ] **Publicar en GitHub** (10 min; necesita la cuenta de Juan). Nota: al
+  heredar de untrunc el proyecto es **GPL** — obligatoriamente open-source.
+- [ ] **Biblioteca comunitaria de perfiles de cámara** (depende de v0.2).
+- [ ] Documentación para público general (guía de usuario, no solo técnica).
+
+---
+
+## 7. Backlog de ideas aprobadas (más allá de v1.0)
+
+Ideas que discutimos y queremos hacer, para tener presentes:
+
+- **Frames negros reales** (v0.1 fase 4, descartada a propósito): el freeze
+  resultó mejor y más compatible. Solo si algún día se quiere el efecto
+  "pantalla negra" en vez de congelado — requiere recompilar FFmpeg con
+  encoder, o NALs grises artesanales (difícil con HEVC 10-bit 4:2:2).
+- **Detección de discontinuidad por timecode en clips desordenados**: cuando la
+  herramienta de recuperación reensambló clusters fuera de orden. Defensa
+  parcial ya existe (resync); la completa usaría timecodes rtmd para detectar
+  saltos hacia atrás.
+- **Compactar bytes foráneos en cadenas fusionadas** — hecho en v0.1, pero
+  revisar el caso de cadenas muy fragmentadas.
+- **Reporte de pérdidas como rangos de tiempo humanos** en la GUI ("perdiste
+  00:03:12–00:03:14") — el dato ya está en el JSON, falta mostrarlo como texto
+  además de la barra.
+- **Modo lote**: procesar una carpeta entera de archivos dañados de una vez.
+- **Estimación de "salud" antes de reparar**: una pasada rápida que diga "este
+  archivo tiene ~15% de daño, esperá recuperar ~85%" antes de correr todo.
+- **Escaneo directo de medio físico** (`\\.\PhysicalDrive`): apuntar el scan a
+  un disco/SD conectado sin hacer imagen primero (solo lectura, sin riesgo).
+
+---
+
+## 8. Referencia técnica
+
+### Build del motor (Windows / MSYS2)
+```bash
+MSYSTEM=MINGW64 bash -lc "cd /c/work/untrunc-master && make untrunc-60 -j8"
+# produce untrunc-60.exe (estático)
+```
+Requiere el árbol de FFmpeg 6.0 en `ffmpeg-6.0/` (el makefile lo descarga y
+configura — solo decoders, sin encoders). Toolchain: `C:\msys64\mingw64\bin\g++`
++ `C:\msys64\usr\bin\make` (no están en PATH).
+
+### Build de la GUI (Qt 6.11 headless)
+```powershell
+cmake -S C:\work\untrunc-gui -B C:\work\untrunc-gui\build-cli -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.11.0\mingw_64 `
+  -DCMAKE_C_COMPILER=C:/Qt/Tools/mingw1310_64/bin/gcc.exe `
+  -DCMAKE_CXX_COMPILER=C:/Qt/Tools/mingw1310_64/bin/g++.exe `
+  -DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe
+cmake --build C:\work\untrunc-gui\build-cli
+# OJO: cerrar la GUI antes de copiar el exe a dist (queda bloqueado)
+```
+
+### Distribuible
+`C:\work\untrunc-master\dist\` = UntruncGui.exe + untrunc.exe (estático) + DLLs
+de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
+
+### Banco de pruebas (`testbed/`)
+- `make-patients.ps1` — 7 pacientes dañados desde C7418 + mapa de GOPs.
+- `run-harness.ps1` — corre la reparación sobre todos y emite tabla comparativa.
+- `make-carving-image.ps1` — imagen de disco sintética (fragmentos de 2 clips +
+  relleno) para probar scan/carve.
+
+### Archivos de referencia reales
+- `testbed/original/C7418.MP4` — clip sano Sony (hvc1 + twos PCM + rtmd @19456).
+- `testbed/original/C2490.MP4` — otro clip sano (también HEVC; sirvió para
+  validar referencia cruzada entre grabaciones de la misma cámara).
+
+### Resultados actuales del banco (última corrida)
+| Paciente | Daño | Frames reales | Congelados | Sync | Peso |
+|---|---|---|---|---|---|
+| P0 control | 0% | 912 | 0 | exacta | 463.8 MB |
+| P1 ceros 3×8MB | 5.2% | 832 | 80 | exacta | 425 MB |
+| P2 ceros disperso | 2.6% | 686 | 227 | ±41ms | 356.6 MB |
+| P3 video ajeno | 3.5% | 847 | 65 | exacta | 433.7 MB |
+| P4 texto | 1.3% | 846 | 66 | exacta | 432.3 MB |
+| P5 pesado | 15.8% | 357 | 507 | exacta | 193.5 MB |
+| P6 moov destruido | índice | 912 | 0 | exacta | 463.8 MB |
+
+---
+
+## 9. Próximos pasos recomendados (orden sugerido)
+
+1. **Validar H.264** — Juan graba un clip corto en XAVC S; se monta el banco AVC
+   y se cierra la paridad (v0.2 al 80%→100% de ese punto). *10 min de Juan.*
+2. **Publicar en GitHub** — protege el trabajo fuera del disco local y planta la
+   bandera del proyecto open-source. *~10 min, necesita cuenta de Juan.*
+3. **Probar contra un medio real** — correr `-rsv-scan` sobre un disco/imagen de
+   verdad (la prueba de fuego fuera del laboratorio).
+4. **Salto multi-marca** (v0.2, bloque grande) — segunda estrategia de
+   navegación para cámaras sin balizas rtmd. Empezar por MPEG-TS ("el regalo").
