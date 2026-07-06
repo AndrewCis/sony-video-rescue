@@ -933,18 +933,12 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 	off_t file_size = file_read.length();
 	logg(I, "RSV file size: ", file_size, " bytes\n");
 
-	// Carving support: the walk (and the output mdat) can be confined to a byte
-	// range of the image; everything outside is excluded from the written mdat via
-	// the existing sequences_to_exclude_ machinery.
+	// Carving support: the walk can be confined to a byte range of the image. The
+	// output mdat gets compacted at the end (only chunk-referenced regions are
+	// written), so no exclusions need to be registered here.
 	off_t data_end = (range_end > 0) ? min(range_end, file_size) : file_size;
-	if (range_start > 0 || data_end < file_size) {
+	if (range_start > 0 || data_end < file_size)
 		logg(I, "carving range: ", fmtOff(range_start), " .. ", fmtOff(data_end), "\n");
-		if (range_start > 0)
-			current_mdat_->sequences_to_exclude_.emplace_back(0, to_uint64(range_start));
-		if (data_end < file_size)
-			current_mdat_->sequences_to_exclude_.emplace_back(data_end, to_uint64(file_size - data_end));
-		current_mdat_->total_excluded_yet_ = range_start + (file_size - data_end);
-	}
 
 	if (data_end - range_start > (1LL<<32)) {
 		broken_is_64_ = true;
@@ -1869,12 +1863,59 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 	if (hevc_validation_frame) av_frame_free(&hevc_validation_frame);
 	if (hevc_validation_ctx) avcodec_free_context(&hevc_validation_ctx);
 
-	// Carving: chunk offsets are absolute into the image; stamp the leading
-	// exclusion so applyExcludedToOffs() maps them into the trimmed output mdat.
-	if (range_start > 0) {
+	// Compact the output mdat: keep only the byte regions actually referenced by
+	// chunks — foreign clips, fillers, rejected GOPs and container tails are
+	// dropped. Chunk offsets are remapped through the existing
+	// sequences_to_exclude_ / already_excluded_ machinery.
+	{
+		vector<pair<off_t, off_t>> keep;  // [start, end)
 		for (auto& track : tracks_)
 			for (auto& c : track.chunks_)
-				c.already_excluded_ = range_start;
+				if (c.size_ > 0) keep.emplace_back(c.off_, c.off_ + c.size_);
+		sort(keep.begin(), keep.end());
+
+		const off_t GLUE = 64 * 1024;  // small unreferenced holes stay included
+		vector<pair<off_t, off_t>> merged_keep;
+		for (auto& iv : keep) {
+			if (!merged_keep.empty() && iv.first <= merged_keep.back().second + GLUE)
+				merged_keep.back().second = max(merged_keep.back().second, iv.second);
+			else
+				merged_keep.push_back(iv);
+		}
+
+		if (!merged_keep.empty()) {
+			current_mdat_->sequences_to_exclude_.clear();
+			int64_t total_excluded = 0;
+			off_t prev_end = 0;
+			vector<pair<off_t, int64_t>> excluded_before;  // (keep start, excluded bytes before it)
+			for (auto& iv : merged_keep) {
+				if (iv.first > prev_end) {
+					current_mdat_->sequences_to_exclude_.emplace_back(prev_end, to_uint64(iv.first - prev_end));
+					total_excluded += iv.first - prev_end;
+				}
+				excluded_before.emplace_back(iv.first, total_excluded);
+				prev_end = max(prev_end, iv.second);
+			}
+			if (prev_end < file_size) {
+				current_mdat_->sequences_to_exclude_.emplace_back(prev_end, to_uint64(file_size - prev_end));
+				total_excluded += file_size - prev_end;
+			}
+			current_mdat_->total_excluded_yet_ = total_excluded;
+
+			for (auto& track : tracks_) {
+				for (auto& c : track.chunks_) {
+					size_t lo = 0, hi = excluded_before.size();
+					while (lo + 1 < hi) {
+						size_t mid = (lo + hi) / 2;
+						if (excluded_before[mid].first <= c.off_) lo = mid;
+						else hi = mid;
+					}
+					c.already_excluded_ = excluded_before[lo].second;
+				}
+			}
+			logg(I, "output mdat compacted: ", merged_keep.size(), " kept region(s), ",
+				total_excluded, " bytes of unreferenced data excluded\n");
+		}
 	}
 
 	// Fix track timing
