@@ -1930,3 +1930,210 @@ void Mp4::repairRsvBen(const string& filename) {
 	// Save the recovered video
 	saveVideo(filename_fixed);
 }
+
+// ---- Carving pass 1: rtmd island scan ----------------------------------------
+// Scans any raw image/blob for Sony rtmd packets (no reference needed), collapses
+// consecutive packets into blocks, groups blocks into clip candidates by timecode
+// continuity, prints a census and writes <image>.clipmap.json.
+
+void rsvScanImage(const string& filename) {
+	FileRead file(filename);
+	off_t file_size = file.length();
+	logg(I, "scanning ", filename, " (", file_size, " bytes) for Sony rtmd islands\n");
+
+	struct ScanBlock {
+		off_t start = -1;
+		int packets = 0;
+		int pkt_size = 0;
+		int hh0 = 0, mm0 = 0, ss0 = 0, ff0 = 0;
+		int hh1 = 0, mm1 = 0, ss1 = 0, ff1 = 0;
+		int64_t tcsec0() const { return (int64_t)hh0 * 3600 + mm0 * 60 + ss0; }
+		int64_t tcsec1() const { return (int64_t)hh1 * 3600 + mm1 * 60 + ss1; }
+		off_t end() const { return start + (off_t)max(1, packets) * max(pkt_size, 12); }
+	};
+	vector<ScanBlock> blocks;
+	int single_packet_hits = 0;
+
+	const size_t CHUNK = 64 * 1024 * 1024;
+	vector<uchar> buf(CHUNK + 32);
+	off_t pos = 0;
+	size_t carry = 0;
+	ScanBlock cur;
+
+	auto flushCur = [&]() {
+		if (cur.start >= 0) {
+			if (cur.packets >= 2 && blocks.size() < 200000) blocks.push_back(cur);
+			else if (cur.packets == 1) single_packet_hits++;
+		}
+		cur = ScanBlock();
+	};
+
+	while (pos < file_size) {
+		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, file_size - pos));
+		file.seek(pos);
+		file.readChar((char*)buf.data() + carry, to_read);
+		size_t avail = carry + to_read;
+		off_t base = pos - to_int64(carry);
+
+		size_t i = 0;
+		while (i + 18 <= avail) {
+			if (!isRtmdHeader(buf.data() + i)) { i++; continue; }
+			off_t abs_off = base + to_int64(i);
+			int hh = buf[i + 13], mm = buf[i + 14], ss = buf[i + 15];
+			int ff = (buf[i + 16] << 8) | buf[i + 17];
+
+			bool extended = false;
+			if (cur.start >= 0) {
+				if (cur.pkt_size == 0) {
+					off_t delta = abs_off - cur.start;
+					if (delta > 1000 && delta < 1000000) {
+						cur.pkt_size = (int)delta;
+						extended = true;
+					}
+				} else if (abs_off == cur.start + (off_t)cur.packets * cur.pkt_size) {
+					extended = true;
+				}
+			}
+			if (extended) {
+				cur.packets++;
+				cur.hh1 = hh; cur.mm1 = mm; cur.ss1 = ss; cur.ff1 = ff;
+			} else {
+				flushCur();
+				cur.start = abs_off;
+				cur.packets = 1;
+				cur.pkt_size = 0;
+				cur.hh0 = cur.hh1 = hh; cur.mm0 = cur.mm1 = mm; cur.ss0 = cur.ss1 = ss;
+				cur.ff0 = cur.ff1 = ff;
+			}
+			// jump to where the next packet of this block should be; if it is not
+			// there we fall back to byte-wise scanning from that point
+			size_t next_i = (cur.pkt_size > 1024) ? i + to_size_t(cur.pkt_size) : i + 18;
+			i = next_i;
+		}
+
+		carry = min<size_t>(31, avail);
+		memcpy(buf.data(), buf.data() + avail - carry, carry);
+		pos += to_read;
+		outProgress(pos, file_size);
+	}
+	flushCur();
+
+	logg(I, "rtmd blocks found: ", blocks.size(), " (isolated single packets ignored: ", single_packet_hits, ")\n");
+
+	// Group blocks into clip candidates: consecutive blocks (in file order) whose
+	// timecode continues forward within 10 minutes belong to the same recording.
+	struct ClipCand {
+		vector<size_t> block_idx;
+		int64_t tc_start_sec = 0, tc_end_sec = 0;
+		int ff_start = 0, ff_end = 0;
+		off_t first_off = 0, last_end = 0;
+		int packets = 0;
+		int holes = 0;
+	};
+	vector<ClipCand> clips;
+	for (size_t b = 0; b < blocks.size(); ++b) {
+		auto& blk = blocks[b];
+		bool joined = false;
+		if (!clips.empty()) {
+			auto& c = clips.back();
+			int64_t dt = blk.tcsec0() - c.tc_end_sec;
+			if (dt >= -1 && dt <= 600) {
+				if (dt > 2) c.holes++;
+				c.block_idx.push_back(b);
+				c.tc_end_sec = blk.tcsec1();
+				c.ff_end = blk.ff1;
+				c.last_end = blk.end();
+				c.packets += blk.packets;
+				joined = true;
+			}
+		}
+		if (!joined) {
+			ClipCand c;
+			c.block_idx.push_back(b);
+			c.tc_start_sec = blk.tcsec0();
+			c.tc_end_sec = blk.tcsec1();
+			c.ff_start = blk.ff0;
+			c.ff_end = blk.ff1;
+			c.first_off = blk.start;
+			c.last_end = blk.end();
+			c.packets = blk.packets;
+			clips.push_back(c);
+		}
+	}
+
+	auto two = [](int v) {
+		string s = to_string(v);
+		return s.size() < 2 ? "0" + s : s;
+	};
+	auto tcStr = [&](int64_t sec, int ff) {
+		return two((int)(sec / 3600)) + ":" + two((int)((sec / 60) % 60)) + ":" + two((int)(sec % 60)) + ":" + two(ff);
+	};
+
+	// A clip whose timecode picks up shortly after an earlier one ended is very
+	// likely the continuation of the same recording, separated on disk by other
+	// data (fragmentation or interleaved files).
+	vector<int> continuation_of(clips.size(), -1);
+	for (size_t c = 0; c < clips.size(); ++c) {
+		for (size_t e = 0; e < c; ++e) {
+			int64_t dt = clips[c].tc_start_sec - clips[e].tc_end_sec;
+			if (dt >= 0 && dt <= 600) {
+				if (continuation_of[c] < 0 || dt < clips[c].tc_start_sec - clips[continuation_of[c]].tc_end_sec)
+					continuation_of[c] = (int)e;
+			}
+		}
+	}
+
+	logg(I, "clip candidates: ", clips.size(), "\n");
+	for (size_t c = 0; c < clips.size(); ++c) {
+		auto& cl = clips[c];
+		logg(I, "  clip ", c, ": offset ", fmtOff(cl.first_off), " .. ", fmtOff(cl.last_end),
+			" (", (cl.last_end - cl.first_off) / (1024 * 1024), " MB), ",
+			cl.block_idx.size(), " block(s), ", cl.packets, " rtmd packet(s), tc ",
+			tcStr(cl.tc_start_sec, cl.ff_start), " .. ", tcStr(cl.tc_end_sec, cl.ff_end),
+			" (~", cl.tc_end_sec - cl.tc_start_sec + 1, "s), internal holes: ", cl.holes,
+			(continuation_of[c] >= 0 ? ss("  [posible continuacion del clip ", continuation_of[c], "]") : string("")), "\n");
+	}
+
+	// JSON export
+	string json_path = filename + ".clipmap.json";
+	ofstream rep(json_path.c_str(), ios::binary);
+	if (rep) {
+		auto esc = [](const string& s) {
+			string r;
+			for (char ch : s) {
+				if (ch == '\\' || ch == '"') { r += '\\'; r += ch; }
+				else r += ch;
+			}
+			return r;
+		};
+		rep << "{\n  \"image\": \"" << esc(filename) << "\",\n";
+		rep << "  \"image_size\": " << file_size << ",\n";
+		rep << "  \"rtmd_blocks\": " << blocks.size() << ",\n";
+		rep << "  \"clips\": [";
+		for (size_t c = 0; c < clips.size(); ++c) {
+			auto& cl = clips[c];
+			rep << (c ? "," : "") << "\n    { \"idx\": " << c
+				<< ", \"first_offset\": " << cl.first_off
+				<< ", \"end_offset\": " << cl.last_end
+				<< ", \"blocks\": " << cl.block_idx.size()
+				<< ", \"rtmd_packets\": " << cl.packets
+				<< ", \"tc_start\": \"" << tcStr(cl.tc_start_sec, cl.ff_start) << "\""
+				<< ", \"tc_end\": \"" << tcStr(cl.tc_end_sec, cl.ff_end) << "\""
+				<< ", \"duration_sec_approx\": " << (cl.tc_end_sec - cl.tc_start_sec + 1)
+				<< ", \"internal_holes\": " << cl.holes
+				<< ", \"continuation_of\": " << continuation_of[c]
+				<< ", \"block_list\": [";
+			size_t cap = min<size_t>(cl.block_idx.size(), 5000);
+			for (size_t k = 0; k < cap; ++k) {
+				auto& blk = blocks[cl.block_idx[k]];
+				rep << (k ? "," : "") << "\n        { \"offset\": " << blk.start
+					<< ", \"packets\": " << blk.packets
+					<< ", \"pkt_size\": " << blk.pkt_size
+					<< ", \"tc\": \"" << tcStr(blk.tcsec0(), blk.ff0) << "\" }";
+			}
+			rep << "\n      ] }";
+		}
+		rep << "\n  ]\n}\n";
+		logg(I, "clip map written: ", json_path, "\n");
+	}
+}

@@ -26,6 +26,7 @@
 #include "mp4.h"
 #include "atom.h"
 #include "common.h"
+#include "rsv.h"
 
 using namespace std;
 
@@ -59,6 +60,7 @@ void usage() {
 	     << "-d  - dump samples\n"
 	     << "-f  - find all atoms and check their lenghts\n"
 	     << "-lsm - find all mdat,moov atoms\n"
+	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
 	     << "\n"
@@ -104,6 +106,7 @@ int main(int argc, char *argv[]) {
 	bool make_streamable = false;
 	bool unite = false;
 	bool listm = false;
+	bool rsv_scan = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	off_t arg_offset = -1;
@@ -157,6 +160,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "dyn") g_use_chunk_stats = true;
 			else if (a == "rsv-ben") g_rsv_ben_mode = true;
 			else if (a == "rsv-nofill") g_rsv_no_fill = true;
+			else if (a == "rsv-scan") rsv_scan = true;
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
 			else if (a == "skip") g_skip_existing = true;
@@ -201,6 +205,7 @@ int main(int argc, char *argv[]) {
 
 	try {
 		if (find_atoms) {Atom::findAtomNames(ok); return 0;}
+		if (rsv_scan) {rsvScanImage(ok); return 0;}
 		if (unite) {chkC(); Mp4::unite(ok, corrupt); return 0;}
 		if (shorten) {Mp4::shorten(ok, corrupt.size() ? stoi(corrupt) : 500, force_shorten); return 0;}
 		if (listm) {Mp4::listm(ok); return 0;}
