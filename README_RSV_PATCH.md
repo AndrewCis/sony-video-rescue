@@ -1,46 +1,86 @@
-# RSV patch notes
+# Sony RSV / overwrite-tolerant recovery — patch notes
 
-This patch focuses on `src/rsv.cpp`.
+This fork extends untrunc with a recovery engine for Sony XAVC material
+(RSV recording-in-progress files, finalized MP4s, and raw disk images),
+centered on `src/rsv.cpp`. It repairs files damaged by truncation, lost
+indexes, and — the hard case — **partial overwrites**: regions of the file
+replaced by zeros, text, or other video.
 
-## What changed
+## Modes
 
-- Added stronger `rtmd` block detection and validation.
-- Added short-range resync if the estimated next GOP start drifts.
-- Reduced dependence on the fixed `500 KB` search offset for the next `rtmd` block.
-- Added safer handling for tail GOPs where the next `rtmd` block is missing from the current buffer.
-- Added diagnostics for:
-  - suspicious GOPs
-  - frame-count mismatches
-  - resync events
-  - tail GOPs without a validated next `rtmd`
-  - skipped/partial audio
-  - assumed audio tail cases
-- Added a final summary with GOP range and recovery-quality indicators.
+### `-rsv-ben` — repair one damaged file
+```bash
+untrunc -n -rsv-ben reference_ok.mp4 damaged.RSV
+untrunc -n -rsv-ben reference_ok.mp4 damaged.MP4   # finalized MP4s work too
+```
+The reference must be a healthy clip from the same camera with the same
+settings (it does NOT need to be the same recording). Output:
+`<name>_fixed-rsvBen.<ext>` plus a machine-readable damage report
+`<output>.report.json` (what was lost, where, and the clip time ranges).
 
-## How to run
+### `-rsv-scan` — census of a raw image (no reference needed)
+```bash
+untrunc -rsv-scan disk_image.bin
+```
+Scans any blob/disk image for Sony rtmd metadata islands, groups them into
+recordings by timecode continuity, flags probable continuations of split
+recordings, and writes `<image>.clipmap.json`.
 
-Example:
+### `-rsv-carve` — reconstruct every recording found in an image
+```bash
+untrunc -n -rsv-carve reference_ok.mp4 disk_image.bin
+```
+Runs the census, then reconstructs each recording as its own playable MP4
+(`<image>_fixed-rsvBen_clipN.MP4` + report). Fragments of the same
+recording separated on disk are merged into ONE file, with the missing
+middle shown as frozen frames. Interleaved foreign clips are rejected by
+timecode.
+
+### Other flags
+- `-rsv-nofill` — disable timeline preservation (old drop behavior), for A/B tests.
+
+## How damage is handled
+
+The guiding principle: **freeze beats glitch, and honesty beats both.**
+
+- **Timeline preservation**: every lost video span is covered by extending
+  the last valid frame (per-sample stts), so total duration and A/V sync
+  are always preserved. Lost audio gets silence pointed at a zero run of
+  the file itself (no encoder needed).
+- **rtmd timecode continuity**: Sony rtmd packets carry an SMPTE timecode
+  (byte 13 = HH, 14 = MM, 15 = SS, u16be@16 = frame field mod fps). Blocks
+  that contradict the expected sequence are foreign data and get skipped;
+  plausible forward jumps are measured gaps, frozen with frame accuracy.
+- **Codec-level validation** (HEVC + H.264): NAL structure, slice counts
+  and POC-per-position patterns are seeded from the healthy reference and
+  learned from clean GOPs; foreign slices that are bitstream-valid but
+  reference the wrong pictures are truncated. A strict libavcodec decode
+  pass (AV_EF_EXPLODE) catches payload damage. On truncation one extra
+  trailing frame is dropped — the sample containing the damage start
+  usually decodes as valid-looking garbage.
+- **Audio sanity**: PCM chunks whose bytes look like compressed data
+  (foreign video played as audio = full-scale noise) are replaced with
+  silence. The tail GOP's audio is taken right after the last video frame
+  instead of at file end (which is moov/XML in finalized MP4s).
+
+Known camera assumptions (v1): Sony XAVC layout (rtmd + video + PCM audio
+interleave, fixed GOPs with IRAP only at GOP start), one video track,
+`twos`/`sowt` 16-bit audio for the noise heuristic.
+
+## Test bed
+
+`testbed/` contains a reproducible synthetic corruption harness:
+- `make-patients.ps1` — builds damaged "patients" from a healthy clip
+  (zeros / foreign video / text, cluster-aligned, seeded) + GOP map.
+- `run-harness.ps1` — runs the repair over all patients and emits a
+  comparison table (`results/summary.md|csv`).
+- `make-carving-image.ps1` — builds a synthetic disk image with fragments
+  of two clips + filler for `-rsv-scan` / `-rsv-carve` testing.
+
+## Building (Windows / MSYS2)
 
 ```bash
-./untrunc -v -rsv-ben reference_ok.mp4 broken_file.RSV
+MSYSTEM=MINGW64 bash -lc "cd /c/work/untrunc-master && make untrunc-60 -j8"
 ```
-
-For more detailed logs:
-
-```bash
-./untrunc -vv -rsv-ben reference_ok.mp4 broken_file.RSV
-```
-
-The repaired file will be written next to the input with the normal `_fixed` suffix unless you also use `-dst`.
-
-## Build notes
-
-This project needs FFmpeg development headers and libraries.
-
-Typical Linux command after dependencies are installed:
-
-```bash
-make -j$(nproc)
-```
-
-If the system does not provide shared FFmpeg headers in the expected location, adapt the include/library paths or use the project-specific FFmpeg build flow from the Makefile.
+Requires the FFmpeg 6.0 source tree in `ffmpeg-6.0/` (the makefile
+downloads and configures it — decoders only, no encoders needed).
