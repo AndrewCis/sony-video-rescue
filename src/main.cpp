@@ -222,16 +222,45 @@ int main(int argc, char *argv[]) {
 				FileRead img(corrupt);
 				img_size = img.length();
 			}
+
+			// Group continuation chains: a clip whose timecode resumes an earlier one
+			// is the same recording, split by other data on disk. Each chain is carved
+			// as ONE range — the walker rejects interleaved foreign clips by timecode
+			// and freezes the missing middle, producing a single seamless MP4.
+			std::vector<int> root(clips.size());
+			for (size_t i = 0; i < clips.size(); ++i)
+				root[i] = clips[i].continuation_of >= 0 ? root[clips[i].continuation_of] : (int)i;
+			std::vector<std::vector<size_t>> chains;
+			std::vector<int> chain_idx(clips.size(), -1);
 			for (size_t i = 0; i < clips.size(); ++i) {
-				// each clip owns the image up to where the next one begins, so its
-				// trailing video/audio (which live after the last rtmd block) fit
-				off_t carve_end = (i + 1 < clips.size()) ? clips[i + 1].first_off : img_size;
+				int r = root[i];
+				if (chain_idx[r] < 0) {
+					chain_idx[r] = (int)chains.size();
+					chains.push_back(std::vector<size_t>());
+				}
+				chains[chain_idx[r]].push_back(i);
+			}
+
+			for (size_t ch = 0; ch < chains.size(); ++ch) {
+				auto& members = chains[ch];
+				off_t start = clips[members.front()].first_off;
+				off_t last_end = clips[members.back()].end_off;
+				off_t end = img_size;
+				for (size_t j = 0; j < clips.size(); ++j) {
+					bool in_chain = false;
+					for (auto m : members) if (m == j) { in_chain = true; break; }
+					if (!in_chain && clips[j].first_off >= last_end && clips[j].first_off < end)
+						end = clips[j].first_off;
+				}
 				cout << '\n';
-				logg(I, "=== reconstructing clip ", i, " [", clips[i].first_off, " .. ", carve_end, ") ===\n");
+				if (members.size() > 1)
+					logg(I, "=== reconstructing recording ", ch, " (", members.size(), " fragments, gaps will be frozen) [", start, " .. ", end, ") ===\n");
+				else
+					logg(I, "=== reconstructing recording ", ch, " [", start, " .. ", end, ") ===\n");
 				Mp4 mp4c;
 				g_mp4 = &mp4c;
 				mp4c.parseOk(ok);
-				mp4c.repairRsvBen(corrupt, clips[i].first_off, carve_end, ss("_clip", (int)i));
+				mp4c.repairRsvBen(corrupt, start, end, ss("_clip", (int)ch));
 			}
 			return 0;
 		}
