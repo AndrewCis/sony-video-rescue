@@ -21,3 +21,6 @@ struct RsvClipCandidate {
 // needed), group them into clip candidates by timecode continuity, print a
 // census and write <image>.clipmap.json.
 std::vector<RsvClipCandidate> rsvScanImage(const std::string& filename);
+
+// Adversarial self-test of the HEVC bit parsers (untrunc -selftest).
+bool rsvSelfTest();

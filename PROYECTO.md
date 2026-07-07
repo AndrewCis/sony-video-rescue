@@ -180,6 +180,14 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
 - [x] Compactado del mdat de salida
 - [x] GUI con mapa de daño visual
 - [x] Verificado visualmente por el usuario (5 rondas VLC, cero glitches)
+- [x] **Auditoría adversarial multi-agente + hardening** (2026-07-06): 6 revisores
+  paralelos + verificación → 11 bugs confirmados en 4 causas raíz (todos en
+  caminos de entrada malformada, ninguno en el happy path). Arreglados: lector de
+  bits `BitReader` con control de límites para los parsers HEVC (mata 7 hallazgos
+  de lectura fuera de rango), tamaño de frame acotado al buffer de 128MB, guard
+  RAII para libavcodec en excepciones, int64+guarda-div0 en freeze/fps. Autotest
+  `untrunc -selftest` (~10.700 entradas adversariales, cero crashes) + suite de
+  regresión byte-idéntica.
 
 ### ⚠️ v0.2 — ISO-BMFF genérico (SIGUIENTE GRAN BLOQUE)
 - [~] **H.264 en paridad**: código escrito, sin regresiones — **falta validar

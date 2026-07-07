@@ -164,6 +164,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "rsv-nofill") g_rsv_no_fill = true;
 			else if (a == "rsv-scan") rsv_scan = true;
 			else if (a == "rsv-carve") rsv_carve = true;
+			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
 			else if (a == "skip") g_skip_existing = true;

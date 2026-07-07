@@ -80,6 +80,49 @@ vector<uchar> stripEpb(const uchar* d, int n) {
 	return out;
 }
 
+// Bounds-checked bit reader over a stripped RBSP buffer. Unlike the shared
+// readBits/readGolomb (which never check the buffer end), this one flags
+// overflow instead of dereferencing past the data — the HEVC parameter-set and
+// slice-header parsers below run on caller-shrinkable buffers that a corrupt or
+// truncated reference file can make arbitrarily short.
+struct BitReader {
+	const uchar* data_;
+	size_t nbits_;
+	size_t pos_ = 0;
+	bool overflow = false;
+
+	BitReader(const uchar* d, size_t nbytes) : data_(d), nbits_(nbytes * 8) {}
+
+	uint bits(int n) {
+		uint res = 0;
+		for (int i = 0; i < n; i++) {
+			if (pos_ >= nbits_) { overflow = true; return res; }
+			res = (res << 1) | ((data_[pos_ >> 3] >> (7 - (pos_ & 7))) & 1);
+			pos_++;
+		}
+		return res;
+	}
+
+	// unsigned Exp-Golomb; returns -1 (and sets overflow) on exhaustion
+	int golomb() {
+		int zeros = 0;
+		while (true) {
+			if (pos_ >= nbits_) { overflow = true; return -1; }
+			int b = (data_[pos_ >> 3] >> (7 - (pos_ & 7))) & 1;
+			pos_++;
+			if (b) break;
+			if (++zeros > 31) { overflow = true; return -1; }
+		}
+		uint val = 0;
+		for (int i = 0; i < zeros; i++) {
+			if (pos_ >= nbits_) { overflow = true; return -1; }
+			val = (val << 1) | ((data_[pos_ >> 3] >> (7 - (pos_ & 7))) & 1);
+			pos_++;
+		}
+		return (int)(((1u << zeros) - 1) + val);
+	}
+};
+
 struct H265MiniParams {
 	bool ok = false;
 	int log2_max_poc_lsb = 0;
@@ -91,55 +134,58 @@ struct H265MiniParams {
 };
 
 bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
-	if (!data || size < 16) return false;
+	if (!data || size < 2) return false;
 	auto buf = stripEpb(data, min(size, 160));
-	const uchar* pos = buf.data();
-	int offset = 0;
-	readBits(4, pos, offset);  // sps_video_parameter_set_id
-	int max_sub_layers = readBits(3, pos, offset);
-	readBits(1, pos, offset);  // sps_temporal_id_nesting_flag
+	BitReader br(buf.data(), buf.size());
+	br.bits(4);  // sps_video_parameter_set_id
+	int max_sub_layers = br.bits(3);
+	br.bits(1);  // sps_temporal_id_nesting_flag
 	// profile_tier_level: general part is 12 fixed bytes
-	for (int i = 0; i < 12; i++) readBits(8, pos, offset);
+	for (int i = 0; i < 12; i++) br.bits(8);
+	if (br.overflow) return false;
 	if (max_sub_layers > 0 && max_sub_layers <= 7) {
 		int prof_present[8] = {0}, lvl_present[8] = {0};
 		for (int i = 0; i < max_sub_layers; i++) {
-			prof_present[i] = readBits(1, pos, offset);
-			lvl_present[i] = readBits(1, pos, offset);
+			prof_present[i] = br.bits(1);
+			lvl_present[i] = br.bits(1);
 		}
-		for (int i = max_sub_layers; i < 8; i++) readBits(2, pos, offset);
+		for (int i = max_sub_layers; i < 8; i++) br.bits(2);
 		for (int i = 0; i < max_sub_layers; i++) {
-			if (prof_present[i]) for (int j = 0; j < 11; j++) readBits(8, pos, offset);
-			if (lvl_present[i]) readBits(8, pos, offset);
+			if (prof_present[i]) for (int j = 0; j < 11; j++) br.bits(8);
+			if (lvl_present[i]) br.bits(8);
 		}
+		if (br.overflow) return false;
 	}
-	if (readGolomb(pos, offset) < 0) return false;  // sps_seq_parameter_set_id
-	int chroma = readGolomb(pos, offset);
-	if (chroma < 0 || chroma > 3) return false;
-	if (chroma == 3) out.separate_colour_plane = readBits(1, pos, offset);
-	int width = readGolomb(pos, offset);   // pic_width_in_luma_samples
-	int height = readGolomb(pos, offset);  // pic_height_in_luma_samples
-	if (width <= 0 || height <= 0) return false;
-	if (readBits(1, pos, offset)) {                 // conformance_window_flag
-		for (int i = 0; i < 4; i++) readGolomb(pos, offset);
+	if (br.golomb() < 0) return false;  // sps_seq_parameter_set_id
+	int chroma = br.golomb();
+	if (br.overflow || chroma < 0 || chroma > 3) return false;
+	if (chroma == 3) out.separate_colour_plane = br.bits(1);
+	int width = br.golomb();   // pic_width_in_luma_samples
+	int height = br.golomb();  // pic_height_in_luma_samples
+	if (br.overflow || width <= 0 || height <= 0) return false;
+	if (br.bits(1)) {                 // conformance_window_flag
+		for (int i = 0; i < 4; i++) br.golomb();
 	}
-	if (readGolomb(pos, offset) < 0) return false;  // bit_depth_luma_minus8
-	if (readGolomb(pos, offset) < 0) return false;  // bit_depth_chroma_minus8
-	int log2_minus4 = readGolomb(pos, offset);
-	if (log2_minus4 < 0 || log2_minus4 > 12) return false;
+	if (br.golomb() < 0) return false;  // bit_depth_luma_minus8
+	if (br.golomb() < 0) return false;  // bit_depth_chroma_minus8
+	int log2_minus4 = br.golomb();
+	if (br.overflow || log2_minus4 < 0 || log2_minus4 > 12) return false;
 	out.log2_max_poc_lsb = log2_minus4 + 4;
 
 	// Continue to the CTB size so we can skip slice_segment_address in non-first
-	// slice headers (needed to reach their POC field).
-	int ordering_present = readBits(1, pos, offset);  // sps_sub_layer_ordering_info_present_flag
+	// slice headers (needed to reach their POC field). log2_max_poc_lsb is already
+	// captured; if the buffer runs out here, addr_bits stays 0 and non-first-slice
+	// POC checks bail safely, so we still return true.
+	int ordering_present = br.bits(1);  // sps_sub_layer_ordering_info_present_flag
 	int iters = ordering_present ? (max_sub_layers + 1) : 1;
 	for (int i = 0; i < iters; i++) {
-		readGolomb(pos, offset);  // sps_max_dec_pic_buffering_minus1
-		readGolomb(pos, offset);  // sps_max_num_reorder_pics
-		readGolomb(pos, offset);  // sps_max_latency_increase_plus1
+		br.golomb();  // sps_max_dec_pic_buffering_minus1
+		br.golomb();  // sps_max_num_reorder_pics
+		br.golomb();  // sps_max_latency_increase_plus1
 	}
-	int log2_min_cb = readGolomb(pos, offset);   // log2_min_luma_coding_block_size_minus3
-	int log2_diff = readGolomb(pos, offset);     // log2_diff_max_min_luma_coding_block_size
-	if (log2_min_cb >= 0 && log2_min_cb <= 3 && log2_diff >= 0 && log2_diff <= 4) {
+	int log2_min_cb = br.golomb();   // log2_min_luma_coding_block_size_minus3
+	int log2_diff = br.golomb();     // log2_diff_max_min_luma_coding_block_size
+	if (!br.overflow && log2_min_cb >= 0 && log2_min_cb <= 3 && log2_diff >= 0 && log2_diff <= 4) {
 		int ctb = 1 << (log2_min_cb + 3 + log2_diff);
 		int64_t ctbs = (int64_t)((width + ctb - 1) / ctb) * ((height + ctb - 1) / ctb);
 		int bits = 0;
@@ -150,15 +196,15 @@ bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
 }
 
 bool parseH265PpsMini(const uchar* data, int size, H265MiniParams& out) {
-	if (!data || size < 2) return false;
+	if (!data || size < 1) return false;
 	auto buf = stripEpb(data, min(size, 32));
-	const uchar* pos = buf.data();
-	int offset = 0;
-	if (readGolomb(pos, offset) < 0) return false;  // pps_pic_parameter_set_id
-	if (readGolomb(pos, offset) < 0) return false;  // pps_seq_parameter_set_id
-	out.dependent_slices = readBits(1, pos, offset);  // dependent_slice_segments_enabled_flag
-	out.output_flag_present = readBits(1, pos, offset);
-	out.num_extra_slice_header_bits = readBits(3, pos, offset);
+	BitReader br(buf.data(), buf.size());
+	if (br.golomb() < 0) return false;  // pps_pic_parameter_set_id
+	if (br.golomb() < 0) return false;  // pps_seq_parameter_set_id
+	out.dependent_slices = br.bits(1);  // dependent_slice_segments_enabled_flag
+	out.output_flag_present = br.bits(1);
+	out.num_extra_slice_header_bits = br.bits(3);
+	if (br.overflow) return false;
 	return true;
 }
 
@@ -192,25 +238,24 @@ bool parseHvccParams(const uchar* extra, int size, H265MiniParams& out) {
 // Reads slice_pic_order_cnt_lsb from any independent slice segment (first or
 // not). Returns -1 when it cannot be determined.
 int hevcSlicePocLsb(const uchar* rbsp, size_t len, int nal_type, const H265MiniParams& p) {
-	if (!rbsp || len < 8 || p.log2_max_poc_lsb < 4 || p.log2_max_poc_lsb > 16) return -1;
+	if (!rbsp || len < 2 || p.log2_max_poc_lsb < 4 || p.log2_max_poc_lsb > 16) return -1;
 	auto buf = stripEpb(rbsp, (int)min(len, to_size_t(48)));
-	if (buf.size() < 8) return -1;
-	const uchar* pos = buf.data();
-	int offset = 0;
-	int first = readBits(1, pos, offset);           // first_slice_segment_in_pic_flag
-	if (nal_type >= 16 && nal_type <= 23) readBits(1, pos, offset);  // no_output_of_prior_pics_flag
-	if (readGolomb(pos, offset) < 0) return -1;     // slice_pic_parameter_set_id
+	BitReader br(buf.data(), buf.size());
+	int first = br.bits(1);                         // first_slice_segment_in_pic_flag
+	if (nal_type >= 16 && nal_type <= 23) br.bits(1);  // no_output_of_prior_pics_flag
+	if (br.golomb() < 0) return -1;                 // slice_pic_parameter_set_id
 	if (!first) {
-		if (p.dependent_slices && readBits(1, pos, offset)) return -1;  // dependent slice: header is inherited
+		if (p.dependent_slices && br.bits(1)) return -1;  // dependent slice: header is inherited
 		if (p.addr_bits <= 0 || p.addr_bits > 24) return -1;
-		readBits(p.addr_bits, pos, offset);         // slice_segment_address
+		br.bits(p.addr_bits);                       // slice_segment_address
 	}
-	for (int i = 0; i < p.num_extra_slice_header_bits; i++) readBits(1, pos, offset);
-	if (readGolomb(pos, offset) < 0) return -1;     // slice_type
-	if (p.output_flag_present) readBits(1, pos, offset);
-	if (p.separate_colour_plane) readBits(2, pos, offset);
-	if (pos - buf.data() + 4 > (long)buf.size()) return -1;
-	return (int)readBits(p.log2_max_poc_lsb, pos, offset);
+	for (int i = 0; i < p.num_extra_slice_header_bits; i++) br.bits(1);
+	if (br.golomb() < 0) return -1;                 // slice_type
+	if (p.output_flag_present) br.bits(1);
+	if (p.separate_colour_plane) br.bits(2);
+	int poc = (int)br.bits(p.log2_max_poc_lsb);
+	if (br.overflow) return -1;
+	return poc;
 }
 
 
@@ -829,6 +874,17 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 	int learned_clean_gops = 0;
 	AVCodecContext* hevc_validation_ctx = nullptr;
 	AVFrame* hevc_validation_frame = nullptr;
+	// Free the decoder context/frame on ANY exit from this function, including an
+	// exception thrown mid-walk (e.g. FileRead::readChar on a truncated image).
+	// The explicit end-of-function frees null the pointers, so this is a no-op then.
+	struct AvValidationGuard {
+		AVCodecContext** ctx;
+		AVFrame** frame;
+		~AvValidationGuard() {
+			if (frame && *frame) av_frame_free(frame);
+			if (ctx && *ctx) avcodec_free_context(ctx);
+		}
+	} av_validation_guard{&hevc_validation_ctx, &hevc_validation_frame};
 	int decoder_validation_attempts = 0;
 	int decoder_validation_successes = 0;
 	bool safe_start_locked = false;
@@ -844,7 +900,9 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		if (video_track.constant_duration_ > 0) {
 			video_duration_per_sample = video_track.constant_duration_;
 			timing_source = "constant_duration";
-		} else if (!video_track.times_.empty()) {
+		} else if (!video_track.times_.empty() && video_track.times_[0] > 0) {
+			// guard against a 0 (or negative) leading stts delta: it would make
+			// fps = timescale/0 = inf and silently zero out audio chunking
 			video_duration_per_sample = video_track.times_[0];
 			timing_source = "stts[0]";
 		}
@@ -1113,7 +1171,11 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		Track& vt = tracks_[video_track_idx];
 		if (vt.times_.empty()) return;  // gap before the first valid video frame: stream just starts later
 		vt.constant_duration_ = -1;
-		vt.times_.back() += missing_frames * video_duration_per_sample;
+		// times_ holds int per-sample durations; accumulate in int64 and clamp so a
+		// huge gap (millions of frames, only possible from a bad bytes/frame estimate)
+		// can't wrap the int element into a negative/garbage duration.
+		int64_t dur = (int64_t)vt.times_.back() + (int64_t)missing_frames * video_duration_per_sample;
+		vt.times_.back() = (int)min<int64_t>(dur, numeric_limits<int>::max());
 		run_stats.freeze_events++;
 		run_stats.frames_frozen += missing_frames;
 	};
@@ -1501,7 +1563,13 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 			frame_offsets = findAudOffsets(buffer.data(), parse_len_clamped, video_start, aud_pattern);
 		}
 
-		sanitizeFrameOffsets(frame_offsets, frame_sizes, audio_boundary);
+		// Size frames against a boundary clamped to what we actually read into the
+		// buffer: in a tail GOP with no next rtmd, audio_boundary can be data_end,
+		// which may sit >128MB past video_start. Without this clamp the last frame's
+		// size would extend past the read buffer and the decoder-validation pass and
+		// mdat chunk would read out of bounds.
+		off_t size_boundary = min(audio_boundary, video_start + to_int64(to_read));
+		sanitizeFrameOffsets(frame_offsets, frame_sizes, size_boundary);
 
 		vector<VideoSampleAnalysis> hevc_samples;
 		if (!frame_offsets.empty()) {
@@ -2222,4 +2290,58 @@ vector<RsvClipCandidate> rsvScanImage(const string& filename) {
 		result.push_back(rc);
 	}
 	return result;
+}
+
+// Adversarial self-test for the HEVC bit parsers. Feeds the REAL parser functions
+// every truncation length and many byte patterns (including the corrupt/truncated
+// hvcC and tiny foreign-slice cases the audit flagged). Every read is bounds-
+// checked by BitReader, so this must terminate and reject gracefully — a hang or
+// crash here means the memory-safety guarantee is broken. Run with: untrunc -selftest
+bool rsvSelfTest() {
+	logg(I, "rsv self-test: hammering HEVC bit parsers with adversarial inputs\n");
+	uint32_t lcg = 0x1234567u;  // deterministic pseudo-random (Math.random unavailable-style)
+	auto next = [&]() { lcg = lcg * 1664525u + 1013904223u; return lcg; };
+
+	long sps_calls = 0, pps_calls = 0, slice_calls = 0;
+	long sps_ok = 0, pps_ok = 0, slice_ok = 0;
+
+	const uchar fills[] = {0x00, 0xFF, 0xAB, 0x03, 0x80, 0x01};
+	vector<uchar> buf;
+
+	for (int len = 0; len <= 80; ++len) {
+		for (uchar fv : fills) {
+			buf.assign(len, fv);
+			H265MiniParams sp;
+			sps_calls++; if (parseH265SpsMini(buf.data(), len, sp)) sps_ok++;
+			H265MiniParams pp;
+			pps_calls++; if (parseH265PpsMini(buf.data(), len, pp)) pps_ok++;
+		}
+		// random contents + random param configs, several draws per length
+		for (int r = 0; r < 40; ++r) {
+			buf.resize(len);
+			for (int i = 0; i < len; ++i) buf[i] = (uchar)(next() >> 17);
+			H265MiniParams sp;
+			sps_calls++; if (parseH265SpsMini(buf.data(), len, sp)) sps_ok++;
+			H265MiniParams pp;
+			pps_calls++; if (parseH265PpsMini(buf.data(), len, pp)) pps_ok++;
+
+			H265MiniParams slp;
+			slp.ok = true;
+			slp.log2_max_poc_lsb = 4 + (int)(next() % 13);       // 4..16
+			slp.addr_bits = (int)(next() % 26);                  // 0..25 (incl. out-of-range 25)
+			slp.num_extra_slice_header_bits = (int)(next() % 4);
+			slp.dependent_slices = next() & 1;
+			slp.output_flag_present = next() & 1;
+			slp.separate_colour_plane = next() & 1;
+			int nal_type = (int)(next() % 40);
+			slice_calls++;
+			if (hevcSlicePocLsb(buf.data(), (size_t)len, nal_type, slp) >= 0) slice_ok++;
+		}
+	}
+
+	logg(I, "  parseH265SpsMini: ", sps_calls, " calls (", sps_ok, " parsed), no crash\n");
+	logg(I, "  parseH265PpsMini: ", pps_calls, " calls (", pps_ok, " parsed), no crash\n");
+	logg(I, "  hevcSlicePocLsb:  ", slice_calls, " calls (", slice_ok, " returned a POC), no crash\n");
+	logg(I, "rsv self-test PASSED: all bit-parser paths terminated safely on truncated/random input\n");
+	return true;
 }
