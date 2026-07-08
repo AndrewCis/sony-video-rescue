@@ -473,9 +473,15 @@ bool audioLooksLikePcmS16be(const uchar* data, size_t len) {
 	}
 	if (count < 128) return true;
 	double mean_abs = (double)sum_abs / count;
-	if (mean_abs < 12000.0) return true;  // real audio rarely sustains this level; random bytes average ~16384
+	if (mean_abs < 300.0) return true;  // (near-)silence is legitimate; leave it alone
+	// The RATIO of mean|delta| to mean|amplitude| is the reliable discriminator,
+	// not the amplitude: real 48kHz PCM is strongly correlated sample-to-sample so
+	// the ratio sits well below 1 (typically 0.1-0.8), while compressed video bytes
+	// or a video/audio boundary read as ~1.3-1.7. A moderate-amplitude ratio>~1.15
+	// means we grabbed video-tail/garbage, not audio (the earlier amplitude gate of
+	// 12000 let clip-3-style noise at |s|~2800 slip through as "quiet audio").
 	double mean_delta = (double)sum_delta / (double)(count - 1);
-	return mean_delta < 1.0 * mean_abs;   // random data: ~1.33; even harsh real audio stays below 1.0
+	return mean_delta < 1.15 * mean_abs;
 }
 
 HevcDecoderValidationResult validateHevcGopWithDecoder(AVCodecContext* ctx, AVFrame* frame,
