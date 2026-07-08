@@ -20,6 +20,7 @@
 
 #include <iostream>
 #include <string>
+#include <set>
 
 #include "libavutil/ffversion.h"
 
@@ -62,6 +63,7 @@ void usage() {
 	     << "-lsm - find all mdat,moov atoms\n"
 	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
 	     << "-rsv-carve - scan a raw image and reconstruct every clip found: untrunc -rsv-carve <ok.mp4> <image>\n"
+	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
 	     << "\n"
@@ -116,6 +118,8 @@ int main(int argc, char *argv[]) {
 	int arg_range = -1;
 	int arg_dst = -1;
 	int arg_mp = -1;
+	int arg_carve_only = -1;
+	string carve_only;  // comma-separated clip indices for -rsv-carve; empty = all
 
 	argv_as_utf8(argc, argv);
 
@@ -127,6 +131,7 @@ int main(int argc, char *argv[]) {
 		if (arg_range == kExpectArg) {parseRange(arg); arg_range = -1; continue;}
 		if (arg_dst == kExpectArg) {g_dst_path = arg; arg_dst = -1; continue;}
 		if (arg_mp == kExpectArg) {parseMaxPartsize(arg); arg_mp = -1; continue;}
+		if (arg_carve_only == kExpectArg) {carve_only = arg; arg_carve_only = -1; continue;}
 		if (arg == "--version") printVersion();
 		if (arg[0] == '-') {
 			auto a = arg.substr(1);
@@ -164,6 +169,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "rsv-nofill") g_rsv_no_fill = true;
 			else if (a == "rsv-scan") rsv_scan = true;
 			else if (a == "rsv-carve") rsv_carve = true;
+			else if (a == "carve-only") arg_carve_only = kExpectArg;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -242,8 +248,27 @@ int main(int argc, char *argv[]) {
 				chains[chain_idx[r]].push_back(i);
 			}
 
+			// Optional clip filter (-carve-only 0,3): reconstruct only the recordings
+			// whose scan-census clip index appears in the list. Empty = all.
+			std::set<int> want;
+			if (!carve_only.empty()) {
+				size_t p = 0;
+				while (p < carve_only.size()) {
+					size_t q = carve_only.find(',', p);
+					if (q == string::npos) q = carve_only.size();
+					try { want.insert(stoi(carve_only.substr(p, q - p))); } catch (...) {}
+					p = q + 1;
+				}
+				logg(I, "carve-only: reconstructing recordings containing clip(s) ", carve_only, "\n");
+			}
+
 			for (size_t ch = 0; ch < chains.size(); ++ch) {
 				auto& members = chains[ch];
+				if (!want.empty()) {
+					bool hit = false;
+					for (auto m : members) if (want.count((int)m)) { hit = true; break; }
+					if (!hit) continue;
+				}
 				off_t start = clips[members.front()].first_off;
 				off_t last_end = clips[members.back()].end_off;
 				off_t end = img_size;

@@ -2210,14 +2210,18 @@ vector<RsvClipCandidate> rsvScanImage(const string& filename) {
 		return two((int)(sec / 3600)) + ":" + two((int)((sec / 60) % 60)) + ":" + two((int)(sec % 60)) + ":" + two(ff);
 	};
 
-	// A clip whose timecode picks up shortly after an earlier one ended is very
-	// likely the continuation of the same recording, separated on disk by other
-	// data (fragmentation or interleaved files).
+	// A clip is the continuation of a fragmented recording only if its timecode
+	// resumes almost exactly where the earlier one ended (a file-split boundary
+	// loses at most a boundary GOP, ~1s). A larger timecode gap means a SEPARATE
+	// recording that merely happens to be close in time (real cards hold many
+	// start/stop takes seconds apart) — merging those would be wrong. Threshold in
+	// seconds; tc_*_sec are whole seconds, so allow up to 2s of slack.
+	const int64_t kContinuationMaxGapSec = 2;
 	vector<int> continuation_of(clips.size(), -1);
 	for (size_t c = 0; c < clips.size(); ++c) {
 		for (size_t e = 0; e < c; ++e) {
 			int64_t dt = clips[c].tc_start_sec - clips[e].tc_end_sec;
-			if (dt >= 0 && dt <= 600) {
+			if (dt >= 0 && dt <= kContinuationMaxGapSec) {
 				if (continuation_of[c] < 0 || dt < clips[c].tc_start_sec - clips[continuation_of[c]].tc_end_sec)
 					continuation_of[c] = (int)e;
 			}
