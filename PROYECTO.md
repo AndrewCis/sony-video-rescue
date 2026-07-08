@@ -110,7 +110,10 @@ Flags auxiliares: `-rsv-nofill` (desactiva la preservación de línea de tiempo,
 para comparaciones A/B), `-vv` (log detallado), `-dst <dir>` (carpeta de salida),
 `-carve-only <i,j,..>` (con `-rsv-carve`: reconstruir solo las grabaciones que
 contienen esos índices del censo — recuperar clips específicos sin el maratón
-completo), `-selftest` (autotest adversarial de los parsers de bits HEVC).
+completo), `-refs <f1,f2,..>` (con `-rsv-carve`: referencias extra; cada clip se
+empareja con la referencia de su mismo modo de grabación por tamaño de GOP —
+**clave para recuperar audio en tarjetas multi-modo**), `-selftest` (autotest
+adversarial de los parsers de bits HEVC).
 
 La GUI (`UntruncGui.exe`) envuelve los tres modos con un selector, validaciones
 por modo, log en vivo, y el panel **"Mapa del daño"** que pinta cada informe
@@ -196,6 +199,12 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
   regresión byte-idéntica.
 
 ### ⚠️ v0.2 — ISO-BMFF genérico (SIGUIENTE GRAN BLOQUE)
+
+> **Diseño detallado en `DISENO-v0.2.md`** (generado por workflow multi-agente): la
+> abstracción `FormatNavigator`, los dos regímenes de navegación (baliza-densa vs
+> codec-driven), el roadmap por formato empezando por MPEG-TS ("el regalo"), perfiles
+> de cámara, y los riesgos. Es el plan de implementación de todo lo de abajo.
+
 - [~] **H.264 en paridad**: código escrito, sin regresiones — **falta validar
   con un clip XAVC S real** (Juan debe grabar: MENU → Formato de archivo →
   XAVC S; los "XAVC HS" son HEVC). ~80%.
@@ -326,12 +335,13 @@ de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
 
 ## 9. Próximos pasos recomendados (orden sugerido)
 
-1. **Auto-emparejamiento de referencia por modo** (EL SIGUIENTE — el fix del audio):
-   `-rsv-carve` acepta varias referencias, detecta el modo de cada clip por tamaño de
-   GOP y le asigna la que calza. Es el fix de raíz para recuperar audio de tarjetas
-   multi-modo. Diagnóstico completo en BITACORA.md §6. Juan quería una prueba de oídos
-   con un clip del censo (sugeridos clip 2 = 3.4GB/8.5min, o clip 1 con audio + huecos)
-   usando C2490 como referencia del modo B.
+1. **Auto-emparejamiento de referencia por modo** — ✅ IMPLEMENTADO (flag `-refs`,
+   commit tras e2c90be). Cada clip se empareja con la referencia de su modo por tamaño
+   de GOP. Verificado: clip 3 (GOP ~7.1MB) elige C2490 (~6.7MB) sobre C7418 (~12.5MB).
+   **PENDIENTE: prueba de oídos de Juan** con un clip del censo que tenga audio (mode B,
+   con C2490 como ref) — clip 3 no sirve porque no tiene audio propio. Sugeridos: clip 2
+   (3.4GB/8.5min) o clip 1 (con audio + 2 huecos). Comando:
+   `untrunc -n -rsv-carve -carve-only 1 -refs <C2490> -dst <out> <C7418> <flashE.img>`.
 2. **Validar H.264** — Juan graba un clip corto en XAVC S; se monta el banco AVC
    y se cierra la paridad (v0.2 al 80%→100% de ese punto). *10 min de Juan.*
 3. **Publicar en GitHub** — protege el trabajo fuera del disco local y planta la

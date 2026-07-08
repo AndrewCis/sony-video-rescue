@@ -64,6 +64,7 @@ void usage() {
 	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
 	     << "-rsv-carve - scan a raw image and reconstruct every clip found: untrunc -rsv-carve <ok.mp4> <image>\n"
 	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
+	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
 	     << "\n"
@@ -120,6 +121,8 @@ int main(int argc, char *argv[]) {
 	int arg_mp = -1;
 	int arg_carve_only = -1;
 	string carve_only;  // comma-separated clip indices for -rsv-carve; empty = all
+	int arg_refs = -1;
+	string extra_refs;  // comma-separated extra reference files for -rsv-carve (mode matching)
 
 	argv_as_utf8(argc, argv);
 
@@ -132,6 +135,7 @@ int main(int argc, char *argv[]) {
 		if (arg_dst == kExpectArg) {g_dst_path = arg; arg_dst = -1; continue;}
 		if (arg_mp == kExpectArg) {parseMaxPartsize(arg); arg_mp = -1; continue;}
 		if (arg_carve_only == kExpectArg) {carve_only = arg; arg_carve_only = -1; continue;}
+		if (arg_refs == kExpectArg) {extra_refs = arg; arg_refs = -1; continue;}
 		if (arg == "--version") printVersion();
 		if (arg[0] == '-') {
 			auto a = arg.substr(1);
@@ -170,6 +174,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "rsv-scan") rsv_scan = true;
 			else if (a == "rsv-carve") rsv_carve = true;
 			else if (a == "carve-only") arg_carve_only = kExpectArg;
+			else if (a == "refs") arg_refs = kExpectArg;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -248,6 +253,36 @@ int main(int argc, char *argv[]) {
 				chains[chain_idx[r]].push_back(i);
 			}
 
+			// Reference set: the positional ok + any '-refs a,b,c'. Each reference is
+			// measured for its GOP byte size (recording-mode signature); every clip is
+			// then carved with the reference of the closest mode. This is what lets audio
+			// come out right on multi-mode cards (a mismatched reference places the audio
+			// wrong — see BITACORA.md section 6).
+			struct Ref { string path; off_t gop_bytes; };
+			std::vector<Ref> refs;
+			refs.push_back({ok, measureFileGopBytes(ok)});
+			if (!extra_refs.empty()) {
+				size_t p = 0;
+				while (p < extra_refs.size()) {
+					size_t q = extra_refs.find(',', p);
+					if (q == string::npos) q = extra_refs.size();
+					string f = extra_refs.substr(p, q - p);
+					if (!f.empty()) refs.push_back({f, measureFileGopBytes(f)});
+					p = q + 1;
+				}
+			}
+			for (auto& r : refs)
+				logg(I, "reference '", r.path, "' mode signature: GOP ~", r.gop_bytes / 1024, " KB\n");
+			auto pickRef = [&](off_t clip_gop) -> const string& {
+				size_t best = 0; off_t bestd = -1;
+				for (size_t k = 0; k < refs.size(); ++k) {
+					if (refs[k].gop_bytes <= 0) continue;
+					off_t d = refs[k].gop_bytes > clip_gop ? refs[k].gop_bytes - clip_gop : clip_gop - refs[k].gop_bytes;
+					if (bestd < 0 || d < bestd) { bestd = d; best = k; }
+				}
+				return refs[best].path;
+			};
+
 			// Optional clip filter (-carve-only 0,3): reconstruct only the recordings
 			// whose scan-census clip index appears in the list. Empty = all.
 			std::set<int> want;
@@ -278,14 +313,18 @@ int main(int argc, char *argv[]) {
 					if (!in_chain && clips[j].first_off >= last_end && clips[j].first_off < end)
 						end = clips[j].first_off;
 				}
+				// pick the reference whose recording mode matches this recording
+				off_t chain_gop = clips[members.front()].gop_bytes;
+				const string& chosen_ref = pickRef(chain_gop);
 				cout << '\n';
+				string ref_note = refs.size() > 1 ? ss(", ref '", chosen_ref, "' (GOP ~", chain_gop / 1024, " KB)") : string("");
 				if (members.size() > 1)
-					logg(I, "=== reconstructing recording ", ch, " (", members.size(), " fragments, gaps will be frozen) [", start, " .. ", end, ") ===\n");
+					logg(I, "=== reconstructing recording ", ch, " (", members.size(), " fragments, gaps will be frozen)", ref_note, " [", start, " .. ", end, ") ===\n");
 				else
-					logg(I, "=== reconstructing recording ", ch, " [", start, " .. ", end, ") ===\n");
+					logg(I, "=== reconstructing recording ", ch, ref_note, " [", start, " .. ", end, ") ===\n");
 				Mp4 mp4c;
 				g_mp4 = &mp4c;
-				mp4c.parseOk(ok);
+				mp4c.parseOk(chosen_ref);
 				mp4c.repairRsvBen(corrupt, start, end, ss("_clip", (int)ch));
 			}
 			return 0;

@@ -2176,6 +2176,18 @@ vector<RsvClipCandidate> rsvScanImage(const string& filename) {
 		off_t first_off = 0, last_end = 0;
 		int packets = 0;
 		int holes = 0;
+		off_t gopBytes(const vector<ScanBlock>& blks) const {
+			// median distance between consecutive rtmd-block starts = typical GOP size.
+			// fragment jumps show up as outliers; the median ignores them.
+			vector<off_t> deltas;
+			for (size_t k = 1; k < block_idx.size(); ++k) {
+				off_t d = blks[block_idx[k]].start - blks[block_idx[k - 1]].start;
+				if (d > 0) deltas.push_back(d);
+			}
+			if (deltas.empty()) return last_end - first_off;
+			sort(deltas.begin(), deltas.end());
+			return deltas[deltas.size() / 2];
+		}
 	};
 	vector<ClipCand> clips;
 	for (size_t b = 0; b < blocks.size(); ++b) {
@@ -2297,9 +2309,54 @@ vector<RsvClipCandidate> rsvScanImage(const string& filename) {
 		rc.tc_end_sec = clips[c].tc_end_sec;
 		rc.packets = clips[c].packets;
 		rc.continuation_of = continuation_of[c];
+		rc.gop_bytes = clips[c].gopBytes(blocks);
 		result.push_back(rc);
 	}
 	return result;
+}
+
+off_t measureFileGopBytes(const string& filename) {
+	FileRead file(filename);
+	off_t file_size = file.length();
+	// scan up to the first ~256MB for the first several rtmd blocks and return the
+	// median start-to-start distance (the file's typical GOP byte size / mode signature)
+	const size_t CHUNK = 64 * 1024 * 1024;
+	vector<uchar> buf(CHUNK + 32);
+	vector<off_t> block_starts;
+	off_t pos = 0;
+	size_t carry = 0;
+	const int PKT = 19456;
+	off_t scan_limit = min(file_size, (off_t)256 * 1024 * 1024);
+	while (pos < scan_limit && block_starts.size() < 40) {
+		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, scan_limit - pos));
+		file.seek(pos);
+		file.readChar((char*)buf.data() + carry, to_read);
+		size_t avail = carry + to_read;
+		off_t base = pos - to_int64(carry);
+		size_t i = 0;
+		while (i + 12 <= avail) {
+			if (!isRtmdHeader(buf.data() + i)) { i++; continue; }
+			// start of a block: skip its consecutive packets
+			off_t abs_off = base + to_int64(i);
+			if (block_starts.empty() || abs_off - block_starts.back() > PKT)
+				block_starts.push_back(abs_off);
+			int cnt = 0;
+			while (i + 12 <= avail && isRtmdHeader(buf.data() + i)) { i += PKT; cnt++; }
+			if (cnt == 0) i++;
+		}
+		carry = min<size_t>(31, avail);
+		memcpy(buf.data(), buf.data() + avail - carry, carry);
+		pos += to_read;
+	}
+	if (block_starts.size() < 2) return 0;
+	vector<off_t> deltas;
+	for (size_t k = 1; k < block_starts.size(); ++k) {
+		off_t d = block_starts[k] - block_starts[k - 1];
+		if (d > PKT) deltas.push_back(d);
+	}
+	if (deltas.empty()) return 0;
+	sort(deltas.begin(), deltas.end());
+	return deltas[deltas.size() / 2];
 }
 
 // Adversarial self-test for the HEVC bit parsers. Feeds the REAL parser functions

@@ -44,8 +44,10 @@ en vez de ruido) que fingir magia.
    malas (léelas antes de tocar código). Este documento reemplaza la "memoria" que
    antes vivía fuera del repo.
 
-También: `README_RSV_PATCH.md` (referencia técnica de los modos) y
-`testbed/tools/README.md` (herramientas forenses de diagnóstico a nivel de bytes).
+También: `README_RSV_PATCH.md` (referencia técnica de los modos),
+`testbed/tools/README.md` (herramientas forenses de diagnóstico a nivel de bytes), y
+`DISENO-v0.2.md` (plan de diseño para el salto multi-marca: MPEG-TS, Canon, GoPro,
+iPhone — la arquitectura `FormatNavigator` y el roadmap de implementación).
 
 ---
 

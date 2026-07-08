@@ -205,12 +205,22 @@ de 24 real (pero los ratios compensaron y el audio sonó bien — no crítico).
 
 ## 7. Decisiones pendientes y próximos pasos
 
-**FIX APROBADO CONCEPTUALMENTE, SIN IMPLEMENTAR — Auto-emparejamiento de referencia**:
-`-rsv-carve` debería aceptar VARIAS referencias (una por modo — Juan tiene C7418 y
-C2490), detectar el modo de cada clip por tamaño de GOP, y asignarle la referencia
-que calza. Es el fix de raíz para tarjetas multi-modo. Juan iba a elegir un clip del
-censo para una prueba de oídos (sugeridos: clip 2 = 3.4GB/8.5min, o clip 1 con audio
-+ 2 huecos internos) antes de que pidiera pausar para documentar.
+**Auto-emparejamiento de referencia — ✅ IMPLEMENTADO** (flag `-refs`):
+`-rsv-carve` acepta varias referencias (`-refs a,b,c` además de la posicional), mide
+el tamaño de GOP de cada una (`measureFileGopBytes`, mediana del espaciado entre
+bloques rtmd = firma del modo), y asigna a cada clip la referencia de GOP más
+cercano. La firma del modo (`gop_bytes`) se calcula por clip en el censo
+(`RsvClipCandidate.gop_bytes`). Backward-compatible: con una sola referencia se
+comporta igual que antes. Verificado: C7418=~12460KB, C2490=~6681KB; clip 3
+(~7131KB) elige C2490 correctamente.
+
+**PENDIENTE: prueba de oídos de Juan.** Clip 3 no tiene audio propio (por eso no
+sirve para verificar audio audible). Hay que carvear un clip del censo que SÍ tenga
+audio y sea modo B, con C2490 de referencia, y que Juan confirme por el oído. Comando
+sugerido:
+`untrunc -n -rsv-carve -carve-only 1 -refs <C2490.MP4> -dst <out> <C7418.MP4> <flashE.img>`.
+Sugeridos: clip 1 (con audio + 2 huecos) o clip 2 (3.4GB/8.5min). Para saber qué
+clips tienen audio, escanear con `testbed/tools/diag-find-audio.ps1` en su offset.
 
 **Otros frentes del roadmap** (ver PROYECTO.md §6 para el detalle):
 - Validar H.264 con un clip XAVC S real (toda la videoteca de Juan es HEVC; falta
