@@ -1,8 +1,11 @@
 # Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
-> Documento vivo. Última actualización: 2026-07-06.
-> Repos locales: motor `C:\work\untrunc-master` (14 commits) · GUI `C:\work\untrunc-gui` (2 commits).
+> Documento vivo. Última actualización: 2026-07-07.
+> Repos locales: motor `C:\work\untrunc-master` (19 commits) · GUI `C:\work\untrunc-gui` (2 commits).
 > Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
+>
+> **Para retomar el proyecto desde cero: empieza por `LEEME-PRIMERO.md`, luego este
+> documento (el qué/por qué/roadmap) y `BITACORA.md` (el cómo/hallazgos/trampas).**
 
 ---
 
@@ -104,7 +107,10 @@ referencia. Todo lo siguiente es nuevo:
 | **Carve** | `untrunc -n -rsv-carve <ref.mp4> <imagen>` | Censo + reconstruye cada grabación como su propio MP4, fusionando fragmentos dispersos (huecos congelados) y descartando lo ajeno | Rescatar todo lo rescatable de un disco revuelto |
 
 Flags auxiliares: `-rsv-nofill` (desactiva la preservación de línea de tiempo,
-para comparaciones A/B), `-vv` (log detallado), `-dst <dir>` (carpeta de salida).
+para comparaciones A/B), `-vv` (log detallado), `-dst <dir>` (carpeta de salida),
+`-carve-only <i,j,..>` (con `-rsv-carve`: reconstruir solo las grabaciones que
+contienen esos índices del censo — recuperar clips específicos sin el maratón
+completo), `-selftest` (autotest adversarial de los parsers de bits HEVC).
 
 La GUI (`UntruncGui.exe`) envuelve los tres modos con un selector, validaciones
 por modo, log en vivo, y el panel **"Mapa del daño"** que pinta cada informe
@@ -208,6 +214,15 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
 - [x] Archivo corrupto, RSV, MP4 finalizado o imagen de disco cruda por la
   misma tubería (lado Sony).
 - [x] Fusión de fragmentos dispersos de una misma toma.
+- [x] **Validado sobre medio REAL** (2026-07-07): imagen cruda de un pendrive exFAT
+  de 28.9GB (formateado→clips Sony→borrados→pisados con videos nuevos). Censo:
+  13 grabaciones supervivientes, ~21GB/~57min. Carve de clip real de 6min cosido
+  de 373 regiones no contiguas (fragmentación exFAT real), sync exacta. Ver
+  BITACORA.md §5.
+- [ ] **Auto-emparejamiento de referencia por modo** (SIGUIENTE — el fix del audio):
+  `-rsv-carve` debe aceptar varias referencias y asignar a cada clip la de su mismo
+  modo de grabación (por tamaño de GOP). Sin esto, el audio de clips cuyo modo no
+  calza con la referencia sale mal. Ver BITACORA.md §6-7.
 - [ ] **MPEG-TS / AVCHD** (.MTS/.M2TS) — "el regalo": TS es auto-sincronizante
   (paquetes de 188 bytes con byte de sync), el formato más fácil de carvear.
 - [ ] Que la tubería universal sirva a las otras marcas (depende de v0.2).
@@ -244,6 +259,10 @@ Ideas que discutimos y queremos hacer, para tener presentes:
   archivo tiene ~15% de daño, esperá recuperar ~85%" antes de correr todo.
 - **Escaneo directo de medio físico** (`\\.\PhysicalDrive`): apuntar el scan a
   un disco/SD conectado sin hacer imagen primero (solo lectura, sin riesgo).
+- **Auto-emparejamiento de referencia por modo** (ver §6 v0.3): el fix de raíz para
+  recuperar audio de tarjetas con clips de varios modos de grabación.
+- **Recuperación de audio multi-layout** (más profundo): si algún modo guarda el
+  audio fuera del interleave por-GOP, localizarlo por firma en vez de por offset fijo.
 
 ---
 
@@ -278,11 +297,19 @@ de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
 - `run-harness.ps1` — corre la reparación sobre todos y emite tabla comparativa.
 - `make-carving-image.ps1` — imagen de disco sintética (fragmentos de 2 clips +
   relleno) para probar scan/carve.
+- `make-carving-image2.ps1` — imagen sintética FRAGMENTADA + entrelazada (clusters
+  32KB, estilo exFAT) para probar el carving realista.
+- `tools/` — scripts forenses de diagnóstico (análisis de interleave, endianness de
+  audio, parser de moov, etc.). Ver `tools/README.md`.
 
 ### Archivos de referencia reales
 - `testbed/original/C7418.MP4` — clip sano Sony (hvc1 + twos PCM + rtmd @19456).
-- `testbed/original/C2490.MP4` — otro clip sano (también HEVC; sirvió para
-  validar referencia cruzada entre grabaciones de la misma cámara).
+  Modo A (GOP ~12.68MB, alta tasa). **Audio casi-silencioso** (por eso el audio no
+  se probó de verdad hasta el test con C2490).
+- `testbed/original/C2490.MP4` — otro clip sano. Modo B (GOP ~6.3MB, baja tasa).
+  **Audio AUDIBLE** — la referencia clave para probar recuperación de audio.
+- (NO están en git por tamaño; el .gitignore excluye `testbed/original` y
+  `testbed/carving`. Copias en las carpetas OneDrive de Juan — ver BITACORA.md §8.)
 
 ### Resultados actuales del banco (última corrida)
 | Paciente | Daño | Frames reales | Congelados | Sync | Peso |
@@ -299,11 +326,23 @@ de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
 
 ## 9. Próximos pasos recomendados (orden sugerido)
 
-1. **Validar H.264** — Juan graba un clip corto en XAVC S; se monta el banco AVC
+1. **Auto-emparejamiento de referencia por modo** (EL SIGUIENTE — el fix del audio):
+   `-rsv-carve` acepta varias referencias, detecta el modo de cada clip por tamaño de
+   GOP y le asigna la que calza. Es el fix de raíz para recuperar audio de tarjetas
+   multi-modo. Diagnóstico completo en BITACORA.md §6. Juan quería una prueba de oídos
+   con un clip del censo (sugeridos clip 2 = 3.4GB/8.5min, o clip 1 con audio + huecos)
+   usando C2490 como referencia del modo B.
+2. **Validar H.264** — Juan graba un clip corto en XAVC S; se monta el banco AVC
    y se cierra la paridad (v0.2 al 80%→100% de ese punto). *10 min de Juan.*
-2. **Publicar en GitHub** — protege el trabajo fuera del disco local y planta la
+3. **Publicar en GitHub** — protege el trabajo fuera del disco local y planta la
    bandera del proyecto open-source. *~10 min, necesita cuenta de Juan.*
-3. **Probar contra un medio real** — correr `-rsv-scan` sobre un disco/imagen de
-   verdad (la prueba de fuego fuera del laboratorio).
 4. **Salto multi-marca** (v0.2, bloque grande) — segunda estrategia de
    navegación para cámaras sin balizas rtmd. Empezar por MPEG-TS ("el regalo").
+
+### Verificaciones VLC pendientes de Juan
+- Los 2 clips del Nivel A sintético: `testbed/carving/image2-frag.bin_..._clip0/1.MP4`.
+- (Ya verificados OK: pacientes P0-P6, clips reales flashE 0 y 3, C2490 audio.)
+
+### Limpieza de disco pendiente (NO en git, ocupan espacio)
+- `testbed/carving/flashE.img` (28.9GB), `testbed/carving/flashE-out/` (~2.9GB),
+  `testbed/audio-test/`. Borrar cuando ya no se necesiten.

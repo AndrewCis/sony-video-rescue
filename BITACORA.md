@@ -1,0 +1,245 @@
+# Bitácora del proyecto — hallazgos, decisiones y trampas técnicas
+
+> Este documento es la **memoria transferible** del proyecto: todo el contexto,
+> los hallazgos, las decisiones y las trampas técnicas que se aprendieron por las
+> malas. Si retomas el proyecto desde cero (otra cuenta, otra persona, otro
+> Claude), **lee esto junto con PROYECTO.md**. Aquí está el "por qué" detrás de
+> cada línea de código no obvia.
+>
+> Última actualización: 2026-07-07. Estado del repo: 19 commits, último `e2c90be`.
+
+---
+
+## 1. Origen del proyecto
+
+El usuario (Juan) tenía videos Sony borrados de un disco/tarjeta. Los "recuperó"
+con software genérico (GetDataBack Pro) pero los archivos salieron como **cáscaras
+de puros ceros** (100% `0x00`, verificado con escaneo byte a byte de 79 archivos).
+Diagnóstico: los datos ya estaban en ceros al momento de recuperar — TRIM de SSD /
+formateo con erase / o tarjeta counterfeit. **Esos archivos concretos eran
+irrecuperables** (ceros físicos, no degradación).
+
+De ahí nació el objetivo real: una **herramienta de rescate de video** que trabaje
+con la información que *sí* sobrevive — archivos parcialmente sobrescritos,
+fragmentos, imágenes de disco crudas. Punto de partida: un fork de **untrunc**
+(anthwlock) que Juan ya había modificado con un modo `-rsv-ben` para reparar RSV de
+Sony (solo archivos *truncados* al final).
+
+**Filosofía que guía todo** (definida con el feedback de Juan a lo largo del
+proyecto): *freeze beats glitch, and honesty beats both* — mejor congelar un frame
+que mostrar basura; mejor decir la verdad (informe honesto, silencio en vez de
+ruido, nada de MP4 vacíos) que fingir magia.
+
+**Cámara/formato**: Sony XAVC. Video HEVC (hvc1), audio PCM (twos = s16be), pista
+de metadatos rtmd. Toda la videoteca de Juan es HEVC (XAVC HS). El rtmd es la clave:
+paquetes de metadatos con un patrón fijo (`00 1c 01 00 .. f0 01 00 10`) cada ~19456
+bytes, que sirven de faro para navegar el archivo.
+
+---
+
+## 2. Cronología (19 commits, agrupados por tema)
+
+**Base y tolerancia a sobrescritura** (fases 2/3a/3b):
+- `76d62c8` estado inicial (rsv.cpp con el modo RSV heredado + primeras mejoras)
+- `3a4e25f` informe JSON de daños
+- `6dc982b` paridad H.264 (análisis estructural + validación por decodificador)
+- `fddc367` anti-glitch: decoder estricto, IRAP a mitad de GOP, audio anti-ruido, fix del audio de cola
+- `eea86c3` validación POC (picture order count) contra slices foráneos
+- `6739776` sembrar histogramas de patrón desde la referencia
+- `f12ed41` POC por-slice + recorte preventivo del frame "rozado"
+
+**Carving (imágenes de disco)**:
+- `208b4a1` pasada 1: `-rsv-scan` censa islas rtmd
+- `2d2ae50` pasada 2: `-rsv-carve` reconstruye cada clip
+- `ae9c73c` fusión de cadenas de continuación (clip partido → un MP4)
+- `6eba38f` compactar el mdat de salida (solo bytes referenciados)
+
+**Robustez y entrega**:
+- `5329306` documentar los modos (README_RSV_PATCH.md)
+- `247720b` enlace estático (`-static`)
+- `7c185d1` no escribir MP4 vacío cuando no se recupera nada
+- `cc64e38` documento maestro PROYECTO.md
+- `fbc28fa` hardening de la auditoría (bit reader acotado, etc.)
+- `2edb06b` banco de imagen fragmentada
+- `f70de5a` umbral de continuación 2s + selector `-carve-only`
+- `e2c90be` audio anti-ruido por ratio de correlación
+
+---
+
+## 3. Hallazgos técnicos y TRAMPAS (lo que se aprendió por las malas)
+
+Estas son las cosas no obvias. Si tocas el código, ten esto presente:
+
+1. **`constant_duration_` y el freeze**: `Track::fixTimes()` y `saveSampleTimes()`
+   IGNORAN `times_` (duraciones por muestra) si `constant_duration_ != -1`. Por eso
+   `freezeVideoGap()` debe resetear `constant_duration_ = -1` en el primer freeze, o
+   la extensión de duración no tiene efecto y el A/V se desincroniza.
+
+2. **El timecode rtmd NO es un contador lineal**: es SMPTE — byte 13=HH, 14=MM,
+   15=SS, u16be@16 = frames MOD fps. El primer intento (leerlo como u16 lineal)
+   rompió todo en el wrap 23→0. Hay que convertirlo a frame absoluto con
+   `HH*3600+MM*60+SS)*fps + frames`. fps nominal = round(timescale/duration).
+
+3. **POC con signo**: esta Sony usa `log2_max_poc_lsb=16`, y las "leading pictures"
+   llevan POC **negativos** (0xFFFE = −2). El chequeo de rango debe centrar con
+   signo, o trunca TODOS los GOPs sanos.
+
+4. **Histogramas posicionales a tamaño fijo (256)**: el fallback `frames_per_gop=12`
+   dejaba sin vigilar las posiciones 12-23 del GOP. Se dimensionan a 256 fijo.
+
+5. **Oráculo bytes/frame (EMA)**: debe medirse **inicio-de-bloque a inicio-de-bloque**
+   (span = un GOP entero), NO entre paquetes adyacentes (que difieren en 1 frame).
+   El bug original inflaba el estimador 24× y rechazaba bloques reales.
+
+6. **El audio "assumed tail" del último GOP** apuntaba a `file_size − chunk_size`,
+   que en un MP4 finalizado es el **moov + XML**, no audio → ráfaga de ruido al final
+   de TODA reparación desde siempre. Ahora se toma tras el último frame de video.
+
+7. **Recorte preventivo del frame "rozado"**: al truncar un GOP sospechoso se corta
+   **un frame extra hacia atrás**, porque la región de daño suele empezar a mitad del
+   payload del sample ANTERIOR al primer detectablemente-malo, y ese sample decodifica
+   basura "válida" (CABAC) que ningún chequeo de headers ve.
+
+8. **Enlace estático obligatorio** (`-static` en el makefile): el runtime MinGW de
+   msys64 (con que se compila untrunc) CHOCA con el de Qt (mingw1310) cuando ambos
+   ejecutables conviven en la misma carpeta (`dist/`). El estático elimina la
+   dependencia de DLLs.
+
+9. **Compactación del mdat y offsets**: `already_excluded_` de cada chunk se calcula
+   con búsqueda binaria sobre los prefijos de bytes excluidos; `sequences_to_exclude_`
+   DEBE quedar ordenado y sin solapes; el `assert(end-start==new_length)` del writer
+   (atom.cpp) valida la contabilidad. `write()` de BufferedAtom maneja bien una
+   exclusión en offset 0 (escribe 0 bytes y salta).
+
+10. **Los parsers de bits heredados NO chequean límites**: `readBits`/`readGolomb`
+    (common.cpp) dereferencian y avanzan sin verificar el fin del buffer. Por eso los
+    parsers HEVC nuevos usan `struct BitReader` (en rsv.cpp) que sí acota. Ver §4.
+
+---
+
+## 4. Auditoría multi-agente y hardening (2026-07-06)
+
+Se corrió una **auditoría adversarial con múltiples agentes** sobre rsv.cpp (6
+revisores en dimensiones distintas + verificación adversarial de cada hallazgo).
+17 hallazgos brutos → 14 tras deduplicar → **11 confirmados**, 3 refutados (falsos
+positivos correctamente filtrados). **Ninguno en el happy path** — todos se
+disparan con entradas malformadas (por eso nunca se vieron en pruebas normales).
+
+4 causas raíz, todas arregladas en `fbc28fa`:
+1. **7 hallazgos = parsers de bits HEVC sin límites** → `struct BitReader`
+   (bounds-checked) reemplaza readBits/readGolomb en parseH265SpsMini/PpsMini/
+   hevcSlicePocLsb. Mata los 7 (OOB heap read con hvcC/SPS/PPS truncado o slices
+   ajenos cortos).
+2. Tamaño del último frame sin acotar al buffer de 128MB → `size_boundary =
+   min(audio_boundary, video_start + to_read)`.
+3. Fuga de `hevc_validation_ctx/frame` de libavcodec si `readChar` lanza excepción
+   a mitad del walk → `struct AvValidationGuard` RAII.
+4. `freezeVideoGap` acumulaba en `int` (overflow con huecos de millones de frames) →
+   int64 + clamp INT_MAX; y `fps` dividía por 0 si `stts[0]` tenía delta 0 → guarda.
+
+**Verificación**: `untrunc -selftest` martillea los 3 parsers reales con ~10.700
+entradas truncadas/aleatorias (longitud 0..80) → 0 crashes, todas terminan. Suite
+de 7 pacientes byte-idéntica. El selftest quedó como test de regresión permanente.
+
+---
+
+## 5. Test de medio real — el pendrive de Juan (2026-07-07)
+
+Juan preparó un pendrive REAL (E: "Flash multi", 28.9GB exFAT): formateó → copió
+clips Sony → los borró → copió videos nuevos encima (sobrescritura parcial real, NO
+solo borrado — importante por el TRIM). Se hizo una **imagen cruda** del volumen
+(`\\.\E:`, solo lectura, sin admin issue) → `testbed/carving/flashE.img` (28.9GB).
+
+**Censo (`-rsv-scan`)**: 13 grabaciones supervivientes, ~21GB / ~57 min de video.
+El pipeline de escaneo VALIDADO sobre sistema de archivos exFAT real. Detectó hasta
+huecos internos (sobrescritura parcial) en algunos clips.
+
+**HALLAZGO del test real** (que los sintéticos escondían): la heurística de
+continuación usaba ≤600s de gap de timecode, y sobre datos reales fusionaba
+grabaciones SEPARADAS (clips 10,11 vs clip4, gaps de 49s/32s = tomas distintas, no
+fragmentos). Fix `f70de5a`: umbral a 2s (una continuación real = fragmento de una
+toma partida, resume en el frame casi exacto siguiente). También se añadió
+`-carve-only <i,j>` para recuperar clips específicos sin el maratón completo.
+
+**Carve de validación** (clips 0 y 3): clip 0 = C7418 intacto (912 frames/38s,
+idéntico al prístino); clip 3 = grabación real de 6min12s cosida de **373 regiones
+no contiguas** (fragmentación exFAT real), sync exacta. Juan verificó el video en
+VLC: bien.
+
+---
+
+## 6. La saga del audio (2026-07-07) — DIAGNÓSTICO RESUELTO, fix pendiente
+
+Juan reportó: clip 3 video bien pero **audio destrozado**. Investigación profunda
+(scripts en `testbed/tools/`):
+
+- El audio se coloca en `next_rtmd − tamaño_chunk_referencia` (aritmética relativa
+  al siguiente bloque rtmd). Es raw PCM sin marcadores, no se auto-localiza.
+- **C7418 (nuestra referencia de TODO el proyecto) es casi-silenciosa** (|s|~1). Por
+  eso el audio nunca se probó de verdad — verificábamos video, no audio. El defecto
+  estuvo latente desde el día uno.
+- Clip 3 es de OTRO modo de grabación (GOP ~7.4MB vs ~12.7MB de C7418) y además
+  **genuinamente no tiene audio** (ceros reales z100% donde iría). El walker leía
+  `next_rtmd−192KB` que caía sobre la cola del video comprimido → ruido.
+- Fix `e2c90be`: la heurística anti-ruido (`audioLooksLikePcmS16be`) ahora usa el
+  **RATIO |delta|/|amplitud|** como discriminador (PCM real correlacionado <1;
+  ruido/video >1.3), no la amplitud (el umbral viejo de 12000 dejaba pasar ruido de
+  |s|~2794). Resultado: clip 3 → silencio limpio en vez de ruido. Video intacto.
+
+**TEST PIVOTAL**: se reparó C2490 con **C2490 como su propia referencia**. Juan
+escuchó el original y el reparado: **"AMBOS SUENAN BIEN"**.
+
+**CONCLUSIÓN CLAVE** → el motor YA recupera audio correctamente **cuando la
+referencia coincide con el modo del clip**. El audio destrozado de clip 3 fue por
+usar C7418 (modo distinto) como referencia + clip 3 sin audio propio. **No es un bug
+del walker — es un problema de emparejamiento de referencia.**
+
+**Modos detectados en la tarjeta**: modo A (C7418, GOP ~12.68MB, alta tasa,
+casi-silencioso) y modo B (C2490/clip3, GOP ~6-7.4MB, baja tasa). Todos declaran
+codec `twos` (s16be) oficialmente.
+
+**Bug menor pendiente**: al reparar C2490, `frames_per_gop` se detectó como 12 en vez
+de 24 real (pero los ratios compensaron y el audio sonó bien — no crítico).
+
+---
+
+## 7. Decisiones pendientes y próximos pasos
+
+**FIX APROBADO CONCEPTUALMENTE, SIN IMPLEMENTAR — Auto-emparejamiento de referencia**:
+`-rsv-carve` debería aceptar VARIAS referencias (una por modo — Juan tiene C7418 y
+C2490), detectar el modo de cada clip por tamaño de GOP, y asignarle la referencia
+que calza. Es el fix de raíz para tarjetas multi-modo. Juan iba a elegir un clip del
+censo para una prueba de oídos (sugeridos: clip 2 = 3.4GB/8.5min, o clip 1 con audio
++ 2 huecos internos) antes de que pidiera pausar para documentar.
+
+**Otros frentes del roadmap** (ver PROYECTO.md §6 para el detalle):
+- Validar H.264 con un clip XAVC S real (toda la videoteca de Juan es HEVC; falta
+  que grabe uno en MENU→Formato→XAVC S).
+- Publicar en GitHub (el proyecto es GPL por herencia de untrunc).
+- Salto multi-marca (Canon/DJI/GoPro/iPhone/MPEG-TS): el gran bloque de v0.2 —
+  requiere una segunda estrategia de navegación sin las balizas rtmd de Sony.
+- Verificaciones VLC pendientes de Juan: los 2 clips del Nivel A sintético
+  (`testbed/carving/image2-frag.bin_..._clip0/1.MP4`).
+
+**Limpieza pendiente**: `testbed/carving/flashE.img` (28.9GB) y `testbed/carving/
+flashE-out/` (~2.9GB) y `testbed/audio-test/` ocupan disco; borrar cuando ya no se
+necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/original).
+
+---
+
+## 8. Datos de referencia rápidos
+
+- **Archivos sanos de prueba** (NO en git por tamaño, en `testbed/original/`):
+  - `C7418.MP4` (512MB) — modo A, casi-silencioso, s16be. La referencia histórica.
+  - `C2490.MP4` (134MB) — modo B, audio AUDIBLE, s16be. Clave para probar audio.
+  - Están también en las carpetas OneDrive de Juan (ver §Rutas).
+- **rtmd**: patrón `00 1c 01 00 [4 var] f0 01 00 10`, cada ~19456 bytes. Timecode en
+  bytes 13-17 del paquete.
+- **Rutas OneDrive de Juan** (fuentes originales):
+  - C7418/C2490 y otros: `<carpeta de originales>\
+    Fotos y videos sony\...`
+  - C2490 original: `...\2026-07-02\PRIVATE\M4ROOT\CLIP\C2490.MP4`
+- **Distribuible**: `dist/` = UntruncGui.exe + untrunc.exe (estático) + DLLs de Qt.
+  Acceso directo en el escritorio de Juan: "Untrunc Rescate NUEVO".
+- **GUI**: repo aparte en `C:\work\untrunc-gui` (2 commits). Compila headless con Qt
+  6.11 (ver PROYECTO.md §build). OJO: cerrar la GUI antes de copiar el exe a dist.
