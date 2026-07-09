@@ -262,5 +262,5 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
   - C2490 original: `...\2026-07-02\PRIVATE\M4ROOT\CLIP\C2490.MP4`
 - **Distribuible**: `dist/` = UntruncGui.exe + untrunc.exe (estático) + DLLs de Qt.
   Acceso directo en el escritorio de Juan: "Untrunc Rescate NUEVO".
-- **GUI**: repo aparte en `C:\work\untrunc-gui` (2 commits). Compila headless con Qt
+- **GUI**: en la subcarpeta `gui/` de este repo. Compila headless con Qt
   6.11 (ver PROYECTO.md §build). OJO: cerrar la GUI antes de copiar el exe a dist.

@@ -1,7 +1,7 @@
 # Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
 > Documento vivo. Última actualización: 2026-07-07.
-> Repos locales: motor `C:\work\untrunc-master` (19 commits) · GUI `C:\work\untrunc-gui` (2 commits).
+> Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto privado: github.com/AndrewCis/sony-video-rescue.
 > Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
 >
 > **Para retomar el proyecto desde cero: empieza por `LEEME-PRIMERO.md`, luego este
@@ -286,14 +286,14 @@ Requiere el árbol de FFmpeg 6.0 en `ffmpeg-6.0/` (el makefile lo descarga y
 configura — solo decoders, sin encoders). Toolchain: `C:\msys64\mingw64\bin\g++`
 + `C:\msys64\usr\bin\make` (no están en PATH).
 
-### Build de la GUI (Qt 6.11 headless)
+### Build de la GUI (Qt 6.11 headless) — está en la subcarpeta `gui/`
 ```powershell
-cmake -S C:\work\untrunc-gui -B C:\work\untrunc-gui\build-cli -G Ninja `
+cmake -S C:\work\untrunc-master\gui -B C:\work\untrunc-master\gui\build-cli -G Ninja `
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.11.0\mingw_64 `
   -DCMAKE_C_COMPILER=C:/Qt/Tools/mingw1310_64/bin/gcc.exe `
   -DCMAKE_CXX_COMPILER=C:/Qt/Tools/mingw1310_64/bin/g++.exe `
   -DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe
-cmake --build C:\work\untrunc-gui\build-cli
+cmake --build C:\work\untrunc-master\gui\build-cli
 # OJO: cerrar la GUI antes de copiar el exe a dist (queda bloqueado)
 ```
 

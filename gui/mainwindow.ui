@@ -1,0 +1,317 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1120</width>
+    <height>760</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Untrunc GUI</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="verticalLayoutRoot">
+    <item>
+     <widget class="QFrame" name="frameTop">
+      <layout class="QHBoxLayout" name="horizontalLayoutTop">
+       <item>
+        <layout class="QVBoxLayout" name="verticalLayoutTitle">
+         <item>
+          <widget class="QLabel" name="labelTitle">
+           <property name="text">
+            <string>Untrunc GUI</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="labelSubtitle">
+           <property name="text">
+            <string>Interfaz para reparación de videos Sony RSV con untrunc.exe</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <spacer name="horizontalSpacerTop">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QLabel" name="labelStatusTitle">
+         <property name="text">
+          <string>Estado:</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="labelStatus">
+         <property name="text">
+          <string>Listo</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <layout class="QHBoxLayout" name="horizontalLayoutMain">
+      <item>
+       <widget class="QFrame" name="frameLeft">
+        <property name="minimumSize">
+         <size>
+          <width>360</width>
+          <height>0</height>
+         </size>
+        </property>
+        <layout class="QVBoxLayout" name="verticalLayoutLeft">
+         <item>
+          <widget class="QGroupBox" name="groupInputs">
+           <property name="title">
+            <string>Entradas</string>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayoutInputs">
+            <item>
+             <widget class="QLabel" name="labelMode">
+              <property name="text">
+               <string>Modo</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="comboMode"/>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelReference">
+              <property name="text">
+               <string>Archivo de referencia (MP4 sano)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="layoutReference">
+              <item>
+               <widget class="QLineEdit" name="editReferencePath"/>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btnBrowseReference">
+                <property name="text">
+                 <string>Examinar</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelDamaged">
+              <property name="text">
+               <string>Archivo dañado (RSV)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="layoutDamaged">
+              <item>
+               <widget class="QLineEdit" name="editDamagedPath"/>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btnBrowseDamaged">
+                <property name="text">
+                 <string>Examinar</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelOutput">
+              <property name="text">
+               <string>Carpeta de salida</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="layoutOutput">
+              <item>
+               <widget class="QLineEdit" name="editOutputPath"/>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btnBrowseOutput">
+                <property name="text">
+                 <string>Carpeta</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="groupOptions">
+           <property name="title">
+            <string>Opciones</string>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayoutOptions">
+            <item>
+             <widget class="QCheckBox" name="checkSonyMode">
+              <property name="text">
+               <string>Modo Sony RSV</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="checkVerbose">
+              <property name="text">
+               <string>Mostrar log detallado</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="groupCommand">
+           <property name="title">
+            <string>Comando generado</string>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayoutCommand">
+            <item>
+             <widget class="QPlainTextEdit" name="txtCommandPreview">
+              <property name="readOnly">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnCopyCommand">
+              <property name="text">
+               <string>Copiar comando</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <spacer name="verticalSpacerLeft">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QFrame" name="frameRight">
+        <layout class="QVBoxLayout" name="verticalLayoutRight">
+         <item>
+          <widget class="QGroupBox" name="groupAction">
+           <property name="title">
+            <string>Reparación</string>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayoutAction">
+            <item>
+             <widget class="QLabel" name="labelActionDescription">
+              <property name="text">
+               <string>Ejecuta untrunc.exe con el perfil Sony RSV y muestra el log en tiempo real.</string>
+              </property>
+              <property name="wordWrap">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnStart">
+              <property name="text">
+               <string>Iniciar reparación</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QProgressBar" name="progressRepair">
+              <property name="value">
+               <number>0</number>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="groupTimeline">
+           <property name="title">
+            <string>Mapa del daño</string>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayoutTimeline">
+            <item>
+             <widget class="QScrollArea" name="scrollTimelines">
+              <property name="widgetResizable">
+               <bool>true</bool>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>0</width>
+                <height>170</height>
+               </size>
+              </property>
+              <widget class="QWidget" name="scrollTimelinesContents">
+               <layout class="QVBoxLayout" name="layoutTimelines"/>
+              </widget>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="groupLog">
+           <property name="title">
+            <string>Log en tiempo real</string>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayoutLog">
+            <item>
+             <widget class="QPlainTextEdit" name="txtLog">
+              <property name="readOnly">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="layoutBottomButtons">
+           <item>
+            <widget class="QPushButton" name="btnOpenOutput">
+             <property name="text">
+              <string>Abrir carpeta de salida</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <spacer name="horizontalSpacerBottom">
+             <property name="orientation">
+              <enum>Qt::Horizontal</enum>
+             </property>
+            </spacer>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </item>
+   </layout>
+  </widget>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

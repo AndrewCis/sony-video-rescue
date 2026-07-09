@@ -25,7 +25,7 @@ en vez de ruido) que fingir magia.
 - **Motor**: 19 commits, funciona de punta a punta para Sony HEVC. Auditado
   (auditoría multi-agente) y endurecido. Validado sobre un **pendrive real** (rescató
   un censo de 13 grabaciones / ~57 min de un exFAT de 28.9GB).
-- **GUI**: repo aparte en `C:\work\untrunc-gui`, con "Mapa del daño" visual.
+- **GUI**: en la subcarpeta `gui/` de este mismo repo, con "Mapa del daño" visual.
 - **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs).
 - **En qué estábamos justo antes de esta pausa**: recuperación de **audio**. Se
   diagnosticó a fondo (ver BITACORA.md §6) y la conclusión es que el motor YA
@@ -103,7 +103,8 @@ untrunc -n -rsv-carve -carve-only 2,3 <ref> <img>   # solo esas grabaciones del 
 
 ## Git
 
-Repo motor: `C:\work\untrunc-master` (19 commits). Repo GUI: `C:\work\untrunc-gui`
-(2 commits). **Ninguno está publicado en un remoto todavía** — publicar en GitHub es
-un pendiente (el proyecto es GPL por herencia de untrunc). Hacer eso protegería el
-trabajo fuera de este disco; ver PROYECTO.md §9 paso 3.
+Un solo repo: `C:\work\untrunc-master` (motor + `gui/` + docs). Publicado como repo
+**privado** en GitHub: `https://github.com/AndrewCis/sony-video-rescue` (respaldo y
+continuidad desde cualquier máquina; `git clone` trae todo). El proyecto es GPL por
+herencia de untrunc; se dejó privado a propósito por contener datos personales — para
+abrirlo al mundo habría que sanitizar nombre/correo/rutas primero.
