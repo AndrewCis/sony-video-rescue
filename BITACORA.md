@@ -6,7 +6,9 @@
 > Claude), **lee esto junto con PROYECTO.md**. Aquí está el "por qué" detrás de
 > cada línea de código no obvia.
 >
-> Última actualización: 2026-07-07. Estado del repo: 19 commits, último `e2c90be`.
+> Última actualización: 2026-07-08. Estado del repo: 22 commits, último `docs`. Hitos
+> recientes: auto-emparejamiento de referencia (`-refs`), audio verificado por oído
+> sobre datos reales, diseño v0.2 multi-marca (`DISENO-v0.2.md`).
 
 ---
 
@@ -168,7 +170,7 @@ VLC: bien.
 
 ---
 
-## 6. La saga del audio (2026-07-07) — DIAGNÓSTICO RESUELTO, fix pendiente
+## 6. La saga del audio (2026-07-07/08) — ✅ RESUELTO Y VERIFICADO POR OÍDO
 
 Juan reportó: clip 3 video bien pero **audio destrozado**. Investigación profunda
 (scripts en `testbed/tools/`):
@@ -201,6 +203,16 @@ codec `twos` (s16be) oficialmente.
 **Bug menor pendiente**: al reparar C2490, `frames_per_gop` se detectó como 12 en vez
 de 24 real (pero los ratios compensaron y el audio sonó bien — no crítico).
 
+**CIERRE DEFINITIVO (2026-07-08)**: se implementó el auto-emparejamiento (`-refs`, ver
+§7) y se carveó **clip 1 del pendrive real** (una grabación borrada de verdad).
+Juan verificó por el oído: **"funciona el audio perfecto"**. Matiz importante que esto
+reveló: clip 1 resultó ser **modo A** y el emparejador le asignó **C7418** (que es
+silencioso) — y aun así el audio salió perfecto. Confirma que **la referencia solo
+aporta la GEOMETRÍA del audio** (tamaño y posición del chunk, codec, endianness), NO
+su contenido. El "modo" es la estructura del GOP/interleave, no si hay sonido: una
+toma modo A puede tener audio fuerte (clip 1) aunque C7418 (también modo A) sea muda.
+**Frente del audio: cerrado de punta a punta, verificado sobre datos reales.**
+
 ---
 
 ## 7. Decisiones pendientes y próximos pasos
@@ -214,13 +226,12 @@ cercano. La firma del modo (`gop_bytes`) se calcula por clip en el censo
 comporta igual que antes. Verificado: C7418=~12460KB, C2490=~6681KB; clip 3
 (~7131KB) elige C2490 correctamente.
 
-**PENDIENTE: prueba de oídos de Juan.** Clip 3 no tiene audio propio (por eso no
-sirve para verificar audio audible). Hay que carvear un clip del censo que SÍ tenga
-audio y sea modo B, con C2490 de referencia, y que Juan confirme por el oído. Comando
-sugerido:
-`untrunc -n -rsv-carve -carve-only 1 -refs <C2490.MP4> -dst <out> <C7418.MP4> <flashE.img>`.
-Sugeridos: clip 1 (con audio + 2 huecos) o clip 2 (3.4GB/8.5min). Para saber qué
-clips tienen audio, escanear con `testbed/tools/diag-find-audio.ps1` en su offset.
+**Prueba de oídos de Juan — ✅ HECHA (2026-07-08)**: se carveó clip 1 del pendrive
+real (`-carve-only 1 -refs C2490.MP4`); el emparejador le asignó C7418 (modo A) y Juan
+confirmó **"funciona el audio perfecto"**. Frente del audio cerrado (ver §6 cierre).
+Nota: solo sobrevivieron ~66s de los ~8.4min de timecode de esa grabación (el resto lo
+pisaron los videos nuevos = los 2 huecos internos eran grandes) — es lo que físicamente
+quedó, correcto.
 
 **Otros frentes del roadmap** (ver PROYECTO.md §6 para el detalle):
 - Validar H.264 con un clip XAVC S real (toda la videoteca de Juan es HEVC; falta
