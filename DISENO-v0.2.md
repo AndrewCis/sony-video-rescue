@@ -1,5 +1,19 @@
 > Documento generado por un workflow multi-agente (5 investigadores + 3 disenadores + sintesis, 2026-07-07).
-> Es un PLAN DE DISENO, no codigo implementado. El siguiente paso concreto de v0.2 es la Fase 0 (extraccion de la abstraccion) y luego MPEG-TS.
+> Es un PLAN DE DISENO; abajo el detalle. Progreso de implementacion:
+>
+> **PROGRESO v0.2 (2026-07-08):** arrancó MPEG-TS (Fase 1) por ser el de mejor retorno
+> (no requiere la Fase 0 de abstraccion — es un driver paralelo). HECHO:
+> - **Paso 1.0** (banco de pruebas): `testbed/ts/make-ts-patients.ps1` remuxea clips
+>   Sony a `.TS` 188 (video HEVC copy + audio AAC) y crea pacientes danados. Usa el
+>   ffmpeg 8.1 de `C:\msys64\mingw64\bin` (build completo, CON encoders aac/ac3).
+> - **Paso 1.1** (deteccion + PAT/PMT): `src/rsv_ts.cpp`/`.h` con `detectTsPacketSize()`
+>   (autocorrelacion de sync 0x47, strides 188/192/204) y `parseTsProgram()` (PAT->PMT
+>   -> PIDs de video/audio + stream_type). Flag `-ts-probe <file>`. Verificado: detecta
+>   reticula 188, video PID 0x100 (HEVC, type 0x24), audio PID 0x101 (AAC, type 0x0f);
+>   rechaza MP4s. Modulo AISLADO (no toca repairRsvBen) → suite de regresion byte-identica.
+>
+> PENDIENTE (Fase 1): Pasos 1.2-1.7 = demux PES->ES, sintesis de moov, audio, tolerancia
+> a danos, carving. Ver §5 Fase 1 para el detalle.
 
 # Diseño v0.2 — Generalización multi-marca y perfiles de cámara
 

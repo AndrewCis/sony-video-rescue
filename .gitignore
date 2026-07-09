@@ -18,4 +18,6 @@ testbed/results/
 testbed/logs/
 testbed/carving/
 testbed/audio-test/
+testbed/ts/*.ts
+testbed/ts/*.m2ts
 dist/

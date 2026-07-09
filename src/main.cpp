@@ -28,6 +28,7 @@
 #include "atom.h"
 #include "common.h"
 #include "rsv.h"
+#include "rsv_ts.h"
 
 using namespace std;
 
@@ -64,6 +65,7 @@ void usage() {
 	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
 	     << "-rsv-carve - scan a raw image and reconstruct every clip found: untrunc -rsv-carve <ok.mp4> <image>\n"
 	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
+	     << "-ts-probe - probe an MPEG-TS/M2TS file: detect packet grid + PAT/PMT (v0.2 groundwork)\n"
 	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
@@ -112,6 +114,7 @@ int main(int argc, char *argv[]) {
 	bool listm = false;
 	bool rsv_scan = false;
 	bool rsv_carve = false;
+	bool ts_probe = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	off_t arg_offset = -1;
@@ -175,6 +178,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "rsv-carve") rsv_carve = true;
 			else if (a == "carve-only") arg_carve_only = kExpectArg;
 			else if (a == "refs") arg_refs = kExpectArg;
+			else if (a == "ts-probe") ts_probe = true;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -221,6 +225,7 @@ int main(int argc, char *argv[]) {
 	try {
 		if (find_atoms) {Atom::findAtomNames(ok); return 0;}
 		if (rsv_scan) {rsvScanImage(ok); return 0;}
+		if (ts_probe) {rsvTsProbe(ok); return 0;}
 		if (rsv_carve) {
 			chkC();
 			g_rsv_ben_mode = true;
