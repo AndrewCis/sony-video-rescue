@@ -11,9 +11,32 @@
 >   -> PIDs de video/audio + stream_type). Flag `-ts-probe <file>`. Verificado: detecta
 >   reticula 188, video PID 0x100 (HEVC, type 0x24), audio PID 0x101 (AAC, type 0x0f);
 >   rechaza MP4s. Modulo AISLADO (no toca repairRsvBen) → suite de regresion byte-identica.
+> - **Pasos 1.2-1.3** (demux PES->ES + indice): `demuxTsVideo()` reensambla los PES del
+>   PID de video en un ES Annex-B contiguo (el "mdat sintetico") con indice de muestras
+>   `{off,size,pts,dts,keyframe}`, capturando VPS/SPS/PPS **in-band** (ventaja de TS: no
+>   hace falta un moov de referencia para los parametros). Helpers: `readTimestamp()`
+>   (33 bits con bits de marca), `scanAnnexB()` (keyframe por IRAP/IDR + param sets),
+>   `packetHasRandomAccess()`, seguimiento de `continuity_counter`. Flag `-ts-demux`.
+>   **VERIFICACION FUERTE**: sobre C2490_clean.ts el ES resultante es **byte-identico al
+>   de ffmpeg** (mismo SHA1 19f36491...), 432/432 frames, 18/18 keyframes. Sobre
+>   C7418_clean.ts: 912 frames / 38 keyframes (= el original). Sobre danados: TP1_zeros
+>   detecta 22.311 paquetes sin sync + 1 salto de continuidad y recupera 415/432 frames;
+>   TP2_trunc (60%) da 259 frames proporcionales, sin errores espurios.
 >
-> PENDIENTE (Fase 1): Pasos 1.2-1.7 = demux PES->ES, sintesis de moov, audio, tolerancia
-> a danos, carving. Ver §5 Fase 1 para el detalle.
+> PENDIENTE (Fase 1): Pasos 1.4-1.7 = sintesis de moov (stts/ctts/stsz/stss/stsd desde
+> PTS/DTS + params in-band), audio por PID, tolerancia a danos con oraculos TS, carving.
+> Ver §5 Fase 1 para el detalle.
+>
+> **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
+> reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el
+> **fichero ES** (igual que hoy se monta sobre el RSV: `start_ = -8`, `file_end_ =
+> length()`) y llenar `track.sizes_/times_/keyframes_/chunks_` con las muestras del
+> indice del demuxer, apuntando a offsets del ES. PERO ojo: **el ES Annex-B (start codes
+> 00 00 01) NO sirve como mdat de un track `hvc1`**, que exige NALs con prefijo de
+> longitud (formato HVCC). Solucion: el demuxer necesita un segundo modo de escritura
+> que convierta cada NAL a prefijo de 4 bytes al vuelo (`-ts-demux` mantiene el modo
+> Annex-B crudo, que es el verificable contra ffmpeg byte a byte; el camino de
+> reparacion usa el modo HVCC). Es la conversion inversa del bsf `hevc_mp4toannexb`.
 
 # Diseño v0.2 — Generalización multi-marca y perfiles de cámara
 

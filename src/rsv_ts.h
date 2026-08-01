@@ -45,3 +45,47 @@ TsProgram parseTsProgram(const uchar* data, size_t len, const TsGrid& grid);
 
 // 'untrunc -ts-probe <archivo.ts>' : imprime reticula + PAT/PMT (diagnostico).
 void rsvTsProbe(const std::string& filename);
+
+// ---- Demux PES -> ES (Pasos 1.2-1.3) ---------------------------------------
+// En TS los bytes de un frame estan dispersos en decenas de payloads de ~184 B no
+// contiguos, asi que hay que reensamblarlos en un stream elemental (ES) contiguo:
+// el "mdat sintetico". Cada PES completo = una unidad de acceso (frame).
+
+struct DemuxedSample {
+	off_t off = 0;         // offset dentro del fichero ES
+	uint size = 0;
+	int64_t pts = -1;      // 33 bits @90kHz, -1 si el PES no lo traia
+	int64_t dts = -1;      // = pts si el PES solo traia PTS
+	bool keyframe = false; // IRAP (HEVC 16-23) / IDR (H.264 tipo 5)
+};
+
+struct DemuxStats {
+	int64_t packets_seen = 0;      // paquetes con sync valido
+	int64_t packets_lost_sync = 0; // posiciones de la reticula sin 0x47
+	int64_t video_packets = 0;
+	int64_t cc_errors = 0;         // saltos del continuity_counter = perdida real
+	int64_t pes_incomplete = 0;    // PES cuyo largo declarado no cuadro
+	int64_t es_bytes = 0;
+};
+
+struct DemuxedEs {
+	std::string es_path;                 // fichero ES escrito (Annex-B)
+	int stream_type = -1;
+	bool is_hevc = false;
+	std::vector<DemuxedSample> samples;
+	std::vector<uchar> vps, sps, pps;    // parametros in-band (para el moov sintetico)
+	DemuxStats stats;
+	int keyframes() const {
+		int n = 0;
+		for (const auto& s : samples) if (s.keyframe) n++;
+		return n;
+	}
+};
+
+// Demuxea el PID de video a un fichero ES contiguo + indice de muestras.
+// range_end < 0 = hasta el fin del fichero. Devuelve false si no es TS o no hay video.
+bool demuxTsVideo(const std::string& filename, const std::string& es_path,
+                  DemuxedEs& out, off_t range_start = 0, off_t range_end = -1);
+
+// 'untrunc -ts-demux <archivo.ts> [-dst <dir>]' : demuxea y reporta (diagnostico).
+void rsvTsDemux(const std::string& filename);
