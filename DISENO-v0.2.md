@@ -23,6 +23,38 @@
 >   detecta 22.311 paquetes sin sync + 1 salto de continuidad y recupera 415/432 frames;
 >   TP2_trunc (60%) da 259 frames proporcionales, sin errores espurios.
 >
+> - **Endurecimiento del modulo TS** (auditoria adversarial multi-agente, 38 agentes:
+>   34 hallazgos brutos -> 15 confirmados, 19 refutados). Los 15 arreglados:
+>   - **PAT/PMT con reintento + CRC-32** (el hallazgo grave): antes se usaba SOLO la
+>     primera copia de la PMT y se hacia `break` incondicional, asi que un unico byte
+>     danado en esa copia abortaba TODA la recuperacion — tirando por la borda la mayor
+>     ventaja del TS, que repite las tablas cada ~100 ms. Ahora se descarta cualquier
+>     seccion con CRC malo o longitudes incoherentes y se sigue buscando copias.
+>     **Contrafactual verificado**: con el paciente TP3 (primera PMT rota) el codigo
+>     anterior devuelve "no se encontro PID de video" y 0 frames; el corregido recupera
+>     **432/432**.
+>   - **Topes de memoria**: `pes` (64 MB) y `samples` (8 M) tenian crecimiento ilimitado
+>     con entrada danada/hostil (un PID de video sin PUSI de cierre en una imagen de
+>     decenas de GB agotaba la RAM); tambien se elimino la truncacion silenciosa a 32
+>     bits del tamano de muestra.
+>   - **Duplicados legales**: los paquetes repetidos con el mismo `continuity_counter`
+>     (permitidos por ISO 13818-1) se contaban como error Y se reinyectaban, duplicando
+>     bytes en el ES. Ahora se saltan.
+>   - **Deteccion de reticula**: antes exigia 95% de sync en una ventana fija y solo
+>     probaba las fases 0 y 4; ahora puntua por racha de syncs consecutivos y prueba
+>     todas las fases (necesario para fragmentos carveados que empiezan a mitad de
+>     paquete).
+>   - **Cabecera PES**: validacion de `stream_id`, marca '10' y bits de marca de
+>     PTS/DTS; manejo de la cabecera que se prolonga al siguiente paquete (antes su
+>     stuffing acababa dentro del ES como si fuera video); paquetes scrambled y con
+>     `transport_error_indicator` se descartan.
+>   - **Aritmetica y E/S**: `pos0` mezclaba offset relativo y absoluto (rompia
+>     `range_start != 0`, critico para el carving) y podia producir una resta negativa
+>     convertida a `size_t`; los fallos de escritura del ES (disco lleno) se ignoraban.
+>   - **Re-verificado tras los arreglos**: el ES sigue siendo **byte-identico al de
+>     ffmpeg** (mismo SHA1), 432/432 frames; TP1_zeros 415, TP2_trunc 259, TP3 432;
+>     `-selftest` OK; suite Sony byte-identica.
+>
 > PENDIENTE (Fase 1): Pasos 1.4-1.7 = sintesis de moov (stts/ctts/stsz/stss/stsd desde
 > PTS/DTS + params in-band), audio por PID, tolerancia a danos con oraculos TS, carving.
 > Ver §5 Fase 1 para el detalle.

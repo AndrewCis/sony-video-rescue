@@ -117,6 +117,39 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     (common.cpp) dereferencian y avanzan sin verificar el fin del buffer. Por eso los
     parsers HEVC nuevos usan `struct BitReader` (en rsv.cpp) que sí acota. Ver §4.
 
+### Trampas específicas de MPEG-TS (`rsv_ts.cpp`, v0.2)
+
+11. **Nunca te quedes con la PRIMERA copia de PAT/PMT.** El TS repite las tablas cada
+    ~100 ms (cientos o miles de copias). Aceptar la primera y hacer `break` significa
+    que un solo byte dañado ahí aborta toda la recuperación de un archivo por lo demás
+    intacto — justo lo contrario de la redundancia que hace fuerte al formato. Regla:
+    validar **CRC-32/MPEG-2** (poly 0x04C11DB7, init 0xFFFF FFFF, sin xor final; la
+    sección es válida si el CRC sobre sus `3+section_length` bytes da 0) y seguir
+    buscando hasta obtener un programa **usable**.
+
+12. **El payload útil son 188 bytes desde el sync, no `stride`.** En M2TS (192) y FEC
+    (204) los bytes extra son ATS/paridad y NO forman parte de la sección/payload.
+    Acotar a `stride` lee basura ajena.
+
+13. **Un `continuity_counter` repetido es LEGAL** (ISO 13818-1 permite duplicar un
+    paquete). Contarlo como error infla las estadísticas de daño, y —peor— reinyectar
+    su payload **duplica bytes en el ES** y corrompe el frame. Duplicado = saltar.
+
+14. **`sync_off` es la fase ABSOLUTA del primer sync**, no un offset dentro del
+    paquete. Un fragmento carveado puede empezar a mitad de paquete, así que la
+    detección debe probar todas las fases (puntuando por racha de syncs consecutivos,
+    no por un porcentaje sobre una ventana fija).
+
+15. **La cabecera PES puede no caber en un paquete.** Si `9 + PES_header_data_length >
+    payload`, el resto de la cabecera va en el siguiente paquete: hay que consumirlo,
+    no meterlo en el ES (si no, el stuffing acaba dentro del video).
+
+16. **El ES Annex-B NO sirve como mdat de un track `hvc1`/`avc1`**, que exige NALs con
+    prefijo de longitud (HVCC/AVCC). Para la síntesis de moov (Paso 1.4) hace falta un
+    modo de escritura que convierta al vuelo — es la inversa del bsf
+    `hevc_mp4toannexb`. Se deja el modo Annex-B crudo para poder seguir verificando
+    byte a byte contra ffmpeg.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

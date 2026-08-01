@@ -37,5 +37,26 @@ Copy-Item "$OutDir\C2490_clean.ts" "$OutDir\TP2_trunc.ts" -Force
 $f = [IO.File]::Open("$OutDir\TP2_trunc.ts", 'Open', 'ReadWrite'); $cut = [long]($f.Length * 0.6); $cut = $cut - ($cut % 188); $f.SetLength($cut); $f.Close()
 Write-Output ("  danado TP2_trunc.ts: truncado al 60%")
 
+# TP3: la PRIMERA copia de la PMT queda inservible (program_info_length -> 0xFFF).
+# El TS repite la PMT cada ~100 ms, asi que un demuxer correcto debe seguir buscando
+# copias posteriores y recuperar el 100% del video (hallazgo #1 de la auditoria).
+Copy-Item "$OutDir\C2490_clean.ts" "$OutDir\TP3_pmt_rota.ts" -Force
+$f = [IO.File]::Open("$OutDir\TP3_pmt_rota.ts", 'Open', 'ReadWrite')
+$buf = New-Object byte[] 188; $hit = $false
+for ($p = 0; $p -lt 500 -and -not $hit; $p++) {
+    $null = $f.Seek($p * 188, 'Begin'); $null = $f.Read($buf, 0, 188)
+    $tpid = (($buf[1] -band 0x1f) -shl 8) -bor $buf[2]
+    $pusi = ($buf[1] -shr 6) -band 1
+    if ($buf[0] -eq 0x47 -and $tpid -eq 0x1000 -and $pusi -eq 1) {
+        # payload en +4 (sin campo de adaptacion) + pointer_field(1) + 10 -> program_info_length
+        $null = $f.Seek($p * 188 + 4 + 1 + 10, 'Begin')
+        $f.WriteByte(0x0F); $f.WriteByte(0xFF)
+        Write-Output ("  danado TP3_pmt_rota.ts: primera PMT rota en el paquete $p")
+        $hit = $true
+    }
+}
+$f.Close()
+if (-not $hit) { Write-Output "  (no se encontro la PMT para romperla)" }
+
 Write-Output "`nBanco TS listo en $OutDir"
 Get-ChildItem $OutDir -Filter *.ts | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize | Out-String

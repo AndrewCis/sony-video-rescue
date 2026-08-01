@@ -93,84 +93,133 @@ void scanAnnexB(const vector<uchar>& es, size_t from, bool is_hevc,
 
 TsGrid detectTsPacketSize(const uchar* data, size_t len) {
 	TsGrid best;
-	double best_ratio = 0;
-	int best_hits = 0;
-	const size_t scan = min(len, to_size_t(2 * 1024 * 1024));
+	if (!data || len < 1024) return best;
+	// `sync_off` es el offset ABSOLUTO (en el buffer) del primer byte de sync; los
+	// paquetes caen en sync_off + k*stride. Se prueban TODAS las fases dentro de los
+	// primeros paquetes, no solo 0 y 4: un fragmento carveado puede empezar a mitad
+	// de paquete, y una region danada al principio puede desplazar la primera fase
+	// valida. Se puntua por la racha mas larga de syncs consecutivos (mas robusto
+	// que un porcentaje sobre una ventana fija).
 	const int strides[] = {188, 192, 204};
+	int best_score = 0;
+	const size_t scan_cap = min(len, to_size_t(4 * 1024 * 1024));
 
 	for (int stride : strides) {
-		for (int off : {0, 4}) {
-			if (off >= stride) continue;
-			int hits = 0, checked = 0;
-			for (size_t p = to_size_t(off); p < scan && checked < 1000; p += stride, ++checked) {
-				if (data[p] == 0x47) hits++;
+		size_t max_phase = min(to_size_t(stride) * 2, scan_cap > 1 ? scan_cap - 1 : 0);
+		for (size_t start = 0; start < max_phase; ++start) {
+			if (data[start] != 0x47) continue;
+			int run = 0;
+			for (size_t p = start; p < scan_cap && run < 2000; p += stride, ++run) {
+				if (data[p] != 0x47) break;
 			}
-			if (checked < 20) continue;
-			double ratio = (double)hits / checked;
-			// preferimos mas aciertos absolutos con ratio alto; 192 solo si sync en +4
-			if (ratio >= 0.95 && hits > best_hits) {
-				best_hits = hits;
-				best_ratio = ratio;
+			if (run < 8) continue;                  // 8 paquetes seguidos = senal creible
+			int score = run * 1000 - (int)start;    // racha manda; a igualdad, fase mas temprana
+			if (score > best_score) {
+				best_score = score;
 				best.stride = stride;
-				best.sync_off = off;
+				best.sync_off = (int)start;
 			}
 		}
+		if (best_score >= 2000 * 1000 - 4096) break;  // racha maxima: no hace falta seguir
 	}
-	(void)best_ratio;
 	return best;
 }
+
+namespace {
+// CRC-32/MPEG-2 (poly 0x04C11DB7, init 0xFFFFFFFF, sin xor final). Una seccion PSI
+// es valida cuando el CRC calculado sobre sus 3+section_length bytes da 0.
+uint32_t crc32Mpeg(const uchar* d, size_t n) {
+	uint32_t crc = 0xFFFFFFFFu;
+	for (size_t i = 0; i < n; i++) {
+		crc ^= (uint32_t)d[i] << 24;
+		for (int b = 0; b < 8; b++)
+			crc = (crc & 0x80000000u) ? ((crc << 1) ^ 0x04C11DB7u) : (crc << 1);
+	}
+	return crc;
+}
+}  // namespace
 
 TsProgram parseTsProgram(const uchar* data, size_t len, const TsGrid& grid) {
 	TsProgram prog;
 	if (!grid.ok()) return prog;
 
-	auto sectionStart = [&](const uchar* pkt, int& out_base) -> bool {
+	// El payload util de un paquete son 188 bytes desde el sync (en M2TS/FEC el resto
+	// son ATS/paridad: NO forman parte de la seccion). Devuelve el puntero al inicio
+	// de la seccion y cuantos bytes de ella caben en este paquete.
+	auto sectionStart = [&](const uchar* pkt, const uchar*& out_s, int& out_avail) -> bool {
 		bool pusi = (pkt[1] >> 6) & 1;   // payload_unit_start_indicator
 		if (!pusi) return false;
+		if ((pkt[3] >> 6) & 0x3) return false;  // transport_scrambling_control != 0
 		int po = payloadOffset(pkt);
-		if (po < 0) return false;
+		if (po < 0 || po >= 188) return false;
 		int ptr = pkt[po];               // pointer_field
-		out_base = po + 1 + ptr;
-		return out_base < grid.stride - 3;
+		int base = po + 1 + ptr;
+		if (base < 0 || base + 8 > 188) return false;
+		out_s = pkt + base;
+		out_avail = 188 - base;
+		return true;
 	};
 
-	// Pasada 1: PAT (PID 0) -> pmt_pid
-	for (size_t p = to_size_t(grid.sync_off); p + grid.stride <= len && prog.pmt_pid < 0; p += grid.stride) {
+	// Una seccion PSI solo se acepta si esta COMPLETA en el paquete y su CRC-32 cuadra.
+	// Asi una copia danada se descarta y se prueba la siguiente: el TS repite PAT/PMT
+	// cada ~100 ms, asi que hay cientos de copias; quedarse con la primera tiraba por
+	// la borda la mayor ventaja del formato.
+	auto sectionOk = [&](const uchar* s, int avail, int table_id, int& out_section_len) -> bool {
+		if (s[0] != table_id) return false;
+		if (!(s[1] & 0x80)) return false;                 // section_syntax_indicator
+		int section_len = ((s[1] & 0x0f) << 8) | s[2];
+		if (section_len < 9 || 3 + section_len > avail) return false;  // no cabe: no la usamos
+		if (!(s[5] & 0x01)) return false;                 // current_next_indicator
+		if (crc32Mpeg(s, to_size_t(3 + section_len)) != 0) return false;
+		out_section_len = section_len;
+		return true;
+	};
+
+	int pat_candidates = 0, pmt_candidates = 0;
+
+	// Pasada 1: PAT (PID 0) -> pmt_pid. Se prueban copias sucesivas hasta dar con una valida.
+	for (size_t p = to_size_t(grid.sync_off); p + 188 <= len && prog.pmt_pid < 0; p += grid.stride) {
 		const uchar* pkt = data + p;
 		if (pkt[0] != 0x47) continue;
 		int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
 		if (pid != 0) continue;
-		int base;
-		if (!sectionStart(pkt, base)) continue;
-		const uchar* s = pkt + base;
-		if (s + 8 > pkt + grid.stride) continue;
-		if (s[0] != 0x00) continue;      // table_id PAT
-		int section_len = ((s[1] & 0x0f) << 8) | s[2];
-		int loop_end = min(3 + section_len - 4, grid.stride - base);
+		const uchar* s; int avail; int section_len;
+		if (!sectionStart(pkt, s, avail)) continue;
+		pat_candidates++;
+		if (!sectionOk(s, avail, 0x00, section_len)) continue;
+		int loop_end = 3 + section_len - 4;            // sin el CRC
 		for (int i = 8; i + 4 <= loop_end; i += 4) {
 			int program = (s[i] << 8) | s[i + 1];
 			int pmt = ((s[i + 2] & 0x1f) << 8) | s[i + 3];
-			if (program != 0) { prog.pmt_pid = pmt; break; }
+			if (program != 0 && pmt >= 0x10 && pmt <= 0x1ffe) { prog.pmt_pid = pmt; break; }
 		}
 	}
-	if (prog.pmt_pid < 0) return prog;
+	if (prog.pmt_pid < 0) {
+		if (pat_candidates) logg(V, "TS: ", pat_candidates, " candidatas a PAT, ninguna valida (CRC/limites)\n");
+		return prog;
+	}
 
-	// Pasada 2: PMT -> streams
-	for (size_t p = to_size_t(grid.sync_off); p + grid.stride <= len; p += grid.stride) {
+	// Pasada 2: PMT -> streams. Solo se para cuando se obtiene un programa USABLE;
+	// una copia danada (CRC malo, longitudes incoherentes) se descarta y se sigue.
+	for (size_t p = to_size_t(grid.sync_off); p + 188 <= len && !prog.ok(); p += grid.stride) {
 		const uchar* pkt = data + p;
 		if (pkt[0] != 0x47) continue;
 		int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
 		if (pid != prog.pmt_pid) continue;
-		int base;
-		if (!sectionStart(pkt, base)) continue;
-		const uchar* s = pkt + base;
-		if (s + 12 > pkt + grid.stride) continue;
-		if (s[0] != 0x02) continue;      // table_id PMT
-		int section_len = ((s[1] & 0x0f) << 8) | s[2];
-		prog.pcr_pid = ((s[8] & 0x1f) << 8) | s[9];
+		const uchar* s; int avail; int section_len;
+		if (!sectionStart(pkt, s, avail)) continue;
+		pmt_candidates++;
+		if (!sectionOk(s, avail, 0x02, section_len)) continue;
+
 		int prog_info_len = ((s[10] & 0x0f) << 8) | s[11];
 		int i = 12 + prog_info_len;
-		int loop_end = min(3 + section_len - 4, grid.stride - base);
+		int loop_end = 3 + section_len - 4;            // sin el CRC
+		if (i > loop_end) continue;                    // longitudes incoherentes: otra copia
+
+		// estado tentativo: solo se adopta si esta copia rinde un video PID
+		TsProgram cand;
+		cand.pmt_pid = prog.pmt_pid;
+		cand.pcr_pid = ((s[8] & 0x1f) << 8) | s[9];
 		while (i + 5 <= loop_end) {
 			int st = s[i];
 			int epid = ((s[i + 1] & 0x1f) << 8) | s[i + 2];
@@ -179,13 +228,15 @@ TsProgram parseTsProgram(const uchar* data, size_t len, const TsGrid& grid) {
 			ts.pid = epid;
 			ts.stream_type = st;
 			classifyStreamType(st, ts.kind, ts.codec);
-			prog.streams.push_back(ts);
-			if (string(ts.kind) == "video" && prog.video_pid < 0) { prog.video_pid = epid; prog.video_type = st; }
-			if (string(ts.kind) == "audio" && prog.audio_pid < 0) { prog.audio_pid = epid; prog.audio_type = st; }
+			cand.streams.push_back(ts);
+			if (string(ts.kind) == "video" && cand.video_pid < 0) { cand.video_pid = epid; cand.video_type = st; }
+			if (string(ts.kind) == "audio" && cand.audio_pid < 0) { cand.audio_pid = epid; cand.audio_type = st; }
 			i += 5 + es_info_len;
 		}
-		break;  // primera PMT encontrada
+		if (cand.ok()) prog = cand;
 	}
+	if (!prog.ok() && pmt_candidates)
+		logg(V, "TS: ", pmt_candidates, " candidatas a PMT, ninguna con PID de video valido\n");
 	return prog;
 }
 
@@ -219,33 +270,66 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 	ofstream es(es_path, ios::binary | ios::trunc);
 	if (!es) { logg(E, "no se pudo crear el ES ", es_path, "\n"); return false; }
 
-	// Primera posicion de la reticula dentro del rango
-	off_t pos0 = grid.sync_off;
-	if (pos0 < range_start) {
-		off_t k = (range_start - grid.sync_off + grid.stride - 1) / grid.stride;
-		pos0 = grid.sync_off + k * grid.stride;
+	// Primera posicion de la reticula dentro del rango. sync_off es un offset absoluto
+	// (fase del primer sync), asi que la formula debe funcionar tambien cuando
+	// range_start > sync_off — y sin restas negativas convertidas a sin signo.
+	off_t pos0 = range_start + (off_t)grid.sync_off;
+	if (grid.sync_off <= range_start) {
+		off_t delta = range_start - (off_t)grid.sync_off;
+		off_t k = (delta + grid.stride - 1) / grid.stride;
+		pos0 = (off_t)grid.sync_off + k * grid.stride;
+	} else {
+		pos0 = grid.sync_off;
 	}
+	if (pos0 < range_start) pos0 = range_start;
+
+	// Topes duros: la entrada puede estar danada o ser hostil. Un PES sin PUSI de
+	// cierre haria crecer `pes` sin limite (imagenes de disco de decenas de GB), y un
+	// PUSI en cada paquete inflaria `samples`. Ambos casos se cortan y se contabilizan.
+	const size_t kMaxPesBytes = 64u * 1024 * 1024;   // un frame 4K intra rara vez pasa de ~20 MB
+	const size_t kMaxSamples  = 8u * 1000 * 1000;    // ~92 h a 24 fps
 
 	vector<uchar> pes;              // payload ES del PES en curso
 	int64_t cur_pts = -1, cur_dts = -1;
 	bool cur_ra = false;
 	off_t es_off = 0;
 	int last_cc = -1;
+	int hdr_pending = 0;            // bytes de cabecera PES que faltan por consumir
+	bool es_write_failed = false;
+	bool caps_hit = false;
 
 	auto flushPes = [&]() {
 		if (pes.empty()) return;
+		if (out.samples.size() >= kMaxSamples) { pes.clear(); caps_hit = true; return; }
 		DemuxedSample s;
 		s.off = es_off;
-		s.size = (uint)pes.size();
+		s.size = (uint)min(pes.size(), to_size_t(0xFFFFFFFFu));  // sin truncacion silenciosa
 		s.pts = cur_pts;
 		s.dts = (cur_dts >= 0) ? cur_dts : cur_pts;
 		s.keyframe = cur_ra;
 		scanAnnexB(pes, 0, out.is_hevc, s.keyframe, out.vps, out.sps, out.pps);
 		es.write((const char*)pes.data(), pes.size());
+		if (!es) es_write_failed = true;             // disco lleno / error de E/S
 		es_off += (off_t)pes.size();
 		out.stats.es_bytes += (int64_t)pes.size();
 		out.samples.push_back(s);
 		pes.clear();
+	};
+
+	// Anexa payload al PES en curso respetando el tope.
+	auto appendPes = [&](const uchar* p, int n) {
+		if (n <= 0) return;
+		if (pes.size() + to_size_t(n) > kMaxPesBytes) {
+			if (!caps_hit) {
+				logg(W, "TS: PES sin cierre supero ", kMaxPesBytes / (1024 * 1024),
+					" MB (entrada danada?); se descarta y se resincroniza\n");
+				caps_hit = true;
+			}
+			pes.clear();
+			out.stats.pes_incomplete++;
+			return;
+		}
+		pes.insert(pes.end(), p, p + n);
 	};
 
 	const size_t CHUNK = to_size_t(64 * 1024 * 1024 / grid.stride) * grid.stride;
@@ -266,52 +350,85 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 			if (pid != prog.video_pid) continue;
 			out.stats.video_packets++;
 
+			if ((pkt[3] >> 6) & 0x3) continue;   // scrambled: el payload no es utilizable
+			if (pkt[1] & 0x80) { out.stats.cc_errors++; continue; }  // transport_error_indicator
+
 			int po = payloadOffset(pkt);
 			int cc = pkt[3] & 0x0F;
+			bool duplicate = false;
 			if (po >= 0) {  // el cc solo avanza en paquetes con payload
-				if (last_cc >= 0 && cc != ((last_cc + 1) & 0x0F)) out.stats.cc_errors++;
+				if (last_cc >= 0) {
+					if (cc == last_cc) duplicate = true;               // repeticion LEGAL (ISO 13818-1)
+					else if (cc != ((last_cc + 1) & 0x0F)) out.stats.cc_errors++;
+				}
 				last_cc = cc;
 			}
 			if (po < 0) continue;
+			if (duplicate) continue;             // no reinyectar: duplicaria bytes en el ES
 
 			bool pusi = (pkt[1] >> 6) & 1;
 			const uchar* pay = pkt + po;
-			int pay_len = grid.stride - grid.sync_off - po;
-			// en 192/204 el paquete util sigue siendo de 188 bytes desde el sync
-			pay_len = min(pay_len, 188 - po);
+			int pay_len = min(grid.stride - po, 188 - po);  // el paquete util son 188 B desde el sync
 			if (pay_len <= 0) continue;
 
 			if (pusi) {
 				flushPes();
+				if (es_write_failed) break;
 				cur_pts = cur_dts = -1;
 				cur_ra = packetHasRandomAccess(pkt);
+				hdr_pending = 0;
 				// cabecera PES: 00 00 01 <stream_id> <len16> <flags1> <flags2> <hdrlen>
-				if (pay_len >= 9 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1) {
+				bool hdr_ok = pay_len >= 9 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1
+					&& (pay[3] & 0xF0) == 0xE0        // stream_id de video (0xE0-0xEF)
+					&& (pay[6] & 0xC0) == 0x80;       // marca '10' de la cabecera opcional
+				if (hdr_ok) {
 					int flags = pay[7];
 					int hdr_len = pay[8];
 					int ts_flags = (flags >> 6) & 0x3;
-					if (ts_flags == 2 && pay_len >= 14) {
+					// bits de marca de PTS/DTS: '0010'/'0011' en PTS y '0001' en DTS
+					if (ts_flags == 2 && pay_len >= 14 && (pay[9] & 0xF0) == 0x20) {
 						cur_pts = readTimestamp(pay + 9);
-					} else if (ts_flags == 3 && pay_len >= 19) {
+					} else if (ts_flags == 3 && pay_len >= 19 && (pay[9] & 0xF0) == 0x30
+					           && (pay[14] & 0xF0) == 0x10) {
 						cur_pts = readTimestamp(pay + 9);
 						cur_dts = readTimestamp(pay + 14);
 					}
 					int es_start = 9 + hdr_len;
-					if (es_start < pay_len) pes.insert(pes.end(), pay + es_start, pay + pay_len);
-					else out.stats.pes_incomplete++;
+					if (es_start <= pay_len) {
+						appendPes(pay + es_start, pay_len - es_start);
+					} else {
+						// la cabecera opcional se prolonga al siguiente paquete: hay que
+						// consumir el resto ahi en vez de meterlo en el ES como si fuera video
+						hdr_pending = es_start - pay_len;
+						out.stats.pes_incomplete++;
+					}
 				} else {
-					// PUSI sin cabecera PES valida: payload crudo (o dano)
+					// PUSI sin cabecera PES valida: dano. No inyectamos basura al ES.
 					out.stats.pes_incomplete++;
-					pes.insert(pes.end(), pay, pay + pay_len);
 				}
 			} else {
-				if (!pes.empty() || !out.samples.empty()) pes.insert(pes.end(), pay, pay + pay_len);
+				if (hdr_pending > 0) {                 // resto de una cabecera partida
+					int skip = min(hdr_pending, pay_len);
+					hdr_pending -= skip;
+					appendPes(pay + skip, pay_len - skip);
+				} else if (!pes.empty() || !out.samples.empty()) {
+					appendPes(pay, pay_len);
+				}
 			}
 		}
+		if (es_write_failed) break;
 		base += (off_t)got;
 	}
 	flushPes();
+	es.flush();
+	if (!es) es_write_failed = true;
 	es.close();
+
+	if (es_write_failed) {
+		logg(E, "fallo al escribir el ES (disco lleno?): ", es_path, "\n");
+		return false;
+	}
+	if (caps_hit) logg(W, "TS: se alcanzaron topes de seguridad (entrada danada); ver estadisticas\n");
 	return !out.samples.empty();
 }
 

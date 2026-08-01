@@ -20,4 +20,7 @@ testbed/carving/
 testbed/audio-test/
 testbed/ts/*.ts
 testbed/ts/*.m2ts
+testbed/ts/*.es
+testbed/ts/*.h265
+testbed/ts/*.h264
 dist/
