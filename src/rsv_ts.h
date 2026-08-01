@@ -84,8 +84,14 @@ struct DemuxedEs {
 
 // Demuxea el PID de video a un fichero ES contiguo + indice de muestras.
 // range_end < 0 = hasta el fin del fichero. Devuelve false si no es TS o no hay video.
+//
+// length_prefixed: si es true, cada NAL se escribe con prefijo de longitud de 4 bytes
+// (formato HVCC/AVCC) en vez de start codes Annex-B. Es lo que exige el mdat de un
+// track hvc1/avc1; el modo Annex-B (false) se conserva porque es el verificable byte
+// a byte contra ffmpeg.
 bool demuxTsVideo(const std::string& filename, const std::string& es_path,
-                  DemuxedEs& out, off_t range_start = 0, off_t range_end = -1);
+                  DemuxedEs& out, off_t range_start = 0, off_t range_end = -1,
+                  bool length_prefixed = false);
 
 // 'untrunc -ts-demux <archivo.ts> [-dst <dir>]' : demuxea y reporta (diagnostico).
 void rsvTsDemux(const std::string& filename);

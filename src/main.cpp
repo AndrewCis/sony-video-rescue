@@ -67,6 +67,7 @@ void usage() {
 	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
 	     << "-ts-probe - probe an MPEG-TS/M2TS file: detect packet grid + PAT/PMT (v0.2 groundwork)\n"
 	     << "-ts-demux - demux the video PID of an MPEG-TS to a contiguous ES + sample index (v0.2)\n"
+	     << "-ts-repair <ok.mp4> <file.ts> - rebuild a playable MP4 from an MPEG-TS (video only for now)\n"
 	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
@@ -117,6 +118,7 @@ int main(int argc, char *argv[]) {
 	bool rsv_carve = false;
 	bool ts_probe = false;
 	bool ts_demux = false;
+	bool ts_repair = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	off_t arg_offset = -1;
@@ -182,6 +184,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "refs") arg_refs = kExpectArg;
 			else if (a == "ts-probe") ts_probe = true;
 			else if (a == "ts-demux") ts_demux = true;
+			else if (a == "ts-repair") ts_repair = true;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -363,6 +366,7 @@ int main(int argc, char *argv[]) {
 		else if (dump_samples) mp4.dumpSamples();
 		else if (analyze) mp4.analyze();
 		else if (analyze_offset) mp4.analyzeOffset(corrupt.empty() ? ok : corrupt, arg_offset);
+		else if (ts_repair) { chkC(); mp4.repairTs(corrupt); }
 		else if (corrupt.size()) mp4.repair(corrupt);
 	}
 	catch (const char* e) {return cerr << e << '\n', 1;}

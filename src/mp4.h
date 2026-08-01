@@ -92,6 +92,10 @@ public:
 	void repair(const std::string& filename);
 	void repairRsvBen(const std::string& filename, off_t range_start = 0, off_t range_end = -1,
 	                  const std::string& out_tag = "");
+	// MPEG-TS (v0.2): demuxea el TS y sintetiza un MP4 reproducible usando la
+	// referencia como plantilla de stsd/hvcC. Ver DISENO-v0.2.md Fase 1, paso 1.4.
+	void repairTs(const std::string& filename, off_t range_start = 0, off_t range_end = -1,
+	              const std::string& out_tag = "");
 
 	bool wouldMatch(const WouldMatchCfg& cfg);
 	bool wouldMatch2(const uchar* start);

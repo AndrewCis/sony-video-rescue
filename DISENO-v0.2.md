@@ -55,9 +55,32 @@
 >     ffmpeg** (mismo SHA1), 432/432 frames; TP1_zeros 415, TP2_trunc 259, TP3 432;
 >     `-selftest` OK; suite Sony byte-identica.
 >
-> PENDIENTE (Fase 1): Pasos 1.4-1.7 = sintesis de moov (stts/ctts/stsz/stss/stsd desde
-> PTS/DTS + params in-band), audio por PID, tolerancia a danos con oraculos TS, carving.
-> Ver §5 Fase 1 para el detalle.
+> - **Paso 1.4 HECHO — primer MP4 reproducible desde un TS** (`Mp4::repairTs`, flag
+>   `-ts-repair <ok.mp4> <file.ts>`). Reusa toda la maquinaria de escritura: se demuxea
+>   con `length_prefixed=true` (NALs con prefijo de 4 bytes, formato HVCC — el Annex-B
+>   NO vale como mdat de hvc1), se monta el ES como `current_mdat_` (mismo patron que
+>   el RSV) y se rellenan `sizes_/times_/keyframes_/chunks_/forced_comp_offs_` con el
+>   indice del demuxer. La referencia solo aporta la PLANTILLA (stsd/hvcC, timescale);
+>   los TIEMPOS salen del TS: stts = deltas de DTS reescalados 90 kHz -> timescale de
+>   la referencia (acumulativo, sin deriva) y ctts = PTS-DTS. `constant_duration_ = -1`
+>   obligatorio (trampa 1 de BITACORA).
+>   **VERIFICADO**: MP4 de 432 muestras / 18 keyframes / 18.018 s, HEVC 3840x2160
+>   @23.976; decodifica sin un solo error; y **los 432 frames decodifican identicos
+>   pixel a pixel** al TS de origen (framemd5 sobre los ES crudos — comparar
+>   contenedor contra contenedor NO es valido: el propio remux de ffmpeg tambien
+>   "difiere", control hecho). Sobre danados: TP3 (PMT rota) 432 frames y decodifica
+>   limpio; TP2 (truncado) 259 frames limpio; TP1 (4 MB en ceros) produce MP4 y
+>   **conserva la duracion completa** (18.018 s con 415 frames: el frame anterior al
+>   hueco se alarga solo, la filosofia de freeze emerge de usar los DTS reales) pero
+>   deja errores de referencia alrededor del dano -> es justo lo que toca resolver en
+>   el Paso 1.6.
+>   LIMITACIONES conocidas: solo VIDEO (el audio es el paso 1.5); deja un `.es.tmp`
+>   junto a la salida (es el mdat que lee `saveVideo`; no se puede borrar mientras el
+>   `FileRead` siga abierto).
+>
+> PENDIENTE (Fase 1): 1.5 audio por PID, 1.6 tolerancia a danos con oraculos TS
+> (descartar muestras tocadas por perdida de sync/continuidad y congelar, como ya hace
+> el camino Sony), 1.7 carving. Ver §5 Fase 1 para el detalle.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

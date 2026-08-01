@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <fstream>
 
+#include "mp4.h"
+#include "atom.h"
+#include "track.h"
+
 using namespace std;
 
 namespace {
@@ -86,6 +90,42 @@ void scanAnnexB(const vector<uchar>& es, size_t from, bool is_hevc,
 			if (type == 8 && pps.empty() && nal_len) pps.assign(es.begin() + nal_start, es.begin() + nal_end);
 		}
 		i = nal_end;
+	}
+}
+
+// Annex-B (start codes) -> NALs con prefijo de longitud de 4 bytes (formato HVCC/AVCC).
+// Un track hvc1/avc1 exige este formato en el mdat: los start codes no valen.
+void annexBToLengthPrefixed(const vector<uchar>& in, vector<uchar>& out) {
+	out.clear();
+	const size_t n = in.size();
+	auto startCodeAt = [&](size_t p, int& sc_len) -> bool {
+		if (p + 3 <= n && in[p] == 0 && in[p + 1] == 0 && in[p + 2] == 1) { sc_len = 3; return true; }
+		if (p + 4 <= n && in[p] == 0 && in[p + 1] == 0 && in[p + 2] == 0 && in[p + 3] == 1) { sc_len = 4; return true; }
+		return false;
+	};
+
+	size_t i = 0;
+	int sc = 0;
+	while (i < n && !startCodeAt(i, sc)) i++;    // ir al primer start code
+	while (i < n) {
+		size_t nal_start = i + to_size_t(sc);
+		size_t j = nal_start;
+		int sc2 = 0;
+		while (j < n && !startCodeAt(j, sc2)) j++;
+		size_t nal_end = j;
+		// los trailing_zero_8bits / cabac_zero_words de relleno no forman parte del NAL
+		while (nal_end > nal_start && in[nal_end - 1] == 0) nal_end--;
+		size_t len = nal_end > nal_start ? nal_end - nal_start : 0;
+		if (len > 0 && len <= 0xFFFFFFFFu) {
+			out.push_back((uchar)(len >> 24));
+			out.push_back((uchar)(len >> 16));
+			out.push_back((uchar)(len >> 8));
+			out.push_back((uchar)len);
+			out.insert(out.end(), in.begin() + nal_start, in.begin() + nal_end);
+		}
+		if (j >= n) break;
+		i = j;
+		sc = sc2;
 	}
 }
 
@@ -241,7 +281,7 @@ TsProgram parseTsProgram(const uchar* data, size_t len, const TsGrid& grid) {
 }
 
 bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
-                  off_t range_start, off_t range_end) {
+                  off_t range_start, off_t range_end, bool length_prefixed) {
 	ifstream f(filename, ios::binary);
 	if (!f) { logg(E, "no se pudo abrir ", filename, "\n"); return false; }
 	f.seekg(0, ios::end);
@@ -298,21 +338,29 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 	bool es_write_failed = false;
 	bool caps_hit = false;
 
+	vector<uchar> conv;             // buffer de conversion a prefijo de longitud
 	auto flushPes = [&]() {
 		if (pes.empty()) return;
 		if (out.samples.size() >= kMaxSamples) { pes.clear(); caps_hit = true; return; }
 		DemuxedSample s;
-		s.off = es_off;
-		s.size = (uint)min(pes.size(), to_size_t(0xFFFFFFFFu));  // sin truncacion silenciosa
 		s.pts = cur_pts;
 		s.dts = (cur_dts >= 0) ? cur_dts : cur_pts;
 		s.keyframe = cur_ra;
+		// el escaneo de keyframe/parametros SIEMPRE se hace sobre el Annex-B original
 		scanAnnexB(pes, 0, out.is_hevc, s.keyframe, out.vps, out.sps, out.pps);
-		es.write((const char*)pes.data(), pes.size());
-		if (!es) es_write_failed = true;             // disco lleno / error de E/S
-		es_off += (off_t)pes.size();
-		out.stats.es_bytes += (int64_t)pes.size();
-		out.samples.push_back(s);
+
+		const vector<uchar>* wr = &pes;
+		if (length_prefixed) { annexBToLengthPrefixed(pes, conv); wr = &conv; }
+
+		s.off = es_off;
+		s.size = (uint)min(wr->size(), to_size_t(0xFFFFFFFFu));  // sin truncacion silenciosa
+		if (!wr->empty()) {
+			es.write((const char*)wr->data(), wr->size());
+			if (!es) es_write_failed = true;         // disco lleno / error de E/S
+			es_off += (off_t)wr->size();
+			out.stats.es_bytes += (int64_t)wr->size();
+			out.samples.push_back(s);
+		}
 		pes.clear();
 	};
 
@@ -454,6 +502,125 @@ void rsvTsDemux(const string& filename) {
 			logg(I, "  duracion aprox: ", (double)(z.pts - a.pts) / 90000.0, " s (PTS @90kHz)\n");
 		logg(I, "  PES incompletos/anomalos: ", d.stats.pes_incomplete, "\n");
 	}
+}
+
+// ---- Paso 1.4: sintesis del MP4 a partir del TS -----------------------------
+// Reusa toda la maquinaria de escritura de untrunc: se monta el ES demuxeado como
+// mdat y se rellenan las tablas de la pista de video con el indice del demuxer. La
+// referencia aporta la plantilla (stsd/hvcC, timescale); los TIEMPOS salen del TS.
+void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, const string& out_tag) {
+	logg(I, "using MPEG-TS recovery mode\n");
+
+	int video_track_idx = getTrackIdx2("hvc1");
+	bool ref_is_hevc = true;
+	if (video_track_idx < 0) { video_track_idx = getTrackIdx2("hev1"); }
+	if (video_track_idx < 0) { video_track_idx = getTrackIdx2("avc1"); ref_is_hevc = false; }
+	if (video_track_idx < 0) { logg(ET, "la referencia no tiene pista de video (hvc1/hev1/avc1)\n"); return; }
+
+	Track& vt0 = tracks_[video_track_idx];
+	const int ref_timescale = vt0.timescale_ > 0 ? vt0.timescale_ : 90000;
+	int ref_const_dur = vt0.constant_duration_ > 0 ? vt0.constant_duration_
+	                  : (!vt0.times_.empty() && vt0.times_[0] > 0 ? vt0.times_[0] : ref_timescale / 25);
+	logg(I, "referencia: pista de video ", video_track_idx, " (", vt0.codec_.name_,
+		"), timescale ", ref_timescale, ", duracion por muestra ", ref_const_dur, "\n");
+
+	// 1) Demux a un ES con NALs de longitud prefijada (formato mdat de hvc1/avc1)
+	auto out_name = getPathRepaired(filename_ok_, filename);
+	if (!out_tag.empty()) {
+		auto dot = out_name.find_last_of('.');
+		if (dot == string::npos) out_name += out_tag; else out_name.insert(dot, out_tag);
+	}
+	const string es_path = out_name + ".es.tmp";
+
+	DemuxedEs d;
+	if (!demuxTsVideo(filename, es_path, d, range_start, range_end, /*length_prefixed=*/true)) {
+		logg(ET, "no se pudo demuxear el TS\n");
+		return;
+	}
+	if (d.is_hevc != ref_is_hevc)
+		logg(W, "el codec del TS (", (d.is_hevc ? "HEVC" : "H.264"), ") no coincide con el de la referencia (",
+			(ref_is_hevc ? "HEVC" : "H.264"), "): la salida puede no decodificar\n");
+	logg(I, "TS demuxeado: ", d.samples.size(), " muestras, ", d.keyframes(), " keyframes, ",
+		d.stats.es_bytes, " bytes de ES\n");
+
+	// 2) Tiempos: DTS/PTS del TS (90 kHz) -> escala de la referencia. Se acumula y se
+	//    redondea sobre el total para no arrastrar deriva muestra a muestra.
+	const size_t n = d.samples.size();
+	vector<int> durations(n, ref_const_dur);
+	vector<int> comp_offs(n, 0);
+	bool have_dts = n > 0 && d.samples[0].dts >= 0;
+	int64_t gaps_detected = 0;
+	if (have_dts) {
+		const int64_t dts0 = d.samples[0].dts;
+		vector<int64_t> t_ref(n);
+		for (size_t i = 0; i < n; i++) {
+			int64_t dts = d.samples[i].dts >= 0 ? d.samples[i].dts : (dts0 + (int64_t)i * 3750);
+			// los timestamps son de 33 bits: compensar el wrap
+			int64_t rel = dts - dts0;
+			if (rel < -(1LL << 32)) rel += (1LL << 33);
+			t_ref[i] = (int64_t)((double)rel * ref_timescale / 90000.0 + 0.5);
+		}
+		for (size_t i = 0; i + 1 < n; i++) {
+			int64_t dur = t_ref[i + 1] - t_ref[i];
+			if (dur <= 0 || dur > (int64_t)ref_const_dur * 100) {  // salto/discontinuidad
+				gaps_detected++;
+				dur = ref_const_dur;
+			}
+			durations[i] = (int)dur;
+		}
+		if (n) durations[n - 1] = ref_const_dur;
+		for (size_t i = 0; i < n; i++) {
+			const auto& s = d.samples[i];
+			if (s.pts >= 0 && s.dts >= 0 && s.pts >= s.dts)
+				comp_offs[i] = (int)((double)(s.pts - s.dts) * ref_timescale / 90000.0 + 0.5);
+		}
+	} else {
+		logg(W, "el TS no trae DTS/PTS utilizables: se usa la duracion constante de la referencia\n");
+	}
+	if (gaps_detected)
+		logg(W, "TS: ", gaps_detected, " discontinuidad(es) de DTS normalizadas a la duracion nominal\n");
+
+	// 3) Limpiar las pistas de la referencia y montar el ES como mdat
+	duration_ = 0;
+	for (uint i = 0; i < tracks_.size(); i++) tracks_[i].clear();
+
+	auto& es_read = openFile(es_path);
+	delete current_mdat_;
+	current_mdat_ = new BufferedAtom(es_read);
+	current_mdat_->name_ = "mdat";
+	current_mdat_->start_ = -8;          // el contenido del mdat empieza en 0 del ES
+	current_mdat_->file_end_ = es_read.length();
+	broken_is_64_ = es_read.length() > (1LL << 32);
+
+	// 4) Rellenar la pista de video con el indice del demuxer
+	Track& vt = tracks_[video_track_idx];
+	vt.constant_duration_ = -1;          // usamos duraciones por muestra (ver BITACORA 1)
+	for (size_t i = 0; i < n; i++) {
+		const auto& s = d.samples[i];
+		if (!s.size) continue;
+		vt.num_samples_++;
+		vt.times_.push_back(durations[i]);
+		vt.forced_comp_offs_.push_back(comp_offs[i]);
+		if (s.keyframe) vt.keyframes_.push_back((int)vt.sizes_.size());
+		vt.sizes_.push_back((int)s.size);
+
+		Track::Chunk c;
+		c.off_ = s.off;
+		c.size_ = s.size;
+		c.n_samples_ = 1;
+		vt.chunks_.push_back(c);
+		pkt_idx_++;
+	}
+
+	logg(I, "MP4 sintetizado: ", vt.num_samples_, " muestras de video, ", vt.keyframes_.size(), " keyframes\n");
+	logg(W, "nota: esta pasada reconstruye SOLO video (el audio del TS llega en el paso 1.5)\n");
+
+	for (auto& track : tracks_) track.fixTimes();
+	saveVideo(out_name);
+
+	// el ES temporal queda junto a la salida: es el mdat del MP4 escrito, no se borra
+	// hasta despues de saveVideo (que lo lee) — se informa para que el usuario lo quite
+	logg(I, "ES temporal usado como mdat: ", es_path, " (se puede borrar)\n");
 }
 
 void rsvTsProbe(const string& filename) {
