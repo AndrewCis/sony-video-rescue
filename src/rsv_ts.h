@@ -57,6 +57,7 @@ struct DemuxedSample {
 	int64_t pts = -1;      // 33 bits @90kHz, -1 si el PES no lo traia
 	int64_t dts = -1;      // = pts si el PES solo traia PTS
 	bool keyframe = false; // IRAP (HEVC 16-23) / IDR (H.264 tipo 5)
+	bool damaged = false;  // perdida de sync/continuidad dentro (o justo antes) de este PES
 };
 
 struct DemuxStats {
@@ -78,6 +79,11 @@ struct DemuxedEs {
 	int keyframes() const {
 		int n = 0;
 		for (const auto& s : samples) if (s.keyframe) n++;
+		return n;
+	}
+	int damagedSamples() const {
+		int n = 0;
+		for (const auto& s : samples) if (s.damaged) n++;
 		return n;
 	}
 };

@@ -78,9 +78,23 @@
 >   junto a la salida (es el mdat que lee `saveVideo`; no se puede borrar mientras el
 >   `FileRead` siga abierto).
 >
-> PENDIENTE (Fase 1): 1.5 audio por PID, 1.6 tolerancia a danos con oraculos TS
-> (descartar muestras tocadas por perdida de sync/continuidad y congelar, como ya hace
-> el camino Sony), 1.7 carving. Ver §5 Fase 1 para el detalle.
+> - **Paso 1.6 HECHO — tolerancia a danos con la misma honestidad que el camino Sony.**
+>   El demuxer marca `DemuxedSample.damaged` cuando hay perdida de sync, salto de
+>   `continuity_counter`, `transport_error_indicator`, paquete scrambled o cabecera PES
+>   anomala; el dano contamina el PES en curso **y el siguiente** (los bytes perdidos
+>   pueden cruzar la frontera). `repairTs` descarta desde la muestra danada **hasta el
+>   siguiente IRAP sano** (las intermedias lo referencian y decodificarian basura) y
+>   calcula los tiempos SOBRE LAS MUESTRAS CONSERVADAS: el hueco se convierte solo en
+>   duracion extra de la muestra previa = **freeze**, sin rellenar nada. `-rsv-nofill`
+>   desactiva el descarte para comparaciones A/B.
+>   **VERIFICADO**: TP1 (4 MB en ceros) pasa de *errores de referencia* ("Could not
+>   find ref with POC", "First slice in a frame missing") a **decodificar LIMPIO**:
+>   2 muestras danadas -> 7 descartadas, 1.001 s congelados, y la duracion se mantiene
+>   en 18.018 s (= la del original intacto). Los 4 pacientes TS decodifican limpio y
+>   los archivos sanos no pierden ni una muestra (cero falsos positivos).
+>
+> PENDIENTE (Fase 1): 1.5 audio por PID (el MP4 sigue saliendo mudo), 1.7 carving.
+> Ver §5 Fase 1 para el detalle.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

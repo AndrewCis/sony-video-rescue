@@ -337,6 +337,10 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 	int hdr_pending = 0;            // bytes de cabecera PES que faltan por consumir
 	bool es_write_failed = false;
 	bool caps_hit = false;
+	// Marcado de dano: cualquier perdida de sync o salto de continuidad contamina el
+	// PES en curso Y el siguiente (los bytes perdidos pueden cruzar la frontera).
+	bool cur_damaged = false;
+	bool carry_damage = false;
 
 	vector<uchar> conv;             // buffer de conversion a prefijo de longitud
 	auto flushPes = [&]() {
@@ -346,6 +350,7 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 		s.pts = cur_pts;
 		s.dts = (cur_dts >= 0) ? cur_dts : cur_pts;
 		s.keyframe = cur_ra;
+		s.damaged = cur_damaged;
 		// el escaneo de keyframe/parametros SIEMPRE se hace sobre el Annex-B original
 		scanAnnexB(pes, 0, out.is_hevc, s.keyframe, out.vps, out.sps, out.pps);
 
@@ -391,15 +396,23 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 
 		for (size_t o = 0; o + to_size_t(grid.stride) <= got; o += to_size_t(grid.stride)) {
 			const uchar* pkt = buf.data() + o;
-			if (pkt[0] != 0x47) { out.stats.packets_lost_sync++; continue; }
+			if (pkt[0] != 0x47) {
+				out.stats.packets_lost_sync++;
+				cur_damaged = carry_damage = true;   // bytes perdidos: contamina este PES y el siguiente
+				continue;
+			}
 			out.stats.packets_seen++;
 
 			int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
 			if (pid != prog.video_pid) continue;
 			out.stats.video_packets++;
 
-			if ((pkt[3] >> 6) & 0x3) continue;   // scrambled: el payload no es utilizable
-			if (pkt[1] & 0x80) { out.stats.cc_errors++; continue; }  // transport_error_indicator
+			if ((pkt[3] >> 6) & 0x3) { cur_damaged = carry_damage = true; continue; }  // scrambled
+			if (pkt[1] & 0x80) {                                        // transport_error_indicator
+				out.stats.cc_errors++;
+				cur_damaged = carry_damage = true;
+				continue;
+			}
 
 			int po = payloadOffset(pkt);
 			int cc = pkt[3] & 0x0F;
@@ -407,7 +420,10 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 			if (po >= 0) {  // el cc solo avanza en paquetes con payload
 				if (last_cc >= 0) {
 					if (cc == last_cc) duplicate = true;               // repeticion LEGAL (ISO 13818-1)
-					else if (cc != ((last_cc + 1) & 0x0F)) out.stats.cc_errors++;
+					else if (cc != ((last_cc + 1) & 0x0F)) {
+						out.stats.cc_errors++;
+						cur_damaged = carry_damage = true;             // se perdieron paquetes de video
+					}
 				}
 				last_cc = cc;
 			}
@@ -424,6 +440,8 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 				if (es_write_failed) break;
 				cur_pts = cur_dts = -1;
 				cur_ra = packetHasRandomAccess(pkt);
+				cur_damaged = carry_damage;   // el PES nuevo hereda el dano pendiente
+				carry_damage = false;
 				hdr_pending = 0;
 				// cabecera PES: 00 00 01 <stream_id> <len16> <flags1> <flags2> <hdrlen>
 				bool hdr_ok = pay_len >= 9 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1
@@ -453,6 +471,7 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 				} else {
 					// PUSI sin cabecera PES valida: dano. No inyectamos basura al ES.
 					out.stats.pes_incomplete++;
+					cur_damaged = true;
 				}
 			} else {
 				if (hdr_pending > 0) {                 // resto de una cabecera partida
@@ -543,42 +562,72 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 	logg(I, "TS demuxeado: ", d.samples.size(), " muestras, ", d.keyframes(), " keyframes, ",
 		d.stats.es_bytes, " bytes de ES\n");
 
-	// 2) Tiempos: DTS/PTS del TS (90 kHz) -> escala de la referencia. Se acumula y se
-	//    redondea sobre el total para no arrastrar deriva muestra a muestra.
+	// 2) Tolerancia a danos (paso 1.6): una muestra tocada por perdida de sync o de
+	//    continuidad esta incompleta, y las que la siguen la referencian, asi que
+	//    decodificarian basura. Se descartan desde el dano hasta el siguiente IRAP
+	//    sano — mismo criterio que el camino Sony. El hueco NO se rellena: la muestra
+	//    previa alarga su duracion (freeze), que es lo que sale solo al calcular los
+	//    tiempos con los DTS reales de las muestras conservadas.
 	const size_t n = d.samples.size();
-	vector<int> durations(n, ref_const_dur);
-	vector<int> comp_offs(n, 0);
-	bool have_dts = n > 0 && d.samples[0].dts >= 0;
-	int64_t gaps_detected = 0;
-	if (have_dts) {
-		const int64_t dts0 = d.samples[0].dts;
-		vector<int64_t> t_ref(n);
-		for (size_t i = 0; i < n; i++) {
-			int64_t dts = d.samples[i].dts >= 0 ? d.samples[i].dts : (dts0 + (int64_t)i * 3750);
-			// los timestamps son de 33 bits: compensar el wrap
-			int64_t rel = dts - dts0;
-			if (rel < -(1LL << 32)) rel += (1LL << 33);
-			t_ref[i] = (int64_t)((double)rel * ref_timescale / 90000.0 + 0.5);
-		}
-		for (size_t i = 0; i + 1 < n; i++) {
-			int64_t dur = t_ref[i + 1] - t_ref[i];
-			if (dur <= 0 || dur > (int64_t)ref_const_dur * 100) {  // salto/discontinuidad
-				gaps_detected++;
-				dur = ref_const_dur;
-			}
-			durations[i] = (int)dur;
-		}
-		if (n) durations[n - 1] = ref_const_dur;
+	vector<bool> keep(n, true);
+	size_t dropped = 0;
+	if (!g_rsv_no_fill) {
+		bool dropping = false;
 		for (size_t i = 0; i < n; i++) {
 			const auto& s = d.samples[i];
+			if (dropping && s.keyframe && !s.damaged) dropping = false;  // IRAP sano: reengancha
+			if (s.damaged) dropping = true;
+			if (dropping || s.damaged) { keep[i] = false; dropped++; }
+		}
+	}
+	if (dropped)
+		logg(W, "TS: ", d.damagedSamples(), " muestra(s) danada(s) -> se descartan ", dropped,
+			" hasta el siguiente keyframe sano; la linea de tiempo se conserva (freeze)\n");
+
+	vector<size_t> idx;              // indices conservados, en orden
+	idx.reserve(n - dropped);
+	for (size_t i = 0; i < n; i++) if (keep[i] && d.samples[i].size) idx.push_back(i);
+	if (idx.empty()) { logg(ET, "no queda ninguna muestra de video utilizable\n"); return; }
+
+	// 3) Tiempos: DTS/PTS del TS (90 kHz) -> escala de la referencia, calculados SOBRE
+	//    LAS MUESTRAS CONSERVADAS (asi el hueco se convierte en duracion extra de la
+	//    muestra previa). Acumulativo y redondeado sobre el total para no derivar.
+	const size_t m = idx.size();
+	vector<int> durations(m, ref_const_dur);
+	vector<int> comp_offs(m, 0);
+	bool have_dts = d.samples[idx[0]].dts >= 0;
+	int64_t frozen_ticks = 0;
+	int64_t wild_jumps = 0;
+	if (have_dts) {
+		const int64_t dts0 = d.samples[idx[0]].dts;
+		vector<int64_t> t_ref(m);
+		for (size_t k = 0; k < m; k++) {
+			const auto& s = d.samples[idx[k]];
+			int64_t dts = s.dts >= 0 ? s.dts : (dts0 + (int64_t)k * 3750);
+			int64_t rel = dts - dts0;
+			if (rel < -(1LL << 32)) rel += (1LL << 33);   // timestamps de 33 bits: wrap
+			t_ref[k] = (int64_t)((double)rel * ref_timescale / 90000.0 + 0.5);
+		}
+		const int64_t kMaxDur = (int64_t)ref_timescale * 60;   // 60 s: mas que eso es corrupcion
+		for (size_t k = 0; k + 1 < m; k++) {
+			int64_t dur = t_ref[k + 1] - t_ref[k];
+			if (dur <= 0 || dur > kMaxDur) { wild_jumps++; dur = ref_const_dur; }
+			if (dur > ref_const_dur) frozen_ticks += dur - ref_const_dur;
+			durations[k] = (int)dur;
+		}
+		durations[m - 1] = ref_const_dur;
+		for (size_t k = 0; k < m; k++) {
+			const auto& s = d.samples[idx[k]];
 			if (s.pts >= 0 && s.dts >= 0 && s.pts >= s.dts)
-				comp_offs[i] = (int)((double)(s.pts - s.dts) * ref_timescale / 90000.0 + 0.5);
+				comp_offs[k] = (int)((double)(s.pts - s.dts) * ref_timescale / 90000.0 + 0.5);
 		}
 	} else {
 		logg(W, "el TS no trae DTS/PTS utilizables: se usa la duracion constante de la referencia\n");
 	}
-	if (gaps_detected)
-		logg(W, "TS: ", gaps_detected, " discontinuidad(es) de DTS normalizadas a la duracion nominal\n");
+	if (wild_jumps)
+		logg(W, "TS: ", wild_jumps, " discontinuidad(es) de DTS absurdas normalizadas a la duracion nominal\n");
+	if (frozen_ticks > 0)
+		logg(I, "TS: ", (double)frozen_ticks / ref_timescale, " s congelados para conservar la linea de tiempo\n");
 
 	// 3) Limpiar las pistas de la referencia y montar el ES como mdat
 	duration_ = 0;
@@ -595,12 +644,11 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 	// 4) Rellenar la pista de video con el indice del demuxer
 	Track& vt = tracks_[video_track_idx];
 	vt.constant_duration_ = -1;          // usamos duraciones por muestra (ver BITACORA 1)
-	for (size_t i = 0; i < n; i++) {
-		const auto& s = d.samples[i];
-		if (!s.size) continue;
+	for (size_t k = 0; k < m; k++) {
+		const auto& s = d.samples[idx[k]];
 		vt.num_samples_++;
-		vt.times_.push_back(durations[i]);
-		vt.forced_comp_offs_.push_back(comp_offs[i]);
+		vt.times_.push_back(durations[k]);
+		vt.forced_comp_offs_.push_back(comp_offs[k]);
 		if (s.keyframe) vt.keyframes_.push_back((int)vt.sizes_.size());
 		vt.sizes_.push_back((int)s.size);
 
@@ -612,7 +660,8 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 		pkt_idx_++;
 	}
 
-	logg(I, "MP4 sintetizado: ", vt.num_samples_, " muestras de video, ", vt.keyframes_.size(), " keyframes\n");
+	logg(I, "MP4 sintetizado: ", vt.num_samples_, " muestras de video, ", vt.keyframes_.size(),
+		" keyframes", (dropped ? ss(" (", dropped, " descartadas por dano)") : string("")), "\n");
 	logg(W, "nota: esta pasada reconstruye SOLO video (el audio del TS llega en el paso 1.5)\n");
 
 	for (auto& track : tracks_) track.fixTimes();
