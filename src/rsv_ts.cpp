@@ -310,18 +310,11 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 	ofstream es(es_path, ios::binary | ios::trunc);
 	if (!es) { logg(E, "no se pudo crear el ES ", es_path, "\n"); return false; }
 
-	// Primera posicion de la reticula dentro del rango. sync_off es un offset absoluto
-	// (fase del primer sync), asi que la formula debe funcionar tambien cuando
-	// range_start > sync_off — y sin restas negativas convertidas a sin signo.
+	// Primera posicion de la reticula. OJO: detectTsPacketSize corrio sobre un buffer
+	// que empieza en range_start, asi que grid.sync_off es RELATIVO a range_start (no
+	// un offset absoluto del fichero). Confundirlo rompe cualquier carving con
+	// range_start != 0 (todo el barrido queda desalineado y no se ve ni un sync).
 	off_t pos0 = range_start + (off_t)grid.sync_off;
-	if (grid.sync_off <= range_start) {
-		off_t delta = range_start - (off_t)grid.sync_off;
-		off_t k = (delta + grid.stride - 1) / grid.stride;
-		pos0 = (off_t)grid.sync_off + k * grid.stride;
-	} else {
-		pos0 = grid.sync_off;
-	}
-	if (pos0 < range_start) pos0 = range_start;
 
 	// Topes duros: la entrada puede estar danada o ser hostil. Un PES sin PUSI de
 	// cierre haria crecer `pes` sin limite (imagenes de disco de decenas de GB), y un
@@ -385,22 +378,38 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 		pes.insert(pes.end(), p, p + n);
 	};
 
-	const size_t CHUNK = to_size_t(64 * 1024 * 1024 / grid.stride) * grid.stride;
+	// Resync + rechazo de intrusos (paso 1.7): al carvear una imagen, la grabacion
+	// puede estar FRAGMENTADA (hueco de relleno en medio, y el siguiente fragmento con
+	// otra fase de reticula) y ademas puede haber OTRA grabacion intercalada con los
+	// mismos PIDs. Sin re-enganche solo se recupera el primer fragmento; sin rechazo,
+	// los frames del intruso se cuelan como si fueran de esta grabacion.
+	int stride = grid.stride;
+	int lost_run = 0;
+	int64_t last_good_pts = -1;      // ultimo PTS aceptado (oraculo de pertenencia)
+	bool just_relocked = false;
+	const int kResyncAfter = 8;      // paquetes seguidos sin sync -> re-enganchar
+	const double kMaxFwdJumpSec = 5.0;
+
+	size_t CHUNK = to_size_t(64 * 1024 * 1024 / stride) * stride;
 	vector<uchar> buf(CHUNK);
 	for (off_t base = pos0; base < range_end; ) {
 		f.seekg(base, ios::beg);
 		size_t want = to_size_t(min<off_t>((off_t)CHUNK, range_end - base));
 		f.read((char*)buf.data(), want);
 		size_t got = (size_t)f.gcount();
-		if (got < to_size_t(grid.stride)) break;
+		if (got < to_size_t(stride)) break;
 
-		for (size_t o = 0; o + to_size_t(grid.stride) <= got; o += to_size_t(grid.stride)) {
+		bool need_relock = false;
+		size_t o = 0;
+		for (; o + to_size_t(stride) <= got; o += to_size_t(stride)) {
 			const uchar* pkt = buf.data() + o;
 			if (pkt[0] != 0x47) {
 				out.stats.packets_lost_sync++;
 				cur_damaged = carry_damage = true;   // bytes perdidos: contamina este PES y el siguiente
+				if (++lost_run >= kResyncAfter) { need_relock = true; break; }
 				continue;
 			}
+			lost_run = 0;
 			out.stats.packets_seen++;
 
 			int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
@@ -432,8 +441,30 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 
 			bool pusi = (pkt[1] >> 6) & 1;
 			const uchar* pay = pkt + po;
-			int pay_len = min(grid.stride - po, 188 - po);  // el paquete util son 188 B desde el sync
+			int pay_len = min(stride - po, 188 - po);  // el paquete util son 188 B desde el sync
 			if (pay_len <= 0) continue;
+
+			// Tras un re-enganche hay que comprobar que lo que sigue PERTENECE a esta
+			// grabacion: en una imagen puede haber OTRA intercalada con los mismos PIDs,
+			// y su PTS no continua el nuestro (retrocede o salta lejos). Es el
+			// equivalente TS del rechazo por timecode del camino Sony. Mientras no
+			// encaje se sigue caminando la reticula (barato); NO se re-engancha otra vez
+			// desde el mismo sitio, que era un bucle infinito.
+			if (just_relocked && last_good_pts >= 0) {
+				if (!pusi) continue;                     // esperamos el inicio de un PES
+				int64_t cand = -1;
+				if (pay_len >= 14 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1
+				    && (pay[6] & 0xC0) == 0x80 && ((pay[7] >> 6) & 0x3) >= 2
+				    && (pay[9] & 0xF0) >= 0x20)
+					cand = readTimestamp(pay + 9);
+				if (cand < 0) continue;                  // sin PTS no se puede juzgar
+				double gap = (double)(cand - last_good_pts) / 90000.0;
+				if (gap < -0.5 || gap > kMaxFwdJumpSec) {
+					out.stats.foreign_rejected++;
+					continue;                            // de otra grabacion: saltar
+				}
+				just_relocked = false;                   // encaja: la grabacion continua aqui
+			}
 
 			if (pusi) {
 				flushPes();
@@ -459,6 +490,7 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 						cur_pts = readTimestamp(pay + 9);
 						cur_dts = readTimestamp(pay + 14);
 					}
+					if (cur_pts >= 0) last_good_pts = cur_pts;
 					int es_start = 9 + hdr_len;
 					if (es_start <= pay_len) {
 						appendPes(pay + es_start, pay_len - es_start);
@@ -484,6 +516,45 @@ bool demuxTsVideo(const string& filename, const string& es_path, DemuxedEs& out,
 			}
 		}
 		if (es_write_failed) break;
+
+		if (need_relock) {
+			// Buscar la proxima reticula valida a partir de donde se perdio el sync.
+			// La fase puede ser distinta (el fragmento siguiente empieza en otro sitio).
+			flushPes();
+			pes.clear();
+			last_cc = -1;
+			hdr_pending = 0;
+			cur_damaged = carry_damage = true;
+
+			off_t from = base + (off_t)o;
+			bool relocked = false;
+			const size_t WIN = 8 * 1024 * 1024;
+			vector<uchar> win(WIN);
+			while (from < range_end && !relocked) {
+				f.seekg(from, ios::beg);
+				size_t wn = to_size_t(min<off_t>((off_t)WIN, range_end - from));
+				f.read((char*)win.data(), wn);
+				wn = (size_t)f.gcount();
+				if (wn < 4096) break;
+				TsGrid g2 = detectTsPacketSize(win.data(), wn);
+				if (g2.ok()) {
+					base = from + (off_t)g2.sync_off;
+					if (g2.stride != stride) {
+						stride = g2.stride;
+						CHUNK = to_size_t(64 * 1024 * 1024 / stride) * stride;
+						buf.assign(CHUNK, 0);
+					}
+					lost_run = 0;
+					just_relocked = true;
+					out.stats.resyncs++;
+					relocked = true;
+					break;
+				}
+				from += (off_t)(wn > 4096 ? wn - 4096 : wn);   // solape por si la isla cruza
+			}
+			if (!relocked) break;      // no hay mas TS en el rango
+			continue;
+		}
 		base += (off_t)got;
 	}
 	flushPes();
@@ -675,23 +746,37 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 		if (pes.size() > kMaxPes) pes.clear();                 // tope de seguridad
 	};
 
-	const size_t CHUNK = to_size_t(32 * 1024 * 1024 / grid.stride) * grid.stride;
+	// Mismo re-enganche y rechazo de intrusos que el video (paso 1.7): sin esto, en una
+	// grabacion fragmentada el audio se corta al final del primer fragmento mientras el
+	// video sigue — quedaria un MP4 que se queda mudo a mitad.
+	int stride = grid.stride;
+	int lost_run = 0;
+	int64_t last_good_pts = -1;
+	bool just_relocked = false;
+	const int kResyncAfter = 8;
+	const double kMaxFwdJumpSec = 5.0;
+
+	size_t CHUNK = to_size_t(32 * 1024 * 1024 / stride) * stride;
 	vector<uchar> buf(CHUNK);
-	off_t pos0 = (grid.sync_off <= range_start)
-		? (off_t)grid.sync_off + ((range_start - grid.sync_off + grid.stride - 1) / grid.stride) * grid.stride
-		: (off_t)grid.sync_off;
-	if (pos0 < range_start) pos0 = range_start;
+	off_t pos0 = range_start + (off_t)grid.sync_off;   // sync_off es relativo a range_start
 
 	for (off_t base = pos0; base < range_end; ) {
 		f.seekg(base, ios::beg);
 		size_t want = to_size_t(min<off_t>((off_t)CHUNK, range_end - base));
 		f.read((char*)buf.data(), want);
 		size_t got = (size_t)f.gcount();
-		if (got < to_size_t(grid.stride)) break;
+		if (got < to_size_t(stride)) break;
 
-		for (size_t o = 0; o + to_size_t(grid.stride) <= got; o += to_size_t(grid.stride)) {
+		bool need_relock = false;
+		size_t o = 0;
+		for (; o + to_size_t(stride) <= got; o += to_size_t(stride)) {
 			const uchar* pkt = buf.data() + o;
-			if (pkt[0] != 0x47) { cur_damaged = carry_damage = true; continue; }
+			if (pkt[0] != 0x47) {
+				cur_damaged = carry_damage = true;
+				if (++lost_run >= kResyncAfter) { need_relock = true; break; }
+				continue;
+			}
+			lost_run = 0;
 			int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
 			if (pid != prog.audio_pid) continue;
 			if ((pkt[3] >> 6) & 0x3) { cur_damaged = carry_damage = true; continue; }
@@ -711,8 +796,22 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 
 			bool pusi = (pkt[1] >> 6) & 1;
 			const uchar* pay = pkt + po;
-			int pay_len = min(grid.stride - po, 188 - po);
+			int pay_len = min(stride - po, 188 - po);
 			if (pay_len <= 0) continue;
+
+			// tras re-enganchar: saltar hasta un PES cuyo PTS continue esta grabacion
+			if (just_relocked && last_good_pts >= 0) {
+				if (!pusi) continue;
+				int64_t cand = -1;
+				if (pay_len >= 14 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1
+				    && (pay[6] & 0xC0) == 0x80 && ((pay[7] >> 6) & 0x3) >= 2
+				    && (pay[9] & 0xF0) >= 0x20)
+					cand = readTimestamp(pay + 9);
+				if (cand < 0) continue;
+				double gap = (double)(cand - last_good_pts) / 90000.0;
+				if (gap < -0.5 || gap > kMaxFwdJumpSec) continue;   // de otra grabacion
+				just_relocked = false;
+			}
 
 			if (pusi) {
 				flushAdts();
@@ -727,12 +826,48 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 					int ts_flags = (pay[7] >> 6) & 0x3;
 					if (ts_flags >= 2 && pay_len >= 14 && (pay[9] & 0xF0) >= 0x20)
 						cur_pts = readTimestamp(pay + 9);
+					if (cur_pts >= 0) last_good_pts = cur_pts;
 					int es_start = 9 + hdr_len;
 					if (es_start <= pay_len) pes.insert(pes.end(), pay + es_start, pay + pay_len);
 				}
 			} else if (!pes.empty() || !out.samples.empty()) {
 				pes.insert(pes.end(), pay, pay + pay_len);
 			}
+		}
+
+		if (need_relock) {
+			flushAdts();
+			pes.clear();
+			last_cc = -1;
+			cur_damaged = carry_damage = true;
+
+			off_t from = base + (off_t)o;
+			bool relocked = false;
+			const size_t WIN = 8 * 1024 * 1024;
+			vector<uchar> win(WIN);
+			while (from < range_end && !relocked) {
+				f.seekg(from, ios::beg);
+				size_t wn = to_size_t(min<off_t>((off_t)WIN, range_end - from));
+				f.read((char*)win.data(), wn);
+				wn = (size_t)f.gcount();
+				if (wn < 4096) break;
+				TsGrid g2 = detectTsPacketSize(win.data(), wn);
+				if (g2.ok()) {
+					base = from + (off_t)g2.sync_off;
+					if (g2.stride != stride) {
+						stride = g2.stride;
+						CHUNK = to_size_t(32 * 1024 * 1024 / stride) * stride;
+						buf.assign(CHUNK, 0);
+					}
+					lost_run = 0;
+					just_relocked = true;
+					relocked = true;
+					break;
+				}
+				from += (off_t)(wn > 4096 ? wn - 4096 : wn);
+			}
+			if (!relocked) break;
+			continue;
 		}
 		base += (off_t)got;
 	}
@@ -948,6 +1083,218 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 	// el ES temporal queda junto a la salida: es el mdat del MP4 escrito, no se borra
 	// hasta despues de saveVideo (que lo lee) — se informa para que el usuario lo quite
 	logg(I, "ES temporal usado como mdat: ", es_path, " (se puede borrar)\n");
+}
+
+// ---- Paso 1.7: carving de imagenes con TS -----------------------------------
+
+vector<RsvClipCandidate> tsScanImage(const string& filename) {
+	vector<RsvClipCandidate> result;
+	ifstream f(filename, ios::binary);
+	if (!f) { logg(E, "no se pudo abrir ", filename, "\n"); return result; }
+	f.seekg(0, ios::end);
+	const off_t fsize = (off_t)f.tellg();
+	logg(I, "escaneando ", filename, " (", fsize, " bytes) en busca de islas MPEG-TS\n");
+
+	// 1) Localizar tramos donde la reticula de sync se mantiene. Se lee por bloques
+	//    solapados para no perder una isla que cruce la frontera del bloque.
+	const size_t CHUNK = 64 * 1024 * 1024;
+	const size_t OVERLAP = 256 * 1024;
+	vector<uchar> buf(CHUNK + OVERLAP);
+	vector<TsIsland> islands;
+	const int kMinRun = 50;                 // 50 paquetes seguidos = isla creible
+
+	off_t pos = 0;
+	while (pos < fsize) {
+		f.seekg(pos, ios::beg);
+		size_t want = to_size_t(min<off_t>((off_t)(CHUNK + OVERLAP), fsize - pos));
+		f.read((char*)buf.data(), want);
+		size_t got = (size_t)f.gcount();
+		if (got < 1024) break;
+
+		size_t i = 0;
+		while (i + 188 <= got) {
+			if (buf[i] != 0x47) { i++; continue; }
+			// probar los strides conocidos y quedarse con la racha mas larga
+			int best_stride = 0; int64_t best_run = 0;
+			for (int stride : {188, 192, 204}) {
+				int64_t run = 0;
+				for (size_t p = i; p + 1 <= got && buf[p] == 0x47; p += to_size_t(stride)) {
+					run++;
+					if (p + to_size_t(stride) > got) break;
+				}
+				if (run > best_run) { best_run = run; best_stride = stride; }
+			}
+			if (best_run < kMinRun) { i++; continue; }
+
+			TsIsland isl;
+			isl.stride = best_stride;
+			isl.sync_off = 0;
+			isl.start = pos + (off_t)i;
+			isl.packets = best_run;
+			isl.end = isl.start + best_run * best_stride;
+			// fusionar con la isla previa si son contiguas (frontera de bloque)
+			if (!islands.empty() && isl.start <= islands.back().end + best_stride
+			    && islands.back().stride == best_stride) {
+				islands.back().end = max(islands.back().end, isl.end);
+				islands.back().packets += isl.packets;
+			} else if (islands.size() < 100000) {
+				islands.push_back(isl);
+			}
+			i += to_size_t(best_run * best_stride);
+		}
+		if (pos + (off_t)got >= fsize) break;
+		pos += (off_t)(got > OVERLAP ? got - OVERLAP : got);
+		outProgress(pos, fsize);
+	}
+
+	logg(I, "islas con reticula TS: ", islands.size(), "\n");
+	if (islands.empty()) return result;
+
+	// 2) Para cada isla: PAT/PMT + rango de PTS del video (el oraculo del TS, el
+	//    equivalente al timecode SMPTE del rtmd de Sony).
+	for (auto& isl : islands) {
+		off_t len = isl.end - isl.start;
+		if (len < 188 * kMinRun) continue;
+		size_t head = to_size_t(min<off_t>(len, 8 * 1024 * 1024));
+		vector<uchar> hb(head);
+		f.seekg(isl.start, ios::beg);
+		f.read((char*)hb.data(), head);
+		head = (size_t)f.gcount();
+
+		TsGrid g = detectTsPacketSize(hb.data(), head);
+		if (!g.ok()) continue;
+		isl.stride = g.stride;
+		TsProgram prog = parseTsProgram(hb.data(), head, g);
+		if (!prog.ok()) continue;
+		isl.video_pid = prog.video_pid;
+
+		// primer y ultimo PTS del PID de video dentro de la isla
+		auto scanPts = [&](const uchar* b, size_t n, bool want_last) -> int64_t {
+			int64_t found = -1;
+			for (size_t p = to_size_t(g.sync_off); p + 188 <= n; p += to_size_t(g.stride)) {
+				const uchar* pkt = b + p;
+				if (pkt[0] != 0x47) continue;
+				int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
+				if (pid != prog.video_pid) continue;
+				if (!((pkt[1] >> 6) & 1)) continue;         // solo PUSI trae cabecera PES
+				int po = payloadOffset(pkt);
+				if (po < 0 || po + 14 > 188) continue;
+				const uchar* pay = pkt + po;
+				if (!(pay[0] == 0 && pay[1] == 0 && pay[2] == 1)) continue;
+				if (((pay[7] >> 6) & 0x3) < 2) continue;
+				found = readTimestamp(pay + 9);
+				if (!want_last) return found;
+			}
+			return found;
+		};
+		isl.pts_first = scanPts(hb.data(), head, false);
+
+		size_t tail = to_size_t(min<off_t>(len, 8 * 1024 * 1024));
+		vector<uchar> tb(tail);
+		off_t tail_start = isl.end - (off_t)tail;
+		// alinear el inicio de la cola a la reticula de la isla
+		tail_start -= (tail_start - isl.start) % isl.stride;
+		f.seekg(tail_start, ios::beg);
+		f.read((char*)tb.data(), tail);
+		tail = (size_t)f.gcount();
+		isl.pts_last = scanPts(tb.data(), tail, true);
+		logg(V, "  isla ", hexIf(isl.start), "..", hexIf(isl.end), " stride ", isl.stride,
+			" video_pid ", hexIf(isl.video_pid), " pts ", isl.pts_first, "..", isl.pts_last, "\n");
+	}
+
+	// 3) Agrupar islas en grabaciones por continuidad de PTS (mismo criterio que el
+	//    censo Sony con el timecode: si el PTS retoma casi donde acabo, es la misma).
+	struct Rec { size_t first_isl; off_t start, end; int64_t pts0, pts1; int64_t packets; int cont_of; int fragments; };
+	vector<Rec> recs;
+	for (size_t k = 0; k < islands.size(); ++k) {
+		const auto& isl = islands[k];
+		if (isl.video_pid < 0) continue;
+		// La isla se pega a la grabacion cuyo PTS final quede MAS CERCA del PTS
+		// inicial de la isla (no simplemente a la ultima abierta): en una imagen las
+		// grabaciones se intercalan, y en TS el PTS reinicia cerca de 0 en cada una,
+		// asi que dos grabaciones distintas pueden parecer contiguas por casualidad.
+		bool joined = false;
+		if (isl.pts_first >= 0) {
+			int best = -1;
+			double best_gap = 0;
+			for (size_t r = 0; r < recs.size(); ++r) {
+				if (recs[r].pts1 < 0) continue;
+				double gap_s = (double)(isl.pts_first - recs[r].pts1) / 90000.0;
+				if (gap_s < -1.0 || gap_s > 1.0) continue;      // ventana estrecha
+				if (best < 0 || fabs(gap_s) < fabs(best_gap)) { best = (int)r; best_gap = gap_s; }
+			}
+			if (best >= 0) {
+				auto& r = recs[best];
+				r.end = max(r.end, isl.end);
+				if (isl.pts_last >= 0) r.pts1 = isl.pts_last;
+				r.packets += isl.packets;
+				r.fragments++;
+				joined = true;
+			}
+		}
+		if (!joined) {
+			Rec r;
+			r.first_isl = k; r.start = isl.start; r.end = isl.end;
+			r.pts0 = isl.pts_first; r.pts1 = isl.pts_last;
+			r.packets = isl.packets; r.cont_of = -1; r.fragments = 1;
+			recs.push_back(r);
+		}
+	}
+	// continuaciones: una grabacion cuyo PTS retoma poco despues de otra anterior
+	for (size_t c = 0; c < recs.size(); ++c)
+		for (size_t e = 0; e < c; ++e) {
+			if (recs[c].pts0 < 0 || recs[e].pts1 < 0) continue;
+			double gap_s = (double)(recs[c].pts0 - recs[e].pts1) / 90000.0;
+			if (gap_s >= 0 && gap_s <= 2.0) recs[c].cont_of = (int)e;
+		}
+
+	auto ptsStr = [](int64_t pts) {
+		if (pts < 0) return string("?");
+		int64_t s = pts / 90000;
+		return ss(s / 3600, ":", (s / 60) % 60, ":", s % 60);
+	};
+
+	logg(I, "grabaciones TS candidatas: ", recs.size(), "\n");
+	for (size_t c = 0; c < recs.size(); ++c) {
+		auto& r = recs[c];
+		double dur = (r.pts1 > r.pts0 && r.pts0 >= 0) ? (double)(r.pts1 - r.pts0) / 90000.0 : 0;
+		logg(I, "  grabacion ", c, ": offset ", hexIf(r.start), " .. ", hexIf(r.end),
+			" (", (r.end - r.start) / (1024 * 1024), " MB), ", r.packets, " paquetes, ",
+			r.fragments, " fragmento(s), pts ", ptsStr(r.pts0), " .. ", ptsStr(r.pts1), " (~", dur, " s)",
+			(r.cont_of >= 0 ? ss("  [posible continuacion de ", r.cont_of, "]") : string("")), "\n");
+
+		RsvClipCandidate cand;
+		cand.first_off = r.start;
+		cand.end_off = r.end;
+		cand.tc_start_sec = r.pts0 >= 0 ? r.pts0 / 90000 : 0;
+		cand.tc_end_sec = r.pts1 >= 0 ? r.pts1 / 90000 : 0;
+		cand.packets = (int)min<int64_t>(r.packets, 0x7FFFFFFF);
+		cand.continuation_of = r.cont_of;
+		result.push_back(cand);
+	}
+
+	// 4) Mapa JSON
+	string json_path = filename + ".tsmap.json";
+	ofstream rep(json_path, ios::binary);
+	if (rep) {
+		rep << "{\n  \"image\": \"";
+		for (char ch : filename) { if (ch == '\\' || ch == '"') rep << '\\'; rep << ch; }
+		rep << "\",\n  \"image_size\": " << fsize << ",\n";
+		rep << "  \"ts_islands\": " << islands.size() << ",\n  \"recordings\": [";
+		for (size_t c = 0; c < recs.size(); ++c) {
+			auto& r = recs[c];
+			rep << (c ? "," : "") << "\n    { \"idx\": " << c
+				<< ", \"first_offset\": " << r.start << ", \"end_offset\": " << r.end
+				<< ", \"packets\": " << r.packets
+				<< ", \"pts_start_90k\": " << r.pts0 << ", \"pts_end_90k\": " << r.pts1
+				<< ", \"duration_sec_approx\": "
+				<< ((r.pts1 > r.pts0 && r.pts0 >= 0) ? (double)(r.pts1 - r.pts0) / 90000.0 : 0)
+				<< ", \"continuation_of\": " << r.cont_of << " }";
+		}
+		rep << "\n  ]\n}\n";
+		logg(I, "mapa TS escrito: ", json_path, "\n");
+	}
+	return result;
 }
 
 void rsvTsProbe(const string& filename) {

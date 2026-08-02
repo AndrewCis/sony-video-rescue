@@ -113,7 +113,35 @@
 >   en AVCHD real) se detectan y se informan, pero aun no se muxan — necesitan sus
 >   propias cajas `dac3`/`lpcm`.
 >
-> PENDIENTE (Fase 1): 1.7 carving de imagenes con TS. Ver §5 Fase 1 para el detalle.
+> - **Paso 1.7 HECHO — carving de imagenes con TS. FASE 1 COMPLETA.**
+>   `tsScanImage()` (flag `-ts-scan`) censa las islas donde la reticula 0x47 se
+>   mantiene (la baliza del TS, mas densa que el rtmd de Sony), lee PAT/PMT y el rango
+>   de PTS de cada isla, y las agrupa en grabaciones. `-ts-carve <ok.mp4> <imagen>`
+>   reconstruye cada grabacion (comparte el driver de cadenas con el carving Sony y
+>   acepta `-carve-only`). Escribe `<imagen>.tsmap.json`.
+>   Piezas nuevas en el demuxer, ambas necesarias para que el carving sirva de algo:
+>   **(a) RE-ENGANCHE**: tras perder el sync se re-detecta la reticula mas adelante
+>   (la fase del siguiente fragmento es distinta); sin esto una grabacion fragmentada
+>   solo rendia su PRIMER fragmento. **(b) RECHAZO DE INTRUSOS POR PTS**: tras
+>   re-enganchar se salta hasta un PES cuyo PTS continue esta grabacion — en una imagen
+>   hay otras grabaciones intercaladas CON LOS MISMOS PIDs, y sin esto sus frames se
+>   colaban. Es el equivalente TS del rechazo por timecode del camino Sony.
+>   **VERIFICADO** con `testbed/ts/make-ts-image.ps1` (imagen de 158 MB: grabacion A en
+>   2 fragmentos NO contiguos + grabacion B intercalada + relleno): el censo identifica
+>   exactamente 2 grabaciones (A con 2 fragmentos, B con 1) y el carve produce A =
+>   13.05 s video / 12.35 s audio (sus dos fragmentos cosidos) y B = 5.0 s / 4.9 s,
+>   ambas decodificando limpio en video Y audio.
+>   **TRAMPAS que costaron bugs reales**: (1) `grid.sync_off` es RELATIVO al buffer de
+>   deteccion, que empieza en `range_start` — tratarlo como absoluto desalineaba todo
+>   el barrido y rompia cualquier carving con `range_start != 0`; (2) disparar un
+>   re-enganche al rechazar un intruso reinicia la busqueda en el MISMO sitio = bucle
+>   infinito (se cuelga); lo correcto es seguir caminando la reticula saltando
+>   paquetes, que ademas es mas barato; (3) el rango de carving debe ser la EXTENSION
+>   PROPIA de la grabacion (sus islas), no "hasta que empiece la siguiente": estirarlo
+>   hace que una absorba fragmentos de otra.
+>
+> **FASE 1 (MPEG-TS) COMPLETA.** Siguiente bloque de v0.2: ISO-BMFF generico
+> (`GenericNalNavigator`, cierra la paridad H.264) y perfiles de camara persistibles.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

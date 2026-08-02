@@ -169,6 +169,22 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     Al hacerlo hay que resetear también `constant_size_` (PCM lo usa, AAC no puede)
     y `constant_duration_`.
 
+20. **`grid.sync_off` es RELATIVO al buffer de detección**, que empieza en
+    `range_start` — no es un offset absoluto del fichero. Tratarlo como absoluto
+    desalinea todo el barrido y rompe cualquier carving con `range_start != 0` (no se
+    ve ni un sync). Lo correcto: `pos0 = range_start + grid.sync_off`.
+
+21. **No dispares un re-enganche al rechazar un intruso**: reinicia la búsqueda de
+    retícula en el MISMO sitio, la vuelve a encontrar y entra en bucle infinito (el
+    programa se cuelga). Lo correcto es seguir caminando la retícula saltando
+    paquetes hasta que aparezca un PES cuyo PTS continúe la grabación — y además es
+    mucho más barato que re-detectar.
+
+22. **El rango de carving debe ser la extensión PROPIA de la grabación** (la unión de
+    sus islas), no "hasta que empiece la siguiente". En una imagen las grabaciones se
+    intercalan; estirar el rango hace que una absorba fragmentos de otra. Lo que caiga
+    dentro y no sea suyo lo rechaza el demuxer por continuidad de PTS/timecode.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

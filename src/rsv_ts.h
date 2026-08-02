@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "common.h"
+#include "rsv.h"   // RsvClipCandidate (compartido con el censo Sony)
 
 // Reticula de paquetes TS: stride 188 (TS desnudo), 192 (M2TS con prefijo ATS de
 // 4 bytes, sync en +4) o 204 (con FEC). sync_off = offset del byte 0x47 dentro del
@@ -46,6 +47,24 @@ TsProgram parseTsProgram(const uchar* data, size_t len, const TsGrid& grid);
 // 'untrunc -ts-probe <archivo.ts>' : imprime reticula + PAT/PMT (diagnostico).
 void rsvTsProbe(const std::string& filename);
 
+// ---- Carving de imagenes con TS (paso 1.7) ----------------------------------
+// El equivalente TS de rsvScanImage: en vez de islas de balizas rtmd, se buscan
+// tramos donde la RETICULA de sync 0x47 se mantiene (la baliza del TS, mucho mas
+// densa) y se agrupan en grabaciones por continuidad de PTS.
+
+struct TsIsland {
+	off_t start = 0, end = 0;
+	int stride = 188, sync_off = 0;
+	int64_t packets = 0;
+	int video_pid = -1;
+	int64_t pts_first = -1, pts_last = -1;   // @90 kHz
+};
+
+// Censa las islas TS de una imagen cruda y las agrupa en grabaciones. Escribe
+// <imagen>.tsmap.json. Devuelve los candidatos (misma struct que el censo Sony para
+// poder compartir el driver de carving).
+std::vector<RsvClipCandidate> tsScanImage(const std::string& filename);
+
 // ---- Demux PES -> ES (Pasos 1.2-1.3) ---------------------------------------
 // En TS los bytes de un frame estan dispersos en decenas de payloads de ~184 B no
 // contiguos, asi que hay que reensamblarlos en un stream elemental (ES) contiguo:
@@ -67,6 +86,8 @@ struct DemuxStats {
 	int64_t cc_errors = 0;         // saltos del continuity_counter = perdida real
 	int64_t pes_incomplete = 0;    // PES cuyo largo declarado no cuadro
 	int64_t es_bytes = 0;
+	int64_t resyncs = 0;           // re-enganches de reticula (fragmentacion)
+	int64_t foreign_rejected = 0;  // PES de OTRA grabacion rechazados por PTS
 };
 
 struct DemuxedEs {

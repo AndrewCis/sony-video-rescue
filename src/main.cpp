@@ -67,7 +67,9 @@ void usage() {
 	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
 	     << "-ts-probe - probe an MPEG-TS/M2TS file: detect packet grid + PAT/PMT (v0.2 groundwork)\n"
 	     << "-ts-demux - demux the video PID of an MPEG-TS to a contiguous ES + sample index (v0.2)\n"
-	     << "-ts-repair <ok.mp4> <file.ts> - rebuild a playable MP4 from an MPEG-TS (video only for now)\n"
+	     << "-ts-repair <ok.mp4> <file.ts> - rebuild a playable MP4 from an MPEG-TS (video+AAC audio)\n"
+	     << "-ts-scan <image> - census of MPEG-TS recordings inside a raw disk image (no reference needed)\n"
+	     << "-ts-carve <ok.mp4> <image> - rebuild every MPEG-TS recording found in a raw image\n"
 	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
@@ -119,6 +121,8 @@ int main(int argc, char *argv[]) {
 	bool ts_probe = false;
 	bool ts_demux = false;
 	bool ts_repair = false;
+	bool ts_scan = false;
+	bool ts_carve = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	off_t arg_offset = -1;
@@ -185,6 +189,8 @@ int main(int argc, char *argv[]) {
 			else if (a == "ts-probe") ts_probe = true;
 			else if (a == "ts-demux") ts_demux = true;
 			else if (a == "ts-repair") ts_repair = true;
+			else if (a == "ts-scan") ts_scan = true;
+			else if (a == "ts-carve") ts_carve = true;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -233,6 +239,65 @@ int main(int argc, char *argv[]) {
 		if (rsv_scan) {rsvScanImage(ok); return 0;}
 		if (ts_probe) {rsvTsProbe(ok); return 0;}
 		if (ts_demux) {rsvTsDemux(ok); return 0;}
+		if (ts_scan) {tsScanImage(ok); return 0;}
+		if (ts_carve) {
+			chkC();
+			auto recs = tsScanImage(corrupt);
+			if (recs.empty()) { logg(W, "no se encontraron grabaciones TS en la imagen\n"); return 0; }
+			off_t img_size = 0;
+			{ FileRead img(corrupt); img_size = img.length(); }
+
+			// agrupar cadenas de continuacion, igual que el carving Sony
+			std::vector<int> root(recs.size());
+			for (size_t i = 0; i < recs.size(); ++i)
+				root[i] = recs[i].continuation_of >= 0 ? root[recs[i].continuation_of] : (int)i;
+			std::vector<std::vector<size_t>> chains;
+			std::vector<int> chain_idx(recs.size(), -1);
+			for (size_t i = 0; i < recs.size(); ++i) {
+				int r = root[i];
+				if (chain_idx[r] < 0) { chain_idx[r] = (int)chains.size(); chains.push_back({}); }
+				chains[chain_idx[r]].push_back(i);
+			}
+
+			std::set<int> want;
+			if (!carve_only.empty()) {
+				size_t p = 0;
+				while (p < carve_only.size()) {
+					size_t q = carve_only.find(',', p);
+					if (q == string::npos) q = carve_only.size();
+					try { want.insert(stoi(carve_only.substr(p, q - p))); } catch (...) {}
+					p = q + 1;
+				}
+			}
+
+			for (size_t ch = 0; ch < chains.size(); ++ch) {
+				auto& members = chains[ch];
+				if (!want.empty()) {
+					bool hit = false;
+					for (auto m : members) if (want.count((int)m)) { hit = true; break; }
+					if (!hit) continue;
+				}
+				// El rango de carving es la EXTENSION PROPIA de la grabacion (sus islas),
+				// no "hasta que empiece la siguiente": en una imagen las grabaciones se
+				// intercalan, y estirar el rango hasta el final haria que una absorbiera
+				// fragmentos de otra. Lo que caiga dentro y no sea suyo lo rechaza el
+				// demuxer por continuidad de PTS.
+				off_t start = recs[members.front()].first_off;
+				off_t end = 0;
+				for (auto m : members) {
+					start = min(start, recs[m].first_off);
+					end = max(end, recs[m].end_off);
+				}
+				if (end <= start) end = img_size;
+				cout << '\n';
+				logg(I, "=== reconstruyendo grabacion TS ", ch, " [", start, " .. ", end, ") ===\n");
+				Mp4 mp4c;
+				g_mp4 = &mp4c;
+				mp4c.parseOk(ok);
+				mp4c.repairTs(corrupt, start, end, ss("_ts", (int)ch));
+			}
+			return 0;
+		}
 		if (rsv_carve) {
 			chkC();
 			g_rsv_ben_mode = true;
