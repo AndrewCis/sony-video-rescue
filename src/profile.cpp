@@ -167,16 +167,23 @@ MediaFingerprint probeFingerprint(const string& filename) {
 }
 
 void printFingerprint(const MediaFingerprint& fp, const string& label) {
+	// OJO: cada logg() antepone su propio "Info: ", asi que una linea hay que componerla
+	// ENTERA antes de imprimirla. Encadenando varios logg salia
+	// "video : hevcInfo:   3840x2160Info:   23.976 fps" — ilegible, y ademas rompia al
+	// que intenta leerlo (la GUI parsea esta salida para decir que formato detecto).
 	logg(I, label, ":\n");
 	logg(I, "  contenedor : ", fp.container.empty() ? "(desconocido)" : fp.container,
 		fp.brand.empty() ? "" : ss(" (ftyp '", fp.brand, "')"), "\n");
-	logg(I, "  video      : ", fp.vcodec.empty() ? "(desconocido)" : fp.vcodec);
-	if (fp.width > 0) logg(I, "  ", fp.width, "x", fp.height);
-	if (fp.fps > 0) logg(I, "  ", fp.fps, " fps");
-	logg(I, "\n");
-	logg(I, "  audio      : ", fp.acodec.empty() ? "(desconocido)" : fp.acodec);
-	if (fp.sample_rate > 0) logg(I, "  ", fp.sample_rate, " Hz");
-	logg(I, "\n");
+
+	string v = fp.vcodec.empty() ? "(desconocido)" : fp.vcodec;
+	if (fp.width > 0) v += ss("  ", fp.width, "x", fp.height);
+	if (fp.fps > 0) v += ss("  ", fp.fps, " fps");
+	logg(I, "  video      : ", v, "\n");
+
+	string a = fp.acodec.empty() ? "(desconocido)" : fp.acodec;
+	if (fp.sample_rate > 0) a += ss("  ", fp.sample_rate, " Hz");
+	logg(I, "  audio      : ", a, "\n");
+
 	if (fp.gop_bytes > 0) logg(I, "  modo (GOP) : ~", fp.gop_bytes / 1024, " KB por bloque\n");
 	logg(I, "  origen     : ", fp.how.empty() ? "(nada reconocible)" : fp.how, "\n");
 }

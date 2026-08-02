@@ -22,6 +22,7 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
     , process(new QProcess(this))
+    , detect_(new QProcess(this))
 {
     ui->setupUi(this);
     setupUiState();
@@ -35,15 +36,25 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->comboMode, &QComboBox::currentIndexChanged, this, &MainWindow::modeChanged);
     connect(ui->editReferencePath, &QLineEdit::textChanged, this,
             [this]() { ui->txtCommandPreview->setPlainText(buildCommandPreview()); });
-    connect(ui->editDamagedPath, &QLineEdit::textChanged, this,
-            [this]() { ui->txtCommandPreview->setPlainText(buildCommandPreview()); });
+    connect(ui->editDamagedPath, &QLineEdit::textChanged, this, [this]() {
+        ui->txtCommandPreview->setPlainText(buildCommandPreview());
+        detectFormat();
+    });
     connect(ui->editOutputPath, &QLineEdit::textChanged, this,
             [this]() { ui->txtCommandPreview->setPlainText(buildCommandPreview()); });
+    connect(ui->comboEngine, &QComboBox::currentIndexChanged, this, &MainWindow::optionsChanged);
+    connect(ui->comboRefSource, &QComboBox::currentIndexChanged, this, &MainWindow::optionsChanged);
+    connect(ui->checkTolerant, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
+    connect(ui->checkTolerantDeep, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
+    connect(ui->checkVerbose, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
 
     connect(process, &QProcess::readyReadStandardOutput, this, &MainWindow::handleProcessOutput);
     connect(process, &QProcess::readyReadStandardError, this, &MainWindow::handleProcessOutput);
     connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
             this, &MainWindow::handleProcessFinished);
+
+    connect(detect_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            this, &MainWindow::handleDetectFinished);
 
     ui->txtCommandPreview->setPlainText(buildCommandPreview());
 }
@@ -55,14 +66,28 @@ MainWindow::~MainWindow()
 
 void MainWindow::setupUiState()
 {
-    setWindowTitle("Untrunc GUI — rescate de video Sony");
+    setWindowTitle("Untrunc GUI — rescate de vídeo dañado");
     resize(1200, 820);
 
-    ui->comboMode->addItem("Reparar archivo dañado (RSV / MP4)");
+    ui->comboMode->addItem("Reparar un vídeo dañado");
     ui->comboMode->addItem("Escanear imagen o disco (censo, sin referencia)");
     ui->comboMode->addItem("Rescatar imagen completa (todos los clips)");
+    ui->comboMode->addItem("Crear un perfil de cámara (desde un vídeo sano)");
 
-    ui->checkSonyMode->setChecked(true);
+    // El usuario no tiene por que saber si su camara graba XAVC, MPEG-TS o MP4 normal:
+    // 'Automático' lo averigua con '-fingerprint'. El desplegable existe para poder
+    // corregirlo cuando la deteccion no llega (un MP4 'hvc1' sin moov no se puede
+    // identificar por su video: los parametros vivian en el moov).
+    ui->comboEngine->addItem("Automático (detectar el formato)");
+    ui->comboEngine->addItem("Sony XAVC / RSV");
+    ui->comboEngine->addItem("MPEG-TS / AVCHD (.ts, .m2ts, .mts)");
+    ui->comboEngine->addItem("MP4 / MOV genérico (iPhone, GoPro, DJI, Canon)");
+
+    ui->comboRefSource->addItem("Un clip sano de la misma cámara");
+    ui->comboRefSource->addItem("Una biblioteca de perfiles (elige solo)");
+
+    ui->checkTolerant->setChecked(true);
+    ui->checkTolerantDeep->setChecked(false);
     ui->checkVerbose->setChecked(false);
     ui->progressRepair->setValue(0);
     ui->labelStatus->setText("Listo");
@@ -79,50 +104,200 @@ MainWindow::Mode MainWindow::currentMode() const
     return static_cast<Mode>(ui->comboMode->currentIndex());
 }
 
+MainWindow::Engine MainWindow::currentEngine() const
+{
+    return static_cast<Engine>(ui->comboEngine->currentIndex());
+}
+
+MainWindow::Engine MainWindow::effectiveEngine() const
+{
+    const Engine chosen = currentEngine();
+    if (chosen != EngineAuto)
+        return chosen;
+    // 'Automático' solo vale si la deteccion corresponde al fichero elegido AHORA
+    if (detectedEngine_ != EngineAuto && detectedFor_ == ui->editDamagedPath->text())
+        return detectedEngine_;
+    return EngineGeneric;   // lo mas conservador: el camino clasico no asume balizas
+}
+
+MainWindow::RefSource MainWindow::currentRefSource() const
+{
+    return static_cast<RefSource>(ui->comboRefSource->currentIndex());
+}
+
+void MainWindow::optionsChanged()
+{
+    // la comprobacion profunda no tiene sentido sin la tolerancia activada
+    ui->checkTolerantDeep->setEnabled(ui->checkTolerant->isChecked()
+                                      && ui->checkTolerant->isEnabled());
+    ui->txtCommandPreview->setPlainText(buildCommandPreview());
+}
+
 void MainWindow::modeChanged(int index)
 {
     const Mode mode = static_cast<Mode>(index);
 
     const bool needsReference = (mode != ModeScan);
-    ui->labelReference->setEnabled(needsReference);
-    ui->editReferencePath->setEnabled(needsReference);
-    ui->btnBrowseReference->setEnabled(needsReference);
-    ui->checkSonyMode->setEnabled(mode == ModeRepair);
+    const bool isRepair = (mode == ModeRepair);
+    const bool isProfile = (mode == ModeProfile);
+
+    ui->labelRefSource->setVisible(isRepair);
+    ui->comboRefSource->setVisible(isRepair);
+    ui->labelReference->setEnabled(needsReference && !isProfile);
+    ui->editReferencePath->setEnabled(needsReference && !isProfile);
+    ui->btnBrowseReference->setEnabled(needsReference && !isProfile);
+    ui->labelReference->setVisible(!isProfile);
+    ui->editReferencePath->setVisible(!isProfile);
+    ui->btnBrowseReference->setVisible(!isProfile);
+
+    // El motor solo se elige donde hay varias familias que distinguir. Con biblioteca de
+    // perfiles tampoco: '-profile-repair' ya despacha el camino segun la huella.
+    const bool engineMatters = (mode == ModeCarve)
+        || (isRepair && currentRefSource() == RefFile);
+    ui->labelEngine->setVisible(!isProfile);
+    ui->comboEngine->setVisible(!isProfile);
+    ui->labelEngine->setEnabled(engineMatters);
+    ui->comboEngine->setEnabled(engineMatters);
+    ui->labelDetected->setVisible(isRepair);
+
+    ui->checkTolerant->setVisible(!isProfile);
+    ui->checkTolerantDeep->setVisible(!isProfile);
+    ui->checkTolerant->setEnabled(isRepair);
 
     switch (mode) {
     case ModeRepair:
-        ui->labelDamaged->setText("Archivo dañado (RSV o MP4)");
-        ui->btnStart->setText("Iniciar reparación");
+        ui->labelDamaged->setText("Vídeo dañado (.mp4, .mov, .rsv, .ts, .m2ts…)");
+        ui->btnStart->setText("Reparar");
         ui->labelActionDescription->setText(
-            "Repara un archivo dañado usando un clip sano de la misma cámara como referencia. "
-            "Genera el video reparado y un informe del daño.");
+            "Repara un vídeo dañado. El formato se detecta solo; la referencia puede ser un "
+            "clip sano de la misma cámara o una biblioteca de perfiles, que elige por ti.");
         break;
     case ModeScan:
         ui->labelDamaged->setText("Imagen de disco o blob crudo (.bin, .img, .dd…)");
         ui->btnStart->setText("Escanear imagen");
         ui->labelActionDescription->setText(
-            "Escanea cualquier imagen cruda buscando grabaciones Sony supervivientes. "
-            "No necesita referencia; produce el censo <imagen>.clipmap.json.");
+            "Recorre una imagen cruda buscando grabaciones supervivientes de las tres "
+            "familias (Sony, MPEG-TS y MP4 genérico). No necesita referencia.");
         break;
     case ModeCarve:
         ui->labelDamaged->setText("Imagen de disco o blob crudo (.bin, .img, .dd…)");
         ui->btnStart->setText("Rescatar todos los clips");
         ui->labelActionDescription->setText(
-            "Escanea la imagen y reconstruye cada grabación encontrada como un MP4 propio, "
-            "fusionando fragmentos de la misma toma y congelando los huecos.");
+            "Reconstruye cada grabación encontrada como un MP4 propio. Elige antes la familia "
+            "de formato: escanea primero si no sabes cuál hay en la imagen.");
+        break;
+    case ModeProfile:
+        ui->labelDamaged->setText("Vídeo SANO del que sacar el perfil");
+        ui->btnStart->setText("Crear perfil");
+        ui->labelActionDescription->setText(
+            "Crea un perfil reutilizable de esta cámara y modo: un MP4 corto que sirve de "
+            "referencia para reparar otros vídeos suyos. Se comprueba al crearlo y se dice "
+            "si reproduce el resultado del fichero completo.");
         break;
     }
 
+    optionsChanged();
+    detectFormat();
+}
+
+void MainWindow::detectFormat()
+{
+    if (currentMode() != ModeRepair) {
+        ui->labelDetected->clear();
+        return;
+    }
+    const QString path = ui->editDamagedPath->text();
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        ui->labelDetected->clear();
+        return;
+    }
+    if (detectedFor_ == path)
+        return;                       // ya detectado, no repetir
+    if (detect_->state() != QProcess::NotRunning)
+        detect_->kill();
+
+    ui->labelDetected->setText("Detectando el formato…");
+    detectOutput_.clear();
+    detect_->setProgram(buildProgram());
+    detect_->setArguments(QStringList() << "-n" << "-fingerprint" << path);
+    detect_->setProcessChannelMode(QProcess::MergedChannels);
+    detect_->start();
+}
+
+void MainWindow::handleDetectFinished(int, QProcess::ExitStatus)
+{
+    const QString out = QString::fromLocal8Bit(detect_->readAll());
+    detectedFor_ = ui->editDamagedPath->text();
+    detectedEngine_ = EngineAuto;
+
+    QString container, video, audio, modo;
+    for (const QString &raw : out.split('\n')) {
+        // El motor antepone "Info: " a cada linea, asi que hay que quitarlo ANTES de
+        // partir por el ':' del campo — si no, "Info:   video : hevc..." se corta por el
+        // primer dos puntos y el valor que se saca es la propia etiqueta.
+        QString line = raw.trimmed();
+        if (line.startsWith("Info:"))
+            line = line.mid(5).trimmed();
+        const int colon = line.indexOf(':');
+        if (colon < 0)
+            continue;
+        const QString field = line.left(colon).trimmed();
+        const QString value = line.mid(colon + 1).trimmed();
+
+        if (field == "contenedor")       container = value;
+        else if (field == "video")       video = value;
+        else if (field == "audio")       audio = value;
+        else if (field.startsWith("modo")) modo = value;
+    }
+
+    if (container.contains("sony")) detectedEngine_ = EngineSony;
+    else if (container.contains("mpeg-ts")) detectedEngine_ = EngineTs;
+    else if (container.contains("iso-bmff")) detectedEngine_ = EngineGeneric;
+    if (out.contains("'XAVC'")) detectedEngine_ = EngineSony;
+
+    QString label;
+    switch (detectedEngine_) {
+    case EngineSony:    label = "Sony XAVC"; break;
+    case EngineTs:      label = "MPEG-TS / AVCHD"; break;
+    case EngineGeneric: label = "MP4 / MOV genérico"; break;
+    default:            label.clear(); break;
+    }
+
+    if (label.isEmpty()) {
+        // Pasa de verdad y hay que decirlo: en un MP4 'hvc1' los parametros del codec
+        // viven SOLO en el moov, asi que si el moov se perdio el fichero no se puede
+        // identificar por su video. No se adivina: se pide al usuario que elija.
+        ui->labelDetected->setText(
+            "<b>No se pudo identificar el formato</b> (sin índice y sin datos reconocibles). "
+            "Elige el motor a mano.");
+    } else {
+        QStringList bits;
+        bits << QString("<b>Detectado: %1</b>").arg(label);
+        if (!video.isEmpty()) bits << video;
+        if (!audio.isEmpty() && !audio.contains("desconocido")) bits << QString("audio %1").arg(audio);
+        if (!modo.isEmpty()) bits << QString("modo %1").arg(modo);
+        ui->labelDetected->setText(bits.join(" · "));
+    }
     ui->txtCommandPreview->setPlainText(buildCommandPreview());
 }
 
 void MainWindow::browseReference()
 {
+    // Con biblioteca de perfiles lo que se elige es una CARPETA, no un fichero.
+    if (currentMode() == ModeRepair && currentRefSource() == RefLibrary) {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, "Seleccionar la carpeta con los perfiles de cámara",
+            ui->editReferencePath->text());
+        if (!dir.isEmpty())
+            ui->editReferencePath->setText(dir);
+        return;
+    }
+
     const QString path = QFileDialog::getOpenFileName(
         this,
         "Seleccionar archivo de referencia (clip sano de la misma cámara)",
         QString(),
-        "Videos MP4 (*.mp4 *.MP4);;Todos los archivos (*.*)");
+        "Videos (*.mp4 *.MP4 *.mov *.MOV);;Todos los archivos (*.*)");
 
     if (!path.isEmpty())
         ui->editReferencePath->setText(path);
@@ -130,16 +305,24 @@ void MainWindow::browseReference()
 
 void MainWindow::browseDamaged()
 {
-    const QString filter = (currentMode() == ModeRepair)
-        ? "Videos dañados (*.rsv *.RSV *.mp4 *.MP4);;Todos los archivos (*.*)"
-        : "Imágenes de disco (*.bin *.img *.dd *.raw);;Todos los archivos (*.*)";
+    QString filter, title;
+    switch (currentMode()) {
+    case ModeRepair:
+        title = "Seleccionar el vídeo dañado";
+        filter = "Vídeos (*.mp4 *.MP4 *.mov *.MOV *.rsv *.RSV *.ts *.TS *.m2ts *.M2TS *.mts *.MTS)"
+                 ";;Todos los archivos (*.*)";
+        break;
+    case ModeProfile:
+        title = "Seleccionar un vídeo SANO de esa cámara";
+        filter = "Vídeos (*.mp4 *.MP4 *.mov *.MOV);;Todos los archivos (*.*)";
+        break;
+    default:
+        title = "Seleccionar imagen o blob";
+        filter = "Imágenes de disco (*.bin *.img *.dd *.raw);;Todos los archivos (*.*)";
+        break;
+    }
 
-    const QString path = QFileDialog::getOpenFileName(
-        this,
-        (currentMode() == ModeRepair) ? "Seleccionar archivo dañado" : "Seleccionar imagen o blob",
-        QString(),
-        filter);
-
+    const QString path = QFileDialog::getOpenFileName(this, title, QString(), filter);
     if (!path.isEmpty())
         ui->editDamagedPath->setText(path);
 }
@@ -169,21 +352,68 @@ QStringList MainWindow::buildArguments() const
         args << "-vv";
 
     switch (currentMode()) {
-    case ModeRepair:
-        if (ui->checkSonyMode->isChecked())
+    case ModeRepair: {
+        if (currentRefSource() == RefLibrary) {
+            // '-profile-repair' elige el perfil Y el camino de reparacion segun la
+            // huella, asi que aqui no hay nada mas que decidir.
+            if (ui->checkTolerant->isChecked()) {
+                args << "-s";
+                args << (ui->checkTolerantDeep->isChecked() ? "-tolerant-deep" : "-tolerant");
+            }
+            args << "-dst" << ui->editOutputPath->text();
+            args << "-profile-repair";
+            args << ui->editReferencePath->text();   // aqui es la CARPETA de perfiles
+            args << ui->editDamagedPath->text();
+            break;
+        }
+        switch (effectiveEngine()) {
+        case EngineSony:
             args << "-rsv-ben";
+            break;
+        case EngineTs:
+            args << "-ts-repair";
+            break;
+        default:
+            // Camino clasico. '-s' es lo que le permite saltarse las zonas ilegibles, y
+            // sin el la tolerancia apenas tiene material sobre el que trabajar.
+            if (ui->checkTolerant->isChecked()) {
+                args << "-s";
+                args << (ui->checkTolerantDeep->isChecked() ? "-tolerant-deep" : "-tolerant");
+            }
+            break;
+        }
         args << "-dst" << ui->editOutputPath->text();
         args << ui->editReferencePath->text();
         args << ui->editDamagedPath->text();
         break;
+    }
     case ModeScan:
-        args << "-rsv-scan";
+        // El censo no necesita referencia y es barato, asi que se pasan las tres
+        // familias: el usuario no tiene por que saber de antemano que hay en la imagen.
+        // startRepair() encadena las tres llamadas; aqui se muestra la primera.
+        switch (effectiveEngine()) {
+        case EngineTs:      args << "-ts-scan"; break;
+        case EngineGeneric: args << "-mp4-scan"; break;
+        default:            args << "-rsv-scan"; break;
+        }
         args << ui->editDamagedPath->text();
         break;
     case ModeCarve:
-        args << "-rsv-carve";
+        switch (currentEngine()) {
+        case EngineTs:      args << "-ts-carve"; break;
+        case EngineGeneric: args << "-mp4-carve"; break;
+        default:            args << "-rsv-carve"; break;
+        }
+        if (currentEngine() == EngineGeneric && ui->checkTolerant->isChecked()) {
+            args << "-s";
+            args << (ui->checkTolerantDeep->isChecked() ? "-tolerant-deep" : "-tolerant");
+        }
         args << "-dst" << ui->editOutputPath->text();
         args << ui->editReferencePath->text();
+        args << ui->editDamagedPath->text();
+        break;
+    case ModeProfile:
+        args << "-profile-save";
         args << ui->editDamagedPath->text();
         break;
     }
@@ -211,10 +441,17 @@ void MainWindow::setRunningState(bool running)
 {
     ui->btnStart->setEnabled(!running);
     ui->comboMode->setEnabled(!running);
-    ui->btnBrowseReference->setEnabled(!running && currentMode() != ModeScan);
+    ui->btnBrowseReference->setEnabled(!running && currentMode() != ModeScan
+                                       && currentMode() != ModeProfile);
     ui->btnBrowseDamaged->setEnabled(!running);
     ui->btnBrowseOutput->setEnabled(!running);
-    ui->checkSonyMode->setEnabled(!running && currentMode() == ModeRepair);
+    ui->comboEngine->setEnabled(!running && ui->comboEngine->isVisible()
+                                && (currentMode() == ModeCarve
+                                    || (currentMode() == ModeRepair && currentRefSource() == RefFile)));
+    ui->comboRefSource->setEnabled(!running && currentMode() == ModeRepair);
+    ui->checkTolerant->setEnabled(!running && currentMode() != ModeProfile);
+    ui->checkTolerantDeep->setEnabled(!running && ui->checkTolerant->isChecked()
+                                      && currentMode() != ModeProfile);
     ui->checkVerbose->setEnabled(!running);
 
     if (!running)
@@ -238,18 +475,46 @@ void MainWindow::startRepair()
     const QString outputDir = ui->editOutputPath->text().trimmed();
     const Mode mode = currentMode();
 
+    const bool needsRef = (mode == ModeRepair || mode == ModeCarve);
+    const bool needsOut = (mode == ModeRepair || mode == ModeCarve);
+
     if (damaged.isEmpty()) {
         QMessageBox::warning(this, "Datos incompletos", "Debes seleccionar el archivo o imagen de entrada.");
         return;
     }
-    if (mode != ModeScan && reference.isEmpty()) {
+    if (needsRef && reference.isEmpty()) {
         QMessageBox::warning(this, "Datos incompletos",
-                             "Este modo necesita un clip de referencia sano de la misma cámara.");
+                             (mode == ModeRepair && currentRefSource() == RefLibrary)
+                                 ? "Elige la carpeta que contiene los perfiles de cámara."
+                                 : "Este modo necesita un clip de referencia sano de la misma cámara.");
         return;
     }
-    if (mode != ModeScan && outputDir.isEmpty()) {
+    if (needsOut && outputDir.isEmpty()) {
         QMessageBox::warning(this, "Datos incompletos", "Debes seleccionar la carpeta de salida.");
         return;
+    }
+    if (mode == ModeCarve && currentEngine() == EngineAuto) {
+        // Una imagen de disco no tiene "un formato" que detectar: puede contener
+        // grabaciones de cualquier familia. Dejar 'Automático' aquí significaría elegir
+        // Sony a escondidas, así que se pide que lo diga el usuario.
+        QMessageBox::information(this, "Elige la familia de formato",
+            "Para rescatar una imagen completa hay que decir de qué familia son las "
+            "grabaciones (Sony XAVC, MPEG-TS o MP4 genérico).\n\nSi no lo sabes, usa antes "
+            "«Escanear imagen»: recorre las tres y te dice qué hay dentro.");
+        return;
+    }
+    if (mode == ModeRepair && currentEngine() == EngineAuto
+        && detectedEngine_ == EngineAuto && currentRefSource() == RefFile) {
+        // No se pudo identificar el fichero (pasa con un MP4 'hvc1' sin moov: los
+        // parametros del codec vivian ahi). Antes de tirar por el camino generico y que
+        // el resultado sea flojo sin explicacion, se dice y se deja decidir.
+        const auto answer = QMessageBox::question(this, "Formato sin identificar",
+            "No se pudo identificar el formato de este archivo, así que se usará el motor "
+            "genérico.\n\nSi sabes que viene de una Sony (XAVC) o es MPEG-TS, cancela y "
+            "elígelo a mano en «Motor de reparación».\n\n¿Seguir con el genérico?",
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer != QMessageBox::Yes)
+            return;
     }
 
     const QString program = buildProgram();
@@ -259,7 +524,7 @@ void MainWindow::startRepair()
         return;
     }
 
-    if (mode != ModeScan)
+    if (needsOut)
         QDir().mkpath(outputDir);
 
     ui->txtLog->clear();
@@ -269,24 +534,52 @@ void MainWindow::startRepair()
     ui->progressRepair->setRange(0, 0);
     processStart_ = QDateTime::currentDateTime();
 
-    appendLog("Iniciando...");
-    appendLog(QString("Comando: %1").arg(buildCommandPreview()));
+    // El censo con motor 'Automático' recorre la imagen con las TRES familias, una tras
+    // otra: es barato, no necesita referencia, y evita que el usuario tenga que acertar
+    // de antemano qué grabó la cámara que perdió esa tarjeta.
+    pendingRuns_.clear();
+    if (mode == ModeScan && currentEngine() == EngineAuto) {
+        for (const char *flag : {"-rsv-scan", "-ts-scan", "-mp4-scan"}) {
+            QStringList a;
+            a << "-n";
+            if (ui->checkVerbose->isChecked()) a << "-vv";
+            a << flag << damaged;
+            pendingRuns_ << a;
+        }
+        appendLog("Censo con las tres familias: Sony, MPEG-TS y MP4 genérico.");
+    } else {
+        pendingRuns_ << buildArguments();
+    }
 
     process->setProgram(program);
-    process->setArguments(buildArguments());
     process->setWorkingDirectory(outputDir.isEmpty() ? QFileInfo(damaged).absolutePath() : outputDir);
+    setRunningState(true);
+    startNextRun();
+}
+
+void MainWindow::startNextRun()
+{
+    if (pendingRuns_.isEmpty())
+        return;
+
+    const QStringList args = pendingRuns_.takeFirst();
+    QStringList shown;
+    for (const QString &a : args)
+        shown << (a.contains(' ') ? QString("\"%1\"").arg(a) : a);
+    appendLog(QString("Comando: untrunc.exe %1").arg(shown.join(' ')));
+
+    process->setArguments(args);
     process->start();
 
     if (!process->waitForStarted(3000)) {
+        pendingRuns_.clear();
         QMessageBox::critical(this, "No se pudo iniciar el proceso",
                               "La interfaz no pudo lanzar untrunc.exe.");
         ui->labelStatus->setText("Error al iniciar");
         ui->progressRepair->setRange(0, 100);
         ui->progressRepair->setValue(0);
-        return;
+        setRunningState(false);
     }
-
-    setRunningState(true);
 }
 
 void MainWindow::handleProcessOutput()
@@ -311,17 +604,26 @@ void MainWindow::handleProcessOutput()
 
 void MainWindow::handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
+    if (exitStatus != QProcess::NormalExit || exitCode != 0)
+        appendLog(QString("Terminó con código %1.").arg(exitCode));
+
+    // Quedan familias por barrer en el censo: seguir. Que una no encuentre nada es
+    // normal — la imagen solo puede ser de una de ellas.
+    if (!pendingRuns_.isEmpty()) {
+        appendLog("---");
+        startNextRun();
+        return;
+    }
+
     ui->progressRepair->setRange(0, 100);
 
     if (exitStatus == QProcess::NormalExit && exitCode == 0) {
         ui->labelStatus->setText("Completado");
         appendLog("Proceso finalizado correctamente.");
-        loadResults();
     } else {
         ui->labelStatus->setText("Finalizó con errores");
-        appendLog(QString("El proceso terminó con código %1.").arg(exitCode));
     }
-
+    loadResults();
     setRunningState(false);
 }
 

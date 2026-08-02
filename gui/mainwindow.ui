@@ -30,7 +30,7 @@
          <item>
           <widget class="QLabel" name="labelSubtitle">
            <property name="text">
-            <string>Interfaz para reparación de videos Sony RSV con untrunc.exe</string>
+            <string>Rescate de vídeo dañado: Sony XAVC, MPEG-TS/AVCHD y MP4 genérico (iPhone, GoPro, DJI, Canon)</string>
            </property>
           </widget>
          </item>
@@ -88,6 +88,16 @@
              <widget class="QComboBox" name="comboMode"/>
             </item>
             <item>
+             <widget class="QLabel" name="labelRefSource">
+              <property name="text">
+               <string>De dónde sale la referencia</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="comboRefSource"/>
+            </item>
+            <item>
              <widget class="QLabel" name="labelReference">
               <property name="text">
                <string>Archivo de referencia (MP4 sano)</string>
@@ -130,6 +140,16 @@
              </layout>
             </item>
             <item>
+             <widget class="QLabel" name="labelDetected">
+              <property name="text">
+               <string/>
+              </property>
+              <property name="wordWrap">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QLabel" name="labelOutput">
               <property name="text">
                <string>Carpeta de salida</string>
@@ -160,9 +180,26 @@
            </property>
            <layout class="QVBoxLayout" name="verticalLayoutOptions">
             <item>
-             <widget class="QCheckBox" name="checkSonyMode">
+             <widget class="QLabel" name="labelEngine">
               <property name="text">
-               <string>Modo Sony RSV</string>
+               <string>Motor de reparación</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="comboEngine"/>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="checkTolerant">
+              <property name="text">
+               <string>Tolerancia a daño interno (descarta lo roto y congela el hueco)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="checkTolerantDeep">
+              <property name="text">
+               <string>Comprobar cada GOP decodificándolo (más lento)</string>
               </property>
              </widget>
             </item>
