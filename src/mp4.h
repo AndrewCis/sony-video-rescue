@@ -96,6 +96,11 @@ public:
 	// referencia como plantilla de stsd/hvcC. Ver DISENO-v0.2.md Fase 1, paso 1.4.
 	void repairTs(const std::string& filename, off_t range_start = 0, off_t range_end = -1,
 	              const std::string& out_tag = "");
+	// ISO-BMFF generico (v0.2 Fase 2): aplica las capas de tolerancia (validacion por
+	// muestra + POC + descarte hasta el siguiente keyframe + freeze de la linea de
+	// tiempo) a la pista de video ya reconstruida por el camino clasico. Devuelve el
+	// numero de muestras descartadas.
+	int applyVideoTolerance(const std::string& out_report_path = "");
 
 	bool wouldMatch(const WouldMatchCfg& cfg);
 	bool wouldMatch2(const uchar* start);

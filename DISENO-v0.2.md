@@ -140,8 +140,51 @@
 >   PROPIA de la grabacion (sus islas), no "hasta que empiece la siguiente": estirarlo
 >   hace que una absorba fragmentos de otra.
 >
-> **FASE 1 (MPEG-TS) COMPLETA.** Siguiente bloque de v0.2: ISO-BMFF generico
-> (`GenericNalNavigator`, cierra la paridad H.264) y perfiles de camara persistibles.
+> **FASE 1 (MPEG-TS) COMPLETA.**
+>
+> ---
+>
+> **FASE 2 — ISO-BMFF GENERICO: primer incremento hecho (2026-08).**
+> **MEDIR ANTES DE CONSTRUIR cambio el plan.** El diseno asumia que habia que escribir
+> un `GenericNalNavigator` desde cero. Se midio primero, con un banco generico nuevo
+> (`testbed/make-generic-patients.ps1`: los clips remuxeados a MP4 "de camara
+> cualquiera" — HEVC + AAC, sin rtmd ni PCM, la estructura de un iPhone/GoPro/Canon/
+> DJI) y el resultado fue:
+> - **el camino CLASICO de untrunc ya reconstruye bien el MP4 generico**: GP1 (moov
+>   destruido) recupera el **100%** (432 frames + audio); GP3 (truncado) da los 259
+>   frames proporcionales. Lo que se habia medido antes como "camino clasico debil"
+>   era especifico de los ficheros SONY (su PCM `twos` + interleave rtmd lo confunden:
+>   ahi daba 72 frames de 912).
+> - **el hueco real es el dano A MITAD de fichero**: GP2 (4 MB de ceros) se quedaba en
+>   216/432 frames. Con la opcion ya existente `-s` sube a 417/432, **pero** la salida
+>   arrastra frames de basura alrededor del agujero (`PPS changed between slices`,
+>   `Could not find ref with POC`) y la duracion encoge (17.39 s de 18.02 s).
+>
+> Es decir: no habia que reescribir el walker, sino **llevarle las capas de tolerancia**
+> que ya tenia el camino Sony. Eso es `Mp4::applyVideoTolerance()` (flag `-tolerant`,
+> apagado por defecto): valida cada muestra reconstruida con `analyzeHevcSample` /
+> `analyzeAvcSample` + POC, descarta desde la danada hasta el siguiente keyframe sano,
+> reconstruye `sizes_/times_/keyframes_/chunks_` conservando la duracion total
+> (freeze), filtra el `ctts` en paralelo para no romper el orden de los B-frames, y
+> emite un `.report.json`.
+> **VERIFICADO** en GP2: sin la pasada, 417 frames **con errores de decodificacion**;
+> con `-s -tolerant`, 408 frames que **decodifican LIMPIO**, duracion **17.392 s
+> identica** a la de antes de la pasada (linea de tiempo intacta, audio alineado en
+> 17.408 s). En GP1 y GP3 (sin dano interno) no marca **ninguna** muestra: cero falsos
+> positivos. Suite Sony byte-identica (`-tolerant` no altera el camino por defecto).
+>
+> **TRAMPAS que costaron bugs reales (BITACORA 23-25):** (1) el camino clasico deja
+> `times_` VACIO — es `fixTimes()` quien lo puebla desde la referencia, asi que la
+> pasada debe correr DESPUES de `fixTimes()` (antes, el respaldo asumia 25 fps y la
+> duracion salia mal); (2) durante la reparacion los offsets de chunk son RELATIVOS al
+> contenido del mdat, no absolutos como en el camino Sony (donde coinciden porque el
+> mdat se monta con `contentStart()==0`); (3) hay que preservar `already_excluded_` al
+> reconstruir los chunks o, con `-s`, los offsets del fichero final apuntan a bytes
+> equivocados (`Invalid NAL unit size`).
+>
+> PENDIENTE de Fase 2: audio generico (la pasada solo trata la pista de video),
+> validacion por decodificador (hoy solo estructural + POC), y carving de MP4
+> genericos en imagenes. Luego: perfiles de camara persistibles.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

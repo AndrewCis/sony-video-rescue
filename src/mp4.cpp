@@ -2381,9 +2381,17 @@ void Mp4::repair(const string& filename) {
 
 	if (g_muted) unmute();
 
-	for (auto& track : tracks_) track.fixTimes();
-
 	auto filename_fixed = getPathRepaired(filename_ok_, filename);
+
+	// v0.2 Fase 2: capas de tolerancia sobre la pista reconstruida (ISO-BMFF generico).
+	// Va DESPUES de fixTimes() a proposito: el camino clasico deja times_ VACIO y es
+	// fixTimes quien lo puebla con las duraciones de la referencia. Si se corre antes,
+	// la pasada no conoce la duracion real por muestra. Tras filtrar se vuelve a llamar
+	// para recalcular duration_ con las muestras conservadas.
+	for (auto& track : tracks_) track.fixTimes();
+	if (g_tolerant && applyVideoTolerance(filename_fixed + ".report.json") > 0)
+		for (auto& track : tracks_) track.fixTimes();
+
 	saveVideo(filename_fixed);
 }
 

@@ -29,3 +29,4 @@ testbed/ts/carve-out/
 testbed/ts/*.bin
 testbed/ts/*.pcm
 testbed/ts/*.json
+testbed/generic/

@@ -185,6 +185,25 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     intercalan; estirar el rango hace que una absorba fragmentos de otra. Lo que caiga
     dentro y no sea suyo lo rechaza el demuxer por continuidad de PTS/timecode.
 
+### Trampas del camino clásico (ISO-BMFF genérico, v0.2 Fase 2)
+
+23. **El camino clásico deja `times_` VACÍO** — es `fixTimes()` quien lo puebla con
+    las duraciones de la referencia (`orig_times_`, privado). Cualquier pasada que
+    necesite la duración por muestra debe correr **después** de `fixTimes()`, y volver
+    a llamarlo si modifica `times_` (para recalcular `duration_`). Un respaldo del
+    tipo `timescale/25` da 960 donde lo real es 1001 y la duración sale mal.
+
+24. **Durante la reparación los offsets de chunk son RELATIVOS al contenido del
+    mdat**, no absolutos: `saveVideo()` les suma después la base de salida. En el
+    camino Sony coinciden con los absolutos solo porque allí el mdat se monta con
+    `start_ = -8` (⇒ `contentStart() == 0`). Para leer los bytes de una muestra:
+    `current_mdat_->getFragment(chunk.off_, size)`, sin restar `contentStart()`.
+
+25. **Al reconstruir chunks hay que preservar `already_excluded_`.** Con `-s` el
+    camino clásico excluye secuencias del mdat y `applyExcludedToOffs()` remapea los
+    offsets con ese valor; si se pierde, el fichero final apunta a bytes equivocados
+    y el decodificador lanza `Invalid NAL unit size`.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

@@ -803,6 +803,210 @@ bool isPointingAtRtmdHeader(FileRead& file) {
 // For more details see:
 // https://github.com/anthwlock/untrunc/pull/254
 // https://github.com/anthwlock/untrunc/blob/rsv-ben/RSV_FILE_FORMAT.md
+// ---- v0.2 Fase 2: capas de tolerancia para ISO-BMFF generico ----------------
+// El camino clasico de untrunc reconstruye bien la pista de video de un MP4 generico
+// (iPhone/GoPro/Canon/DJI), pero con dano a mitad de fichero deja muestras rotas: los
+// frames que rodean el agujero decodifican basura ("Could not find ref with POC",
+// "PPS changed between slices") y la duracion encoge, desincronizando el audio.
+// Esta pasada aplica DESPUES del walk las mismas capas que ya usa el camino Sony:
+// validar cada muestra, descartar desde la danada hasta el siguiente keyframe sano, y
+// alargar la muestra previa para conservar la linea de tiempo (freeze).
+int Mp4::applyVideoTolerance(const string& out_report_path) {
+	int video_idx = -1;
+	bool is_hevc = true;
+	for (uint i = 0; i < tracks_.size(); i++) {
+		const string& cn = tracks_[i].codec_.name_;
+		if (cn == "hvc1" || cn == "hev1") { video_idx = (int)i; is_hevc = true; break; }
+		if (cn == "avc1") { video_idx = (int)i; is_hevc = false; break; }
+	}
+	if (video_idx < 0) { logg(V, "tolerancia: no hay pista de video reconocida\n"); return 0; }
+
+	Track& vt = tracks_[video_idx];
+	const size_t n = vt.sizes_.size();
+	if (!n || vt.chunks_.empty()) { logg(V, "tolerancia: pista de video vacia\n"); return 0; }
+
+	// parametros del codec para la validacion POC (desde el stsd de la referencia)
+	H265MiniParams h265;
+	const SpsInfo* avc_sps = nullptr;
+	if (is_hevc) {
+		AVCodecParameters* cp = vt.codec_.av_codec_params_;
+		if (cp && cp->extradata && cp->extradata_size > 23)
+			parseHvccParams(cp->extradata, cp->extradata_size, h265);
+	} else if (vt.codec_.avc_config_) {
+		avc_sps = vt.codec_.avc_config_->sps_info_;
+	}
+
+	// aplanar: offset absoluto, tamano, duracion y keyframe de cada muestra
+	// `excluded` guarda el already_excluded_ del chunk de origen: con '-s' el camino
+	// clasico excluye secuencias del mdat y saveVideo remapea los offsets con ese
+	// valor. Si se pierde, los offsets del fichero final apuntan a bytes equivocados
+	// ("Invalid NAL unit size").
+	struct FlatSample { off_t off; int size; int dur; bool key; bool damaged; int64_t excluded; };
+	vector<FlatSample> flat;
+	flat.reserve(n);
+	{
+		vector<bool> is_key(n, false);
+		for (int k : vt.keyframes_) if (k >= 0 && (size_t)k < n) is_key[k] = true;
+		// el camino clasico puede dejar times_ MAS CORTO que sizes_ ("only found decode
+		// times partially"): hay que tomar una duracion de respaldo, no indexar a ciegas
+		int fallback_dur = vt.constant_duration_ > 0 ? vt.constant_duration_
+		                 : (!vt.times_.empty() && vt.times_[0] > 0 ? vt.times_[0]
+		                 : (vt.timescale_ > 0 ? vt.timescale_ / 25 : 1001));
+		size_t si = 0;
+		for (const auto& c : vt.chunks_) {
+			off_t o = c.off_;
+			for (int k = 0; k < c.n_samples_ && si < n; k++, si++) {
+				FlatSample fs;
+				fs.off = o;
+				fs.size = vt.sizes_[si];
+				fs.dur = (vt.constant_duration_ > 0) ? vt.constant_duration_
+				       : (si < vt.times_.size() && vt.times_[si] > 0 ? vt.times_[si] : fallback_dur);
+				fs.key = is_key[si];
+				fs.damaged = false;
+				fs.excluded = c.already_excluded_;
+				flat.push_back(fs);
+				o += fs.size;
+			}
+		}
+		if (flat.size() != n) {
+			logg(W, "tolerancia: la tabla de chunks no cuadra con el numero de muestras (",
+				flat.size(), " vs ", n, "); se omite la pasada\n");
+			return 0;
+		}
+	}
+
+	// Validar cada muestra con las mismas comprobaciones del camino Sony.
+	// OJO: durante la reparacion los offsets de chunk son RELATIVOS al contenido del
+	// mdat (saveVideo les suma despues la base absoluta de salida). En el camino Sony
+	// coinciden con los absolutos porque alli el mdat se monta con contentStart()==0.
+	int suspicious = 0;
+	for (size_t i = 0; i < flat.size(); i++) {
+		auto& fs = flat[i];
+		if (fs.size <= 0 || fs.size > 64 * 1024 * 1024) { fs.damaged = true; suspicious++; continue; }
+		const uchar* buf = nullptr;
+		try {
+			buf = current_mdat_->getFragment(fs.off, fs.size);
+		} catch (...) { buf = nullptr; }
+		if (!buf) { fs.damaged = true; suspicious++; continue; }
+
+		VideoSampleAnalysis a = is_hevc
+			? analyzeHevcSample(buf, to_size_t(fs.size), h265.ok ? &h265 : nullptr)
+			: analyzeAvcSample(buf, to_size_t(fs.size), avc_sps);
+
+		bool bad = false;
+		if (!a.parse_ok) bad = true;
+		else if (a.mixed_vcl_types) bad = true;
+		else if (a.poc_inconsistent) bad = true;
+		else if (a.has_invalid_tail && (uint)fs.size > a.valid_bytes + 16) bad = true;
+		if (bad) { fs.damaged = true; suspicious++; }
+	}
+	if (!suspicious) { logg(I, "tolerancia: ninguna muestra de video sospechosa\n"); return 0; }
+
+	// descartar desde la danada hasta el siguiente keyframe sano
+	vector<bool> keep(flat.size(), true);
+	int dropped = 0;
+	{
+		bool dropping = false;
+		for (size_t i = 0; i < flat.size(); i++) {
+			if (dropping && flat[i].key && !flat[i].damaged) dropping = false;
+			if (flat[i].damaged) dropping = true;
+			if (dropping || flat[i].damaged) { keep[i] = false; dropped++; }
+		}
+	}
+	if (!dropped) return 0;
+
+	// reconstruir las tablas conservando la linea de tiempo: la duracion de las
+	// muestras descartadas se suma a la ultima conservada (freeze)
+	vector<int> new_sizes, new_times, new_keys;
+	vector<Track::Chunk> new_chunks;
+	int64_t carry = 0, frozen = 0;
+	for (size_t i = 0; i < flat.size(); i++) {
+		if (!keep[i]) { carry += flat[i].dur; continue; }
+		if (carry > 0 && !new_times.empty()) {
+			int64_t d = (int64_t)new_times.back() + carry;
+			new_times.back() = (int)min<int64_t>(d, numeric_limits<int>::max());
+			frozen += carry;
+			carry = 0;
+		} else if (carry > 0) {
+			carry = 0;   // hueco antes del primer frame valido: el video empieza mas tarde
+		}
+		if (flat[i].key) new_keys.push_back((int)new_sizes.size());
+		new_sizes.push_back(flat[i].size);
+		new_times.push_back(flat[i].dur);
+		Track::Chunk c;
+		c.off_ = flat[i].off;
+		c.size_ = flat[i].size;
+		c.n_samples_ = 1;
+		c.already_excluded_ = flat[i].excluded;   // imprescindible con '-s'
+		new_chunks.push_back(c);
+	}
+	if (carry > 0 && !new_times.empty()) {
+		int64_t d = (int64_t)new_times.back() + carry;
+		new_times.back() = (int)min<int64_t>(d, numeric_limits<int>::max());
+		frozen += carry;
+	}
+	if (new_sizes.empty()) { logg(W, "tolerancia: no quedaria ninguna muestra; se omite\n"); return 0; }
+
+	// Garantia explicita de la linea de tiempo: la suma de duraciones NO debe cambiar.
+	// Se comprueba en vez de darla por hecha, porque las duraciones de partida pueden
+	// no ser uniformes y cualquier residuo saldria como desincronizacion A/V al final.
+	{
+		int64_t total_before = 0, total_after = 0;
+		for (const auto& fs : flat) total_before += fs.dur;
+		for (int t : new_times) total_after += t;
+		int64_t diff = total_before - total_after;
+		if (diff > 0 && !new_times.empty()) {
+			int64_t d = (int64_t)new_times.back() + diff;
+			new_times.back() = (int)min<int64_t>(d, numeric_limits<int>::max());
+			frozen += diff;
+			logg(V, "tolerancia: ajuste final de ", diff, " ticks para cuadrar la duracion\n");
+		}
+	}
+
+	// las composiciones (ctts) deben filtrarse igual o el orden de los B-frames se rompe
+	if (vt.orig_comp_offs_.size() >= flat.size()) {
+		vector<int> fc;
+		fc.reserve(new_sizes.size());
+		for (size_t i = 0; i < flat.size(); i++) if (keep[i]) fc.push_back(vt.orig_comp_offs_[i]);
+		vt.forced_comp_offs_ = fc;
+	} else if (!vt.forced_comp_offs_.empty() && vt.forced_comp_offs_.size() >= flat.size()) {
+		vector<int> fc;
+		fc.reserve(new_sizes.size());
+		for (size_t i = 0; i < flat.size(); i++) if (keep[i]) fc.push_back(vt.forced_comp_offs_[i]);
+		vt.forced_comp_offs_ = fc;
+	} else if (!vt.orig_comp_offs_.empty()) {
+		logg(W, "tolerancia: no se pudo alinear el ctts con las muestras; el orden de los "
+			"B-frames podria verse afectado\n");
+	}
+
+	vt.constant_duration_ = -1;            // duraciones por muestra (ver BITACORA 1)
+	vt.sizes_ = new_sizes;
+	vt.times_ = new_times;
+	vt.keyframes_ = new_keys;
+	vt.chunks_ = new_chunks;
+	vt.num_samples_ = new_sizes.size();
+
+	const double frozen_s = vt.timescale_ > 0 ? (double)frozen / vt.timescale_ : 0;
+	logg(I, "tolerancia: ", suspicious, " muestra(s) sospechosa(s) -> ", dropped,
+		" descartada(s) hasta el siguiente keyframe sano; ", frozen_s,
+		" s congelados para conservar la linea de tiempo\n");
+
+	if (!out_report_path.empty()) {
+		ofstream rep(out_report_path.c_str(), ios::binary);
+		if (rep) {
+			rep << "{\n  \"tool\": \"untrunc tolerance pass (ISO-BMFF generico)\",\n";
+			rep << "  \"codec\": \"" << (is_hevc ? "hevc" : "h264") << "\",\n";
+			rep << "  \"samples_in\": " << flat.size() << ",\n";
+			rep << "  \"samples_suspicious\": " << suspicious << ",\n";
+			rep << "  \"samples_dropped\": " << dropped << ",\n";
+			rep << "  \"samples_out\": " << new_sizes.size() << ",\n";
+			rep << "  \"frozen_seconds\": " << frozen_s << "\n}\n";
+			logg(I, "informe de tolerancia: ", out_report_path, "\n");
+		}
+	}
+	return dropped;
+}
+
 void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_end, const string& out_tag) {
 	logg(I, "using RSV Ben recovery mode\n");
 	if (range_start < 0) range_start = 0;

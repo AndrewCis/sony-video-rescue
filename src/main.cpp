@@ -65,6 +65,7 @@ void usage() {
 	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
 	     << "-rsv-carve - scan a raw image and reconstruct every clip found: untrunc -rsv-carve <ok.mp4> <image>\n"
 	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
+	     << "-tolerant - generic ISO-BMFF: drop damaged samples and freeze the timeline (v0.2, use with '-s')\n"
 	     << "-ts-probe - probe an MPEG-TS/M2TS file: detect packet grid + PAT/PMT (v0.2 groundwork)\n"
 	     << "-ts-demux - demux the video PID of an MPEG-TS to a contiguous ES + sample index (v0.2)\n"
 	     << "-ts-repair <ok.mp4> <file.ts> - rebuild a playable MP4 from an MPEG-TS (video+AAC audio)\n"
@@ -189,6 +190,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "ts-probe") ts_probe = true;
 			else if (a == "ts-demux") ts_demux = true;
 			else if (a == "ts-repair") ts_repair = true;
+			else if (a == "tolerant") g_tolerant = true;
 			else if (a == "ts-scan") ts_scan = true;
 			else if (a == "ts-carve") ts_carve = true;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
