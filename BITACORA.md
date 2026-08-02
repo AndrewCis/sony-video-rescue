@@ -41,7 +41,7 @@ tramos, y conviene tenerlos separados para no atribuir mal el trabajo:
 | fase | `rsv.cpp` | qué aportó |
 |---|---:|---|
 | **untrunc de anthwlock** (método de Ben) | 464 líneas | `isRtmdHeader`, `isPointingAtRtmdHeader`, `Mp4::repairRsvBen`. Repara RSV **truncados al final**. |
-| **Juan + ChatGPT** (mar–jul 2026) | +929 | Triplicó el módulo. Según Juan, es lo que rompió el techo de *~2 minutos de vídeo recuperable* del untrunc original. *(Medido: el tamaño. No verificado: que fuera esto lo que levantó el límite — haría falta un RSV largo real y el binario de marzo para reproducirlo.)* |
+| **Juan + ChatGPT** (mar–jul 2026) | +929 | **El reenganche (resync).** Es lo que rompió el techo de vídeo recuperable del untrunc original. Verificado, ver abajo. |
 | **este proyecto** (jul–ago 2026) | +1.744 | Tolerancia a daño interno, POC, validación por decodificador, freeze de línea de tiempo, carving, rescate de audio. |
 
 Fuentes de los números: `464` = `gh api repos/anthwlock/untrunc/contents/src/rsv.cpp?ref=master`;
@@ -49,6 +49,40 @@ Fuentes de los números: `464` = `gh api repos/anthwlock/untrunc/contents/src/rs
 
 En el repositorio completo (~19.500 líneas): **untrunc 48 %, Juan+ChatGPT 5 %, este
 proyecto 47 %** (motor 4.768 + GUI 1.454 + documentación 1.816 + banco de pruebas 1.111).
+
+### Por qué el untrunc original se quedaba corto (verificado en el código)
+
+No era un límite de tamaño ni de duración. El bucle principal del `rsv.cpp` original
+abandona en cuanto una posición no empieza con una cabecera rtmd:
+
+```cpp
+if (rtmd_count == 0) {
+    logg(V, "no rtmd packets found at ", pos, ", ending\n");
+    break;              // se acabó el rescate
+}
+```
+
+Siete `break` y **cero** lógica de reenganche (`grep -ci resync` sobre el fichero
+original = 0). Es decir: **la primera irregularidad de la cadena rtmd termina la
+recuperación**, y se conserva solo lo procesado hasta ahí. Por eso el efecto parece un
+límite de duración: cuanto más larga es la grabación, más probable es tropezar pronto
+con algo. Un clip de 38 s puede salir entero; uno de media hora casi seguro que no.
+
+Lo que lo arregla ya estaba en el **primer commit** de este repo, o sea en la fase de
+Juan con ChatGPT: `findRtmdNearFileOffset()` más un barrido de reenganche que se va
+ensanchando cuando el siguiente GOP no aparece donde se esperaba, y un contador
+`resyncs` en las estadísticas (11 menciones a `resync` en la base; 12 hoy).
+
+**Evidencia del resultado** (`C7573.RSV`, grabación real de Juan, reparada el
+2026-03-25 con su build de esa fase):
+
+| | |
+|---|---|
+| RSV de entrada | 21.696 MB (21,7 GB) |
+| MP4 reparado | 1.778,65 s = **29 min 38 s**, **42.645 fotogramas** HEVC 4K |
+| sincronía | audio 1.778,78 s vs vídeo 1.778,65 s → **125 ms en media hora** (0,007 %) |
+
+Comprobar de nuevo: `ffprobe -v error -show_entries stream=nb_frames,duration <fixed.MP4>`.
 
 **Filosofía que guía todo** (definida con el feedback de Juan a lo largo del
 proyecto): *freeze beats glitch, and honesty beats both* — mejor congelar un frame

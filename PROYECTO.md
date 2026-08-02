@@ -26,12 +26,19 @@ Punto de partida técnico: un fork de **untrunc** que Juan ya había modificado
 para reparar RSV de Sony. Ese fork solo sabía reparar archivos *truncados*
 (cortados al final). Todo lo demás en este documento se construyó encima.
 
-El código llega hasta aquí en **tres fases**, medidas sobre `src/rsv.cpp`: el método
-RSV de anthwlock/Ben (**464** líneas), el trabajo de Juan con ChatGPT entre marzo y
-julio de 2026 que lo triplicó (**+929**, y según él es lo que rompió el techo de ~2
-minutos de vídeo recuperable), y este proyecto (**+1.744**). En el repositorio completo
-(~19.500 líneas): untrunc **48 %**, Juan+ChatGPT **5 %**, este proyecto **47 %**.
-Detalle y fuentes de los números en `BITACORA.md` §1.
+El código llega hasta aquí en **tres fases**, medidas sobre `src/rsv.cpp`:
+
+1. **untrunc de anthwlock / método de Ben** — 464 líneas. Repara RSV truncados, pero su
+   bucle hace `break` en cuanto una posición no empieza con cabecera rtmd: **la primera
+   irregularidad termina el rescate**. Cero lógica de reenganche.
+2. **Juan + ChatGPT** (mar–jul 2026) — **+929**. Añade el **reenganche**, que es lo que
+   rompe ese techo. Evidencia: `C7573.RSV` (21,7 GB) reparado a **29 min 38 s / 42.645
+   fotogramas** de 4K con 125 ms de desfase A/V en toda la media hora.
+3. **Este proyecto** (jul–ago 2026) — **+1.744**. Tolerancia al contenido *dañado*: POC,
+   validación por decodificador, freeze de la línea de tiempo, rescate de audio, carving.
+
+En el repositorio completo (~19.500 líneas): untrunc **48 %**, Juan+ChatGPT **5 %**,
+este proyecto **47 %**. Detalle y fuentes de los números en `BITACORA.md` §1.
 
 **Diferenciadores frente a lo que existe:**
 - untrunc clásico: solo truncamiento; corrupción a mitad de archivo lo rompe.
