@@ -127,9 +127,31 @@ MainWindow::RefSource MainWindow::currentRefSource() const
 
 void MainWindow::optionsChanged()
 {
-    // la comprobacion profunda no tiene sentido sin la tolerancia activada
-    ui->checkTolerantDeep->setEnabled(ui->checkTolerant->isChecked()
-                                      && ui->checkTolerant->isEnabled());
+    // La tolerancia SOLO existe en el camino generico (ISO-BMFF): los caminos Sony y
+    // MPEG-TS traen sus propias capas y estos flags no les llegan. Dejar la casilla
+    // marcada y activa ahi seria mentirle al usuario, asi que se apaga y se dice por que.
+    const Mode mode = currentMode();
+    bool applies = false;
+    QString why;
+    if (mode == ModeRepair) {
+        if (currentRefSource() == RefLibrary) {
+            applies = true;   // '-profile-repair' despacha, y aplica si toca el generico
+        } else if (effectiveEngine() == EngineGeneric) {
+            applies = true;
+        } else {
+            why = (effectiveEngine() == EngineSony)
+                ? " — el camino Sony trae la suya propia"
+                : " — el camino MPEG-TS trae la suya propia";
+        }
+    } else if (mode == ModeCarve) {
+        applies = (currentEngine() == EngineGeneric);
+        if (!applies) why = " — solo para MP4/MOV genérico";
+    }
+
+    ui->checkTolerant->setEnabled(applies);
+    ui->checkTolerant->setText("Tolerancia a daño interno (descarta lo roto y congela el hueco)" + why);
+    ui->checkTolerantDeep->setEnabled(applies && ui->checkTolerant->isChecked());
+
     ui->txtCommandPreview->setPlainText(buildCommandPreview());
 }
 
@@ -162,7 +184,8 @@ void MainWindow::modeChanged(int index)
 
     ui->checkTolerant->setVisible(!isProfile);
     ui->checkTolerantDeep->setVisible(!isProfile);
-    ui->checkTolerant->setEnabled(isRepair);
+    // el estado activado/desactivado lo decide optionsChanged(), que sabe si el motor
+    // efectivo es el generico (el unico donde la tolerancia existe)
 
     switch (mode) {
     case ModeRepair:
@@ -278,7 +301,8 @@ void MainWindow::handleDetectFinished(int, QProcess::ExitStatus)
         if (!modo.isEmpty()) bits << QString("modo %1").arg(modo);
         ui->labelDetected->setText(bits.join(" · "));
     }
-    ui->txtCommandPreview->setPlainText(buildCommandPreview());
+    // saber ya el formato cambia si la tolerancia aplica o no
+    optionsChanged();
 }
 
 void MainWindow::browseReference()
@@ -449,10 +473,13 @@ void MainWindow::setRunningState(bool running)
                                 && (currentMode() == ModeCarve
                                     || (currentMode() == ModeRepair && currentRefSource() == RefFile)));
     ui->comboRefSource->setEnabled(!running && currentMode() == ModeRepair);
-    ui->checkTolerant->setEnabled(!running && currentMode() != ModeProfile);
-    ui->checkTolerantDeep->setEnabled(!running && ui->checkTolerant->isChecked()
-                                      && currentMode() != ModeProfile);
     ui->checkVerbose->setEnabled(!running);
+    if (running) {
+        ui->checkTolerant->setEnabled(false);
+        ui->checkTolerantDeep->setEnabled(false);
+    } else {
+        optionsChanged();   // devuelve a las casillas el estado que les toca por motor
+    }
 
     if (!running)
         ui->progressRepair->setValue(100);
