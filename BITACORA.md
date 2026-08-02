@@ -31,9 +31,24 @@ irrecuperables** (ceros físicos, no degradación).
 
 De ahí nació el objetivo real: una **herramienta de rescate de video** que trabaje
 con la información que *sí* sobrevive — archivos parcialmente sobrescritos,
-fragmentos, imágenes de disco crudas. Punto de partida: un fork de **untrunc**
-(anthwlock) que Juan ya había modificado con un modo `-rsv-ben` para reparar RSV de
-Sony (solo archivos *truncados* al final).
+fragmentos, imágenes de disco crudas.
+
+### Las tres fases del código, medidas
+
+El punto de partida no era untrunc a secas. `src/rsv.cpp` llega hasta aquí en tres
+tramos, y conviene tenerlos separados para no atribuir mal el trabajo:
+
+| fase | `rsv.cpp` | qué aportó |
+|---|---:|---|
+| **untrunc de anthwlock** (método de Ben) | 464 líneas | `isRtmdHeader`, `isPointingAtRtmdHeader`, `Mp4::repairRsvBen`. Repara RSV **truncados al final**. |
+| **Juan + ChatGPT** (mar–jul 2026) | +929 | Triplicó el módulo. Según Juan, es lo que rompió el techo de *~2 minutos de vídeo recuperable* del untrunc original. *(Medido: el tamaño. No verificado: que fuera esto lo que levantó el límite — haría falta un RSV largo real y el binario de marzo para reproducirlo.)* |
+| **este proyecto** (jul–ago 2026) | +1.744 | Tolerancia a daño interno, POC, validación por decodificador, freeze de línea de tiempo, carving, rescate de audio. |
+
+Fuentes de los números: `464` = `gh api repos/anthwlock/untrunc/contents/src/rsv.cpp?ref=master`;
+`1.393` = `git show <primer-commit>:src/rsv.cpp | wc -l`; `3.137` = estado actual.
+
+En el repositorio completo (~19.500 líneas): **untrunc 48 %, Juan+ChatGPT 5 %, este
+proyecto 47 %** (motor 4.768 + GUI 1.454 + documentación 1.816 + banco de pruebas 1.111).
 
 **Filosofía que guía todo** (definida con el feedback de Juan a lo largo del
 proyecto): *freeze beats glitch, and honesty beats both* — mejor congelar un frame

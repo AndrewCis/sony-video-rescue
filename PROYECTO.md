@@ -26,6 +26,13 @@ Punto de partida técnico: un fork de **untrunc** que Juan ya había modificado
 para reparar RSV de Sony. Ese fork solo sabía reparar archivos *truncados*
 (cortados al final). Todo lo demás en este documento se construyó encima.
 
+El código llega hasta aquí en **tres fases**, medidas sobre `src/rsv.cpp`: el método
+RSV de anthwlock/Ben (**464** líneas), el trabajo de Juan con ChatGPT entre marzo y
+julio de 2026 que lo triplicó (**+929**, y según él es lo que rompió el techo de ~2
+minutos de vídeo recuperable), y este proyecto (**+1.744**). En el repositorio completo
+(~19.500 líneas): untrunc **48 %**, Juan+ChatGPT **5 %**, este proyecto **47 %**.
+Detalle y fuentes de los números en `BITACORA.md` §1.
+
 **Diferenciadores frente a lo que existe:**
 - untrunc clásico: solo truncamiento; corrupción a mitad de archivo lo rompe.
 - Herramientas comerciales (Stellar, Repairit…): opacas, caras, sin decir qué se perdió.
