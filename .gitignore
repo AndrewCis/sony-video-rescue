@@ -29,4 +29,8 @@ testbed/ts/carve-out/
 testbed/ts/*.bin
 testbed/ts/*.pcm
 testbed/ts/*.json
-testbed/generic/
+# El banco generico se REGENERA con sus scripts: fuera los medios, dentro los scripts.
+# Hay que excluir el CONTENIDO con /* y no la carpeta: git no puede re-incluir un
+# fichero si su directorio padre esta excluido.
+testbed/generic/*
+!testbed/generic/*.ps1

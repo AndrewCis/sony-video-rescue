@@ -61,6 +61,7 @@ bool g_skip_nal_filler_data = false;
 bool g_rsv_ben_mode = false;
 bool g_rsv_no_fill = false;
 bool g_tolerant = false;
+bool g_tolerant_deep = false;
 bool g_off_as_hex = true;
 bool g_fast_assert = false;
 bool g_no_ctts = false;

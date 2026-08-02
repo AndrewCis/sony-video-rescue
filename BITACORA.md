@@ -204,6 +204,75 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     offsets con ese valor; si se pierde, el fichero final apunta a bytes equivocados
     y el decodificador lanza `Invalid NAL unit size`.
 
+26. **`already_excluded_` se RESTA al final, no se suma.** Matiz de la 24/25 que costó
+    un bug: durante la reparación `chunk.off_` **ya es** la posición en la fuente (por
+    eso `getFragment(off_, size)` lee bien). La conversión a coordenadas del mdat de
+    salida ocurre una sola vez, en `saveChunkOffsets()`: `c.off_ -= c.already_excluded_`
+    (`track.cpp:882`). Al calcular la cobertura de bytes yo sumaba `already_excluded_`
+    "para volver a la fuente" y el salto se contaba **dos veces**: 8.325.096 bytes de
+    hueco donde solo había 4.162.548. Señal de alarma útil: el número medido era
+    exactamente el doble del `skipped=` que imprime `chkOffset`.
+
+27. **El objetivo del makefile es `untrunc-60`, SIN `.exe`.** El makefile elige la
+    versión de FFmpeg con `$(firstword $(MAKECMDGOALS))`; `make untrunc-60.exe` no casa
+    con ninguna rama, deja `FF_VER=shared` y responde **"Nothing to be done"** sin
+    compilar. El `.exe` viejo sigue en su sitio, así que las pruebas posteriores miden
+    el binario anterior y parecen decir que el código nuevo "no hace nada". Pasó justo
+    eso: dos "compilaciones" seguidas que nunca ocurrieron. Usar `build.ps1`.
+
+28. **gcc de mingw resuelve el temporal con la API de Windows.** Lanzado desde un shell
+    POSIX, `TMP`/`TEMP` llegan como rutas tipo `/tmp`, Windows no las entiende y cae a
+    `C:\WINDOWS`, que no es escribible: *"Cannot create temporary file in C:\WINDOWS\:
+    Permission denied"*. También tumba el `./configure` de FFmpeg con *"C compiler test
+    failed"*, lo que despista mucho porque parece un problema de FFmpeg y no del
+    temporal. `build.ps1` fija `TMP`/`TEMP` a una ruta Windows real. Además crea el
+    marcador `ffmpeg-6.0/config.asm` (no existe porque se configuró con
+    `--disable-x86asm`, pero el makefile lo pide como prerequisito de orden y sin él
+    relanza el `configure` entero).
+
+29. **El harness usa `untrunc.exe` por defecto, que es el build `shared` y está viejo.**
+    `run-harness.ps1` trae `-Exe C:\work\untrunc-master\untrunc.exe` como valor por
+    defecto; correrlo sin argumentos NO prueba el código recién compilado. Siempre:
+    `run-harness.ps1 -Exe C:\work\untrunc-master\untrunc-60.exe`. (Pista para detectarlo:
+    el binario viejo recupera MÁS frames — 837/755/877/866/446 — porque es de antes de
+    las capas de tolerancia, que descartan a propósito lo que decodifica a basura.)
+
+30. **Un GOP sin keyframe de arranque no se puede validar con el decodificador.** Si la
+    lista de GOPs empieza en una muestra que no es keyframe (porque el primer keyframe
+    no está en el índice 0), decodificarlo suelto falla siempre: eso es un falso
+    positivo, no daño. Hay que saltárselo explícitamente.
+
+31. **Las cabeceras de box NO están alineadas a sector.** Al buscar ficheros dentro de
+    una imagen es tentador barrer cada 512 bytes (los ficheros empiezan en un cluster).
+    Funciona para el `ftyp`, que está en el byte 0 del fichero — y **falla del todo**
+    para el `mdat`, que está a mitad de camino (en el banco, offset 3.159.184, no
+    alineado). El primer intento encontró 0 balizas `mdat` por esto. Solución: barrer
+    byte a byte con un discriminador de un byte (el tipo de box empieza en +4, así que
+    solo las posiciones cuyo byte +4 sea `'f'` o `'m'` se comparan enteras) — 2 s para
+    470 MB.
+
+32. **Al resincronizar un carver, una regla estructural evita que un clip se trague al
+    siguiente.** Puentear la cabecera destruida saltando a la siguiente baliza es
+    correcto, pero sin límite el recorrido salta al `mdat` del fichero de al lado y
+    produce un candidato de 219 MB donde había dos de 108. La regla que lo corta:
+    **una vez consumido el `mdat`, lo único que puede seguir legítimamente es un `moov`
+    final**.
+
+33. **Estado estático + varios ficheros en el mismo proceso = informes contaminados.**
+    Las estadísticas de las pasadas de tolerancia viven en un estado de fichero
+    (`g_tol_stats`). `-mp4-carve` repara varios clips en una sola ejecución, así que el
+    segundo heredaba las cifras del primero: los informes de los clips 2 y 3 declaraban
+    un agujero de 4.162.548 bytes que no tenían, y la validación por decodificador
+    miraba GOPs junto a huecos fantasma. Hay que llamar a `resetToleranceStats()` al
+    empezar cada reparación. Se detectó comparando el JSON con lo que decía la consola
+    ("ninguna muestra sospechosa") — **las dos salidas no coincidían**.
+
+34. **"Tiene moov" no significa "está sano".** Al hacer carving es tentador dejar
+    intactos los clips cuyo índice sobrevivió. Medido: un clip con el `moov` perfecto y
+    4 MB de ceros en los datos salía con 407 frames y errores de AAC. Si el usuario pidió
+    `-tolerant`, hay que pasar **todos** los clips por la reconstrucción; y si no, decir
+    explícitamente que el fichero se deja **sin verificar**.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

@@ -811,6 +811,301 @@ bool isPointingAtRtmdHeader(FileRead& file) {
 // Esta pasada aplica DESPUES del walk las mismas capas que ya usa el camino Sony:
 // validar cada muestra, descartar desde la danada hasta el siguiente keyframe sano, y
 // alargar la muestra previa para conservar la linea de tiempo (freeze).
+
+// Estadisticas compartidas por las dos pasadas de tolerancia; el informe JSON se
+// escribe al final con writeToleranceReport() para que tambien salga cuando solo
+// hubo huecos (sin ninguna muestra sospechosa).
+namespace {
+struct ToleranceStats {
+	bool ran = false;
+	string codec;
+	size_t samples_in = 0, samples_out = 0;
+	int suspicious = 0, dropped = 0;
+	double frozen_s = 0;
+	int holes = 0;
+	int64_t hole_bytes = 0;
+	double holes_s = 0;
+	vector<string> hole_notes;
+	// rangos [inicio, fin) de los bytes ilegibles, en coordenadas de la fuente: los usa
+	// la validacion por decodificador para saber que GOPs merece la pena decodificar
+	vector<pair<int64_t, int64_t>> hole_ranges;
+	int decoder_checked_gops = 0, decoder_bad_gops = 0;
+};
+ToleranceStats g_tol_stats;
+}
+
+// Imprescindible con '-mp4-carve': ahi se reparan VARIOS ficheros en el mismo proceso y
+// sin esto el segundo hereda las cifras del primero. Se detecto en el banco: los
+// informes de los clips 2 y 3 declaraban el agujero de 4.162.548 bytes del clip 1, que
+// no tenian, y la validacion por decodificador miraba GOPs junto a huecos fantasma.
+void Mp4::resetToleranceStats() {
+	g_tol_stats = ToleranceStats();
+}
+
+// Restauracion de huecos en la linea de tiempo.
+//
+// Cuando una zona del mdat es ilegible el camino clasico simplemente no encuentra
+// muestras ahi: las siguientes se pegan a las anteriores y el tiempo destruido
+// DESAPARECE del clip. Cada pista pierde una cantidad ligeramente distinta (en el
+// banco generico: video -0.626 s, audio -0.640 s), asi que la desincronizacion se
+// acumula hueco a hueco.
+//
+// Aqui el hueco se detecta por COBERTURA DE BYTES -- que rango del mdat de origen no
+// reclamo ninguna pista -- y su duracion se estima con el ritmo local de consumo del
+// fichero (bytes por tick medidos justo antes del hueco, con el entrelazado incluido).
+// La MISMA estimacion se congela en todas las pistas: aunque sea aproximada, el error
+// es comun a todas y no rompe el sync, solo mueve la duracion total.
+//
+// Se ejecuta ANTES de applyVideoTolerance para no contar dos veces: aqui se mide lo
+// que el walk nunca encontro, alli lo que encontro pero esta roto.
+int Mp4::restoreTimelineHoles() {
+	// Bytes minimos para considerar un hueco. Una pista entera no recuperada (tmcd,
+	// rtmd...) dejaria muchos huecos pequenos repartidos por el entrelazado; el dano
+	// real es una region contigua grande. El umbral alto evita ese falso positivo.
+	const int64_t kMinHoleBytes = 256 * 1024;
+	const double  kMinHoleSeconds = 0.10;
+
+	// pista de referencia = la que marca el reloj (video si la hay, si no la mayor)
+	int ref_idx = -1;
+	for (uint i = 0; i < tracks_.size(); i++)
+		if (tracks_[i].handler_type_ == "vide") { ref_idx = (int)i; break; }
+	if (ref_idx < 0) {
+		int64_t best = 0;
+		for (uint i = 0; i < tracks_.size(); i++)
+			if (tracks_[i].getNumSamples() > best) { best = tracks_[i].getNumSamples(); ref_idx = (int)i; }
+	}
+	if (ref_idx < 0 || tracks_[ref_idx].timescale_ <= 0) {
+		logg(V, "huecos: no hay pista de referencia con timescale valido\n");
+		return 0;
+	}
+	logg(V, "huecos: pista de referencia '", tracks_[ref_idx].codec_.name_, "' (",
+		tracks_[ref_idx].getNumSamples(), " muestras, timescale ", tracks_[ref_idx].timescale_, ")\n");
+
+	// --- 1. cobertura del mdat en coordenadas de la FUENTE --------------------
+	// Durante la reparacion off_ YA ES la posicion en la FUENTE (por eso
+	// applyVideoTolerance puede leer con current_mdat_->getFragment(off_, size)).
+	// already_excluded_ se aplica al final y RESTANDO: saveChunkOffsets hace
+	// `c.off_ -= c.already_excluded_` para pasar al mdat de salida (track.cpp:882).
+	// Sumarlo aqui contaria el salto dos veces: en el banco generico daba 8.325.096
+	// bytes de hueco en vez de los 4.162.548 reales.
+	struct Span { int64_t beg, end; };
+	vector<Span> cover;
+	struct RefSample { int64_t off; int64_t size; int dur; };
+	vector<RefSample> ref_samples;
+
+	for (uint ti = 0; ti < tracks_.size(); ti++) {
+		Track& t = tracks_[ti];
+		const int64_t ns = t.getNumSamples();
+		if (ns <= 0 || t.chunks_.empty()) continue;
+		if (t.sizes_.empty() && t.constant_size_ <= 0) {
+			// pista por chunks sin tamano de muestra utilizable: sus bytes no se pueden
+			// situar y apareceria un hueco falso donde en realidad hay datos.
+			logg(V, "huecos: '", t.codec_.name_, "' no expone tamanos de muestra; se omite la pasada\n");
+			return 0;
+		}
+		int fallback_dur = t.constant_duration_ > 0 ? t.constant_duration_
+		                 : (!t.times_.empty() && t.times_[0] > 0 ? t.times_[0] : 0);
+		int64_t si = 0;
+		for (const auto& c : t.chunks_) {
+			int64_t o = (int64_t)c.off_;
+			for (int k = 0; k < c.n_samples_ && si < ns; k++, si++) {
+				int64_t sz = t.constant_size_ ? t.constant_size_
+				           : ((size_t)si < t.sizes_.size() ? t.sizes_[si] : 0);
+				if (sz <= 0) continue;
+				cover.push_back({o, o + sz});
+				if ((int)ti == ref_idx) {
+					int d = t.constant_duration_ > 0 ? t.constant_duration_
+					      : ((size_t)si < t.times_.size() && t.times_[si] > 0 ? t.times_[si] : fallback_dur);
+					ref_samples.push_back({o, sz, d});
+				}
+				o += sz;
+			}
+		}
+	}
+	if (cover.size() < 8 || ref_samples.size() < 8) {
+		logg(V, "huecos: cobertura insuficiente (", cover.size(), " tramos, ",
+			ref_samples.size(), " muestras de referencia)\n");
+		return 0;
+	}
+
+	sort(cover.begin(), cover.end(), [](const Span& a, const Span& b) { return a.beg < b.beg; });
+	sort(ref_samples.begin(), ref_samples.end(),
+	     [](const RefSample& a, const RefSample& b) { return a.off < b.off; });
+
+	// --- 2. huecos interiores -------------------------------------------------
+	struct Hole { int64_t beg, bytes; int64_t ticks; };
+	vector<Hole> holes;
+	int64_t cur_end = cover[0].end, biggest_gap = 0;
+	for (size_t i = 1; i < cover.size(); i++) {
+		if (cover[i].beg > cur_end) {
+			int64_t gap = cover[i].beg - cur_end;
+			biggest_gap = max(biggest_gap, gap);
+			if (gap >= kMinHoleBytes) holes.push_back({cur_end, gap, 0});
+		}
+		cur_end = max(cur_end, cover[i].end);
+	}
+	logg(V, "huecos: cobertura ", cover[0].beg, "..", cur_end, " en ", cover.size(),
+		" tramos; hueco mayor ", biggest_gap, " bytes\n");
+	if (holes.empty()) return 0;
+
+	// --- 3. ritmo local de consumo del fichero (bytes por tick de la referencia) -
+	// Se mide sobre la pista de referencia PERO usando offsets del fichero, asi que
+	// incluye los bytes entrelazados de las demas pistas: es el ritmo real al que el
+	// mdat avanza en el tiempo, que es justo lo que convierte bytes perdidos en
+	// segundos perdidos.
+	int64_t total_ticks = 0;
+	for (const auto& rs : ref_samples) total_ticks += rs.dur;
+	const int64_t total_span = ref_samples.back().off + ref_samples.back().size - ref_samples.front().off;
+	const double global_rate = total_ticks > 0 ? (double)total_span / (double)total_ticks : 0;
+	if (global_rate <= 0) return 0;
+
+	auto localRate = [&](int64_t hole_beg) -> double {
+		// ventana hacia atras: hasta 8 MB o 240 muestras de referencia
+		int j = -1;
+		for (size_t i = 0; i < ref_samples.size(); i++) {
+			if (ref_samples[i].off + ref_samples[i].size <= hole_beg) j = (int)i;
+			else break;
+		}
+		if (j < 1) return global_rate;
+		int i0 = j;
+		int64_t span = 0, ticks = 0;
+		while (i0 > 0 && span < 8 * 1024 * 1024 && (j - i0) < 240) {
+			i0--;
+			span = ref_samples[j].off - ref_samples[i0].off;
+			ticks += ref_samples[i0].dur;
+		}
+		if (ticks <= 0 || span <= 0) return global_rate;
+		double r = (double)span / (double)ticks;
+		// un ritmo local disparatado (transicion de escena, chunk raro) se descarta
+		if (r < global_rate * 0.25 || r > global_rate * 4.0) return global_rate;
+		return r;
+	};
+
+	const int ref_ts = tracks_[ref_idx].timescale_;
+	int64_t total_hole_ticks = 0, total_hole_bytes = 0;
+	vector<Hole> kept;
+	for (auto& h : holes) {
+		double rate = localRate(h.beg);
+		h.ticks = (int64_t)llround((double)h.bytes / rate);
+		if (h.ticks <= 0) continue;
+		if ((double)h.ticks / ref_ts < kMinHoleSeconds) continue;
+		kept.push_back(h);
+		total_hole_ticks += h.ticks;
+		total_hole_bytes += h.bytes;
+	}
+	if (kept.empty()) return 0;
+
+	// salvaguarda: si el "hueco" estimado supera con mucho lo recuperado, la medida no
+	// es de fiar (mdat parcial, pistas ajenas...) y es mejor no tocar la linea de tiempo
+	if (total_hole_ticks > total_ticks) {
+		logg(W, "huecos: la estimacion (", (double)total_hole_ticks / ref_ts,
+			" s) supera la duracion recuperada; no se congela nada\n");
+		return 0;
+	}
+
+	// --- 4. congelar el mismo tiempo en todas las pistas ----------------------
+	int applied = 0;
+	for (uint ti = 0; ti < tracks_.size(); ti++) {
+		Track& t = tracks_[ti];
+		const int64_t ns = t.getNumSamples();
+		if (ns <= 0 || t.timescale_ <= 0 || t.chunks_.empty()) continue;
+
+		// Una muestra de PCM dura 1/48000 s: estirar UNA sola hasta medio segundo deja
+		// un valor congelado (chasquido de continua), no silencio. Las pistas por
+		// fotograma (video, AAC, AC-3) si toleran el freeze.
+		int64_t t_ticks_total = 0;
+		{
+			int64_t sum = 0;
+			if (t.constant_duration_ > 0) sum = t.constant_duration_ * ns;
+			else for (int d : t.times_) sum += d;
+			t_ticks_total = sum;
+		}
+		const double avg_sample_s = ns > 0 && t.timescale_ > 0
+			? (double)t_ticks_total / t.timescale_ / (double)ns : 0;
+		if (avg_sample_s < 0.005) {
+			g_tol_stats.hole_notes.push_back(t.codec_.name_ + ": muestras de "
+				+ to_string(avg_sample_s * 1000) + " ms (PCM); no se congela");
+			logg(W, "huecos: '", t.codec_.name_, "' es PCM (muestras de ", avg_sample_s * 1000,
+				" ms); congelarla daria un chasquido, se deja sin rellenar\n");
+			continue;
+		}
+
+		// posicion en la fuente de cada muestra, en orden de muestra
+		vector<int64_t> off_of(ns, -1);
+		{
+			int64_t si = 0;
+			for (const auto& c : t.chunks_) {
+				int64_t o = (int64_t)c.off_;   // coordenadas de la fuente, ver arriba
+				for (int k = 0; k < c.n_samples_ && si < ns; k++, si++) {
+					off_of[si] = o;
+					o += t.constant_size_ ? t.constant_size_
+					   : ((size_t)si < t.sizes_.size() ? t.sizes_[si] : 0);
+				}
+			}
+		}
+
+		// materializar duraciones por muestra (ver BITACORA 1: constant_duration_ y
+		// times_ son excluyentes; si se deja el primero, el segundo se ignora)
+		int fallback_dur = t.constant_duration_ > 0 ? t.constant_duration_
+		                 : (!t.times_.empty() && t.times_[0] > 0 ? t.times_[0] : 0);
+		if (fallback_dur <= 0 && t.times_.empty()) continue;
+		if (t.constant_duration_ > 0 || (int64_t)t.times_.size() != ns) {
+			vector<int> nt((size_t)ns, fallback_dur);
+			for (size_t i = 0; i < t.times_.size() && (int64_t)i < ns; i++)
+				if (t.times_[i] > 0) nt[i] = t.times_[i];
+			t.times_ = nt;
+			t.constant_duration_ = -1;
+		}
+
+		for (const auto& h : kept) {
+			int64_t ticks = (int64_t)llround((double)h.ticks * (double)t.timescale_ / (double)ref_ts);
+			if (ticks <= 0) continue;
+			// ultima muestra que empieza antes del hueco
+			int64_t idx = -1;
+			for (int64_t i = 0; i < ns; i++)
+				if (off_of[i] >= 0 && off_of[i] < h.beg) idx = i;
+			if (idx < 0) continue;   // hueco anterior al primer dato: la pista empieza despues
+			int64_t d = (int64_t)t.times_[(size_t)idx] + ticks;
+			t.times_[(size_t)idx] = (int)min<int64_t>(d, numeric_limits<int>::max());
+			applied++;
+		}
+	}
+	if (!applied) return 0;
+
+	const double holes_s = (double)total_hole_ticks / ref_ts;
+	g_tol_stats.ran = true;
+	g_tol_stats.holes = (int)kept.size();
+	g_tol_stats.hole_bytes = total_hole_bytes;
+	g_tol_stats.holes_s = holes_s;
+	for (const auto& h : kept) g_tol_stats.hole_ranges.push_back({h.beg, h.beg + h.bytes});
+	logg(I, "huecos: ", kept.size(), " zona(s) ilegible(s) del mdat (", total_hole_bytes,
+		" bytes) -> ", holes_s, " s estimados y congelados en todas las pistas\n");
+	return (int)kept.size();
+}
+
+void Mp4::writeToleranceReport(const string& path) {
+	if (path.empty() || !g_tol_stats.ran) return;
+	ofstream rep(path.c_str(), ios::binary);
+	if (!rep) return;
+	rep << "{\n  \"tool\": \"untrunc tolerance pass (ISO-BMFF generico)\",\n";
+	rep << "  \"codec\": \"" << g_tol_stats.codec << "\",\n";
+	rep << "  \"samples_in\": " << g_tol_stats.samples_in << ",\n";
+	rep << "  \"samples_suspicious\": " << g_tol_stats.suspicious << ",\n";
+	rep << "  \"samples_dropped\": " << g_tol_stats.dropped << ",\n";
+	rep << "  \"samples_out\": " << g_tol_stats.samples_out << ",\n";
+	rep << "  \"frozen_seconds\": " << g_tol_stats.frozen_s << ",\n";
+	rep << "  \"holes\": " << g_tol_stats.holes << ",\n";
+	rep << "  \"hole_bytes\": " << g_tol_stats.hole_bytes << ",\n";
+	rep << "  \"hole_seconds_estimated\": " << g_tol_stats.holes_s << ",\n";
+	rep << "  \"decoder_gops_checked\": " << g_tol_stats.decoder_checked_gops << ",\n";
+	rep << "  \"decoder_gops_rejected\": " << g_tol_stats.decoder_bad_gops << ",\n";
+	rep << "  \"notes\": [";
+	for (size_t i = 0; i < g_tol_stats.hole_notes.size(); i++)
+		rep << (i ? ", " : "") << '"' << g_tol_stats.hole_notes[i] << '"';
+	rep << "]\n}\n";
+	logg(I, "informe de tolerancia: ", path, "\n");
+}
+
 int Mp4::applyVideoTolerance(const string& out_report_path) {
 	int video_idx = -1;
 	bool is_hevc = true;
@@ -900,7 +1195,113 @@ int Mp4::applyVideoTolerance(const string& out_report_path) {
 		else if (a.has_invalid_tail && (uint)fs.size > a.valid_bytes + 16) bad = true;
 		if (bad) { fs.damaged = true; suspicious++; }
 	}
-	if (!suspicious) { logg(I, "tolerancia: ninguna muestra de video sospechosa\n"); return 0; }
+	// --- validacion por decodificador ---------------------------------------
+	// Las comprobaciones de arriba son estructurales (cabeceras, POC, cola): una
+	// muestra con la carga util corrompida pero las cabeceras intactas las pasa y
+	// luego decodifica a basura. Aqui se decodifica de verdad, GOP a GOP, con el
+	// decodificador en modo estricto (AV_EF_EXPLODE).
+	//
+	// Decodificar el fichero entero es caro (un 4K de una hora son minutos), asi que
+	// por defecto solo se validan los GOPs que TOCAN el dano: los que contienen una
+	// muestra ya sospechosa, los que cruzan una zona ilegible del mdat, y el vecino
+	// inmediato de ambos (la corrupcion suele desbordar al GOP siguiente). Con
+	// '-tolerant-deep' se decodifica todo.
+	{
+		vector<size_t> gop_start;
+		for (size_t i = 0; i < flat.size(); i++) if (flat[i].key) gop_start.push_back(i);
+		if (gop_start.empty()) gop_start.push_back(0);
+		if (gop_start.front() != 0) gop_start.insert(gop_start.begin(), 0);
+
+		auto gopEnd = [&](size_t g) { return g + 1 < gop_start.size() ? gop_start[g + 1] : flat.size(); };
+
+		vector<bool> check(gop_start.size(), g_tolerant_deep);
+		if (!g_tolerant_deep) {
+			for (size_t g = 0; g < gop_start.size(); g++) {
+				bool hit = false;
+				for (size_t i = gop_start[g]; i < gopEnd(g) && !hit; i++) {
+					if (flat[i].damaged) hit = true;
+					for (const auto& hr : g_tol_stats.hole_ranges)
+						if (flat[i].off < hr.second && flat[i].off + flat[i].size > hr.first) { hit = true; break; }
+				}
+				// un GOP que empieza justo despues de un hueco tampoco tiene por que
+				// solaparlo en bytes, pero le faltan referencias
+				if (!hit) {
+					for (const auto& hr : g_tol_stats.hole_ranges)
+						if (flat[gop_start[g]].off >= hr.first && flat[gop_start[g]].off < hr.second + 1) { hit = true; break; }
+				}
+				if (hit) {
+					check[g] = true;
+					if (g > 0) check[g - 1] = true;
+					if (g + 1 < gop_start.size()) check[g + 1] = true;
+				}
+			}
+		}
+
+		size_t to_check = 0;
+		for (bool b : check) if (b) to_check++;
+		if (to_check) {
+			AVCodecContext* dctx = createHevcValidationContext(vt.codec_);   // vale para hvc1 y avc1: usa codec_id
+			AVFrame* dframe = dctx ? av_frame_alloc() : nullptr;
+			if (!dctx || !dframe) {
+				logg(W, "tolerancia: no se pudo abrir el decodificador; se queda en la validacion estructural\n");
+				if (dframe) av_frame_free(&dframe);
+				if (dctx) avcodec_free_context(&dctx);
+			} else {
+				int bad_gops = 0;
+				vector<uchar> gop_buf;
+				for (size_t g = 0; g < gop_start.size(); g++) {
+					if (!check[g]) continue;
+					const size_t beg = gop_start[g], end = gopEnd(g);
+					if (beg >= end) continue;
+					// sin keyframe de arranque el decodificador no tiene referencias y
+					// fallaria siempre: seria un falso positivo, no dano
+					if (!flat[beg].key) continue;
+					// copiar el GOP a un buffer contiguo: getFragment devuelve punteros a
+					// un buffer que se reutiliza en la siguiente lectura
+					gop_buf.clear();
+					vector<off_t> offs;
+					vector<uint> szs;
+					bool readable = true;
+					for (size_t i = beg; i < end; i++) {
+						if (flat[i].size <= 0) { readable = false; break; }
+						const uchar* b = nullptr;
+						try { b = current_mdat_->getFragment(flat[i].off, flat[i].size); } catch (...) { b = nullptr; }
+						if (!b) { readable = false; break; }
+						offs.push_back((off_t)gop_buf.size());
+						szs.push_back((uint)flat[i].size);
+						gop_buf.insert(gop_buf.end(), b, b + flat[i].size);
+					}
+					if (!readable || offs.empty()) continue;   // ya lo marco la pasada estructural
+					g_tol_stats.decoder_checked_gops++;
+					auto dec = validateHevcGopWithDecoder(dctx, dframe, gop_buf.data(), 0, offs, szs);
+					if (dec.available && !dec.ok) {
+						bad_gops++;
+						const size_t from = beg + (dec.first_bad_sample >= 0 ? (size_t)dec.first_bad_sample : 0);
+						for (size_t i = from; i < end; i++)
+							if (!flat[i].damaged) { flat[i].damaged = true; suspicious++; }
+						logg(V, "tolerancia: GOP ", g, " (muestras ", beg, "..", end - 1,
+							") rechazado por el decodificador: ", dec.reason, "\n");
+					}
+				}
+				g_tol_stats.decoder_bad_gops = bad_gops;
+				av_frame_free(&dframe);
+				avcodec_free_context(&dctx);
+				logg(I, "tolerancia: decodificador -> ", g_tol_stats.decoder_checked_gops,
+					" GOP(s) validados, ", bad_gops, " rechazado(s)\n");
+			}
+		}
+	}
+
+	// el informe se escribe siempre que la pasada corra, tambien cuando no hubo nada que
+	// arreglar: en una herramienta forense "no se toco nada" es un resultado, no un vacio
+	g_tol_stats.ran = true;
+	g_tol_stats.codec = is_hevc ? "hevc" : "h264";
+	g_tol_stats.samples_in = g_tol_stats.samples_out = flat.size();
+
+	if (!suspicious) {
+		logg(I, "tolerancia: ninguna muestra de video sospechosa\n");
+		return 0;
+	}
 
 	// descartar desde la danada hasta el siguiente keyframe sano
 	vector<bool> keep(flat.size(), true);
@@ -991,19 +1392,14 @@ int Mp4::applyVideoTolerance(const string& out_report_path) {
 		" descartada(s) hasta el siguiente keyframe sano; ", frozen_s,
 		" s congelados para conservar la linea de tiempo\n");
 
-	if (!out_report_path.empty()) {
-		ofstream rep(out_report_path.c_str(), ios::binary);
-		if (rep) {
-			rep << "{\n  \"tool\": \"untrunc tolerance pass (ISO-BMFF generico)\",\n";
-			rep << "  \"codec\": \"" << (is_hevc ? "hevc" : "h264") << "\",\n";
-			rep << "  \"samples_in\": " << flat.size() << ",\n";
-			rep << "  \"samples_suspicious\": " << suspicious << ",\n";
-			rep << "  \"samples_dropped\": " << dropped << ",\n";
-			rep << "  \"samples_out\": " << new_sizes.size() << ",\n";
-			rep << "  \"frozen_seconds\": " << frozen_s << "\n}\n";
-			logg(I, "informe de tolerancia: ", out_report_path, "\n");
-		}
-	}
+	(void)out_report_path;   // el informe se escribe al final con writeToleranceReport()
+	g_tol_stats.ran = true;
+	g_tol_stats.codec = is_hevc ? "hevc" : "h264";
+	g_tol_stats.samples_in = flat.size();
+	g_tol_stats.samples_out = new_sizes.size();
+	g_tol_stats.suspicious = suspicious;
+	g_tol_stats.dropped = dropped;
+	g_tol_stats.frozen_s = frozen_s;
 	return dropped;
 }
 

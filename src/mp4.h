@@ -101,6 +101,16 @@ public:
 	// tiempo) a la pista de video ya reconstruida por el camino clasico. Devuelve el
 	// numero de muestras descartadas.
 	int applyVideoTolerance(const std::string& out_report_path = "");
+	// Detecta las zonas del mdat que ninguna pista pudo reclamar (dano ilegible),
+	// estima su duracion con el ritmo local de consumo del fichero y congela ESA MISMA
+	// cantidad en TODAS las pistas, para que el tiempo destruido no desaparezca del clip
+	// ni acumule desincronizacion A/V. Devuelve el numero de huecos tratados.
+	int restoreTimelineHoles();
+	void writeToleranceReport(const std::string& path);
+	// Las dos pasadas comparten estadisticas en un estado de fichero; hay que ponerlas a
+	// cero antes de cada reparacion o, con '-mp4-carve', el segundo clip hereda las del
+	// primero.
+	static void resetToleranceStats();
 
 	bool wouldMatch(const WouldMatchCfg& cfg);
 	bool wouldMatch2(const uchar* start);

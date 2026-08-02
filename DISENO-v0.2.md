@@ -181,10 +181,95 @@
 > mdat se monta con `contentStart()==0`); (3) hay que preservar `already_excluded_` al
 > reconstruir los chunks o, con `-s`, los offsets del fichero final apuntan a bytes
 > equivocados (`Invalid NAL unit size`).
+> **Matiz importante de (2) y (3)**, que costo un bug en el incremento 2: durante la
+> reparacion `off_` ya es la posicion en la FUENTE (por eso `getFragment(off_, size)`
+> lee bien), y `already_excluded_` NO se suma — se RESTA al final, en
+> `saveChunkOffsets` (`c.off_ -= c.already_excluded_`, `track.cpp:882`), para pasar a
+> las coordenadas del mdat de salida. Sumarlo al calcular la cobertura conto el salto
+> dos veces: 8.325.096 bytes de hueco en vez de los 4.162.548 reales.
 >
-> PENDIENTE de Fase 2: audio generico (la pasada solo trata la pista de video),
-> validacion por decodificador (hoy solo estructural + POC), y carving de MP4
-> genericos en imagenes. Luego: perfiles de camara persistibles.
+> **INCREMENTO 2 — huecos de la linea de tiempo + validacion por decodificador.**
+> Se midio primero, otra vez, y el diagnostico cambio el diseno: el audio generico NO
+> quedaba con ruido (decodifica sin un solo error) sino con un **hueco**. Cuentas de
+> GP2 frente al original: video 432 -> 408 frames (-0.626 s), audio 846 -> 816
+> (-0.640 s). O sea que las dos pistas pierden **casi lo mismo** y el desfase por
+> agujero es de solo ~14 ms; el problema de verdad es que el tiempo destruido
+> **desaparece del clip** y ese error se ACUMULA agujero a agujero, cada pista con su
+> propio ritmo. Rellenar solo el audio habria sido tratar el sintoma.
+>
+> Lo correcto es `Mp4::restoreTimelineHoles()`: detecta las zonas del mdat que
+> **ninguna pista** reclamo (cobertura de bytes), estima su duracion con el **ritmo
+> local de consumo del fichero** (bytes por tick medidos justo antes del hueco, con el
+> entrelazado dentro) y congela **esa misma cantidad en todas las pistas**. La clave
+> del diseno: que la estimacion sea aproximada NO rompe el sync, porque el error es
+> comun a todas las pistas; solo mueve la duracion total.
+> **VERIFICADO** en GP2: hueco de 4.162.548 bytes -> 0.674 s estimados; la duracion
+> pasa de 17.39 s (3.5% corta) a **18.07 s** frente a los 18.018 s del original — un
+> 0.27% de error — y el salto cae en **t=8.95 s en las DOS pistas** (video y audio),
+> que es la garantia de sincronia. GP1 y GP3 no detectan ningun hueco: cero falsos
+> positivos. Limitacion honesta: una pista **PCM** no se congela (una muestra dura
+> 1/48000 s, estirarla daria un chasquido de continua en vez de silencio); queda
+> anotada en el `.report.json` y avisada por consola.
+>
+> Y `-tolerant-deep`: las comprobaciones estructurales (cabeceras, POC, cola) dejan
+> pasar una muestra con la carga util rota pero las cabeceras intactas. Ahora se
+> **decodifica de verdad**, GOP a GOP, con `AV_EF_EXPLODE`. Decodificar un 4K de una
+> hora entero es caro, asi que por defecto solo se validan los GOPs que TOCAN el dano
+> (los que contienen una muestra sospechosa, los que cruzan un hueco, y el vecino
+> inmediato de ambos); `-tolerant-deep` los valida todos.
+> **VERIFICADO**: en GP2 la via acotada valida 3 GOPs y rechaza 1; con `-tolerant-deep`
+> valida 17 y rechaza **el mismo**, con salida identica. En GP1 (18 GOPs) y GP3 (11)
+> rechaza **0**: cero falsos positivos tambien decodificando todo. Coste: ~55 s para
+> 18 s de HEVC 4K en modo profundo, frente a segundos en el acotado.
+>
+> **INCREMENTO 3 — carving de MP4 genericos en imagenes de disco** (`-mp4-scan`,
+> `-mp4-carve`, modulo nuevo `src/mp4carve.cpp`). El equivalente generico de
+> `-rsv-scan`/`-rsv-carve`: encuentra ficheros MP4/MOV sueltos dentro de una imagen
+> cruda (tarjeta formateada, disco con ficheros borrados) sin necesitar tabla de
+> ficheros.
+>
+> Dos decisiones vinieron de medir, no de la teoria:
+> 1. **No basta con buscar `ftyp`.** La averia mas comun es que el primer cluster se
+>    reutilice y se lleve la cabecera por delante; entonces lo unico que queda es el
+>    `mdat`. Se buscan las tres balizas (`ftyp`, `mdat`, `moov`) y un candidato puede
+>    arrancar tambien en un `mdat` huerfano.
+> 2. **Hay que barrer byte a byte, no cada 512.** El `ftyp` si cae en el limite del
+>    cluster, pero el `mdat` esta DENTRO del fichero (en el banco, offset 3.159.184) y
+>    con paso de sector no aparece nunca — el primer intento encontro 0 balizas `mdat`.
+>    El coste se controla con un discriminador de un byte (el tipo empieza en +4, asi
+>    que solo las posiciones con 'f' o 'm' se comparan enteras): **2.0 s para 470 MB**.
+>
+> Cuando la cadena de boxes se rompe (moov machacado) el recorrido **resincroniza en la
+> siguiente baliza** en vez de rendirse, igual que los caminos Sony y TS. Con una regla
+> estructural imprescindible: **una vez consumido el `mdat` solo puede seguir un `moov`
+> final**; sin ella un candidato se tragaba al fichero de al lado (219 MB en vez de 108).
+>
+> **VERIFICADO** sobre `testbed/generic/make-mp4-image.ps1` (imagen de 448 MB con cuatro
+> clips alineados a cluster de 32 KB y relleno aleatorio entre ellos):
+>
+> | clip | dano | censo | resultado tras `-mp4-carve -s -tolerant` |
+> |---|---|---|---|
+> | 0 | ninguno | completo | 432 video / 846 audio, **limpio** |
+> | 1 | 4 MB de ceros a mitad | completo | 408 / 815, **limpio** (hueco de 0.674 s restaurado) |
+> | 2 | moov a ceros | `resync=1`, 13.436 B ilegibles (= el moov exacto) | 432 / 846, **limpio** |
+> | 3 | ftyp + moov perdidos | arranca en el `mdat` huerfano | 432 / 846, **limpio** |
+>
+> Los cuatro offsets del censo coinciden con la verdad conocida (`image/truth.json`).
+>
+> **Politica al extraer:** un clip con `moov` intacto se deja tal cual por defecto —
+> reconstruirlo con la referencia solo podria empeorarlo (perderia sus metadatos). Pero
+> **"tiene moov" NO significa "esta sano"**: el clip 1 tenia el indice perfecto y salia
+> con 407 frames y errores de AAC. Por eso con `-tolerant` — que es el usuario pidiendo
+> explicitamente las capas de tolerancia — se pasan TODOS los clips por la
+> reconstruccion, y sin el se avisa por consola de que el fichero se deja **sin
+> verificar**.
+>
+> **LIMITACION honesta:** el censo solo ve ficheros cuyo `ftyp` o `mdat` sobrevivio, y
+> asume que cada clip es contiguo en el disco. Un MP4 fragmentado en varios extents no
+> se reensambla (para Sony y MPEG-TS si se hace, porque sus balizas estan repartidas por
+> TODO el fichero: ver `-rsv-carve` y `-ts-carve`).
+>
+> PENDIENTE de Fase 2: perfiles de camara persistibles (JSON) + libreria y emparejador.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

@@ -1,0 +1,274 @@
+#include "mp4carve.h"
+
+#include <algorithm>
+#include <fstream>
+
+#include "file.h"
+
+using namespace std;
+
+namespace {
+
+inline uint32_t be32(const uchar* p) {
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+inline uint64_t be64(const uchar* p) {
+	return ((uint64_t)be32(p) << 32) | (uint64_t)be32(p + 4);
+}
+
+bool isPrintable4(const uchar* p) {
+	for (int i = 0; i < 4; i++)
+		if (p[i] < 0x20 || p[i] > 0x7e) return false;
+	return true;
+}
+
+// Solo boxes que pueden aparecer en el NIVEL SUPERIOR de un fichero. La lista corta es
+// deliberada: es lo que corta el recorrido cuando el fichero se acaba y empiezan datos
+// ajenos, en vez de tragarse media imagen siguiendo basura que parece un box.
+bool isKnownTopLevel(const string& t) {
+	static const char* known[] = {
+		"ftyp", "moov", "mdat", "free", "skip", "wide", "uuid", "pnot",
+		"moof", "mfra", "meta", "pdin", "styp", "sidx", "ssix", "prft", "emsg", nullptr
+	};
+	for (int i = 0; known[i]; i++)
+		if (t == known[i]) return true;
+	return false;
+}
+
+struct Beacon {
+	off_t off;
+	std::string type;
+};
+
+// Recorre la cadena de boxes desde una baliza y rellena el candidato.
+//
+// Si la cadena se rompe (el caso normal: el 'moov' fue sobrescrito y donde deberia
+// haber una cabecera hay ceros o datos ajenos) NO se abandona el fichero: se busca la
+// siguiente baliza valida y se sigue desde ahi, igual que hacen los caminos Sony y TS.
+// Sin esto, un moov machacado — que es la averia mas comun — esconderia el mdat entero
+// y el clip no aparecería en el censo pese a estar completo en el disco.
+void walkBoxes(FileRead& file, off_t image_size, const vector<Beacon>& beacons, Mp4Candidate& c) {
+	const off_t RESYNC_WINDOW = 64 * 1024 * 1024;
+	const int MAX_RESYNC = 8;
+
+	off_t pos = c.off;
+	int boxes = 0, resyncs = 0;
+	while (pos + 8 <= image_size) {
+		const uchar* h = nullptr;
+		int want = (int)min<off_t>(16, image_size - pos);
+		try { h = file.getPtrAt(pos, want); } catch (...) { h = nullptr; }
+
+		bool valid = h && isPrintable4(h + 4);
+		string type = valid ? string((const char*)h + 4, 4) : string();
+		if (valid && !isKnownTopLevel(type)) valid = false;
+		if (valid && boxes > 0 && type == "ftyp") break;   // aqui empieza OTRO fichero
+
+		uint64_t size = 0;
+		int hdr = 8;
+		if (valid) {
+			size = be32(h);
+			if (size == 1) {                       // largesize de 64 bits
+				if (want < 16) valid = false;
+				else { size = be64(h + 8); hdr = 16; }
+			} else if (size == 0) {                // "hasta el final del fichero"
+				size = (uint64_t)(image_size - pos);
+			}
+			if (valid && size < (uint64_t)hdr) valid = false;
+		}
+
+		if (!valid) {
+			// resincronizar en la siguiente baliza dentro de la ventana
+			if (resyncs >= MAX_RESYNC) break;
+			off_t next = -1;
+			string next_type;
+			for (const auto& b : beacons) {
+				if (b.off <= pos) continue;
+				if (b.off - pos > RESYNC_WINDOW) break;
+				next = b.off; next_type = b.type; break;
+			}
+			if (next < 0) break;
+			if (next_type == "ftyp") break;        // lo siguiente ya es otro fichero
+			// Lo que se intenta puentear es la CABECERA destruida. Una vez consumido el
+			// mdat el fichero se ha acabado: lo unico que puede venir legitimamente
+			// despues es un 'moov' al final. Si lo siguiente es otro 'mdat', pertenece al
+			// fichero de al lado — sin esta regla un candidato se tragaba al siguiente
+			// (219 MB en vez de 108 en el banco).
+			if (c.has_mdat && next_type != "moov") break;
+			c.gap_bytes += next - pos;
+			pos = next;
+			resyncs++;
+			continue;
+		}
+
+		if (type == "moov") c.has_moov = true;
+		if (type == "mdat") { c.has_mdat = true; c.mdat_size = (off_t)size; }
+
+		if ((uint64_t)(image_size - pos) < size) {
+			// el box declara mas bytes de los que quedan: fichero cortado por el borde
+			// de la imagen o por dano
+			c.truncated = true;
+			pos = image_size;
+			boxes++;
+			break;
+		}
+		pos += (off_t)size;
+		boxes++;
+		if (boxes > 100000) break;                // salvaguarda contra bucles patologicos
+	}
+	c.end = pos;
+	c.boxes = boxes;
+	c.resyncs = resyncs;
+}
+
+}  // namespace
+
+vector<Mp4Candidate> mp4ScanImage(const string& filename) {
+	FileRead file(filename);
+	const off_t file_size = file.length();
+	logg(I, "scanning ", filename, " (", file_size, " bytes) for generic MP4/MOV headers\n");
+
+	// Barrido byte a byte, no cada 512: el 'ftyp' si cae en el limite del cluster, pero
+	// el 'mdat' esta DENTRO del fichero (en el banco, en el offset 3.159.184) y buscarlo
+	// solo en posiciones alineadas no lo encuentra nunca. El coste se controla con un
+	// discriminador de un byte: el tipo de box empieza en +4, asi que solo las
+	// posiciones cuyo byte +4 sea 'f' o 'm' llegan a compararse enteras.
+	const size_t CHUNK = 64 * 1024 * 1024;
+	const size_t OVERLAP = 32;   // una cabecera puede caer a caballo entre dos bloques
+	vector<uchar> buf(CHUNK + OVERLAP);
+
+	// Balizas: no solo el 'ftyp' del principio. Cuando la cabecera del fichero fue
+	// sobrescrita (la averia mas comun) lo unico que queda es el 'mdat', y ahi es donde
+	// estan los datos; sin buscarlo tambien, un clip entero pasaria desapercibido.
+	vector<Beacon> beacons;
+	vector<pair<off_t, string>> ftyps;   // offset + major_brand
+	off_t pos = 0;
+	while (pos < file_size) {
+		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, file_size - pos));
+		file.seek(pos);
+		file.readChar((char*)buf.data(), to_read);
+
+		for (size_t i = 0; i + 16 <= to_read; i++) {
+			const uchar* p = buf.data() + i;
+			if (p[4] != 'f' && p[4] != 'm') continue;   // descarte barato: 'ftyp', 'mdat', 'moov'
+			if (!isPrintable4(p + 4)) continue;
+			string type((const char*)p + 4, 4);
+			if (type != "ftyp" && type != "mdat" && type != "moov") continue;
+			const off_t abs = pos + to_int64(i);
+			uint64_t sz = be32(p);
+			if (sz == 1) sz = be64(p + 8);
+
+			if (type == "ftyp") {
+				if (sz < 12 || sz > 1024) continue;      // un ftyp real son 16-40 bytes
+				if (!isPrintable4(p + 8)) continue;      // major_brand legible
+				ftyps.push_back({abs, string((const char*)p + 8, 4)});
+				beacons.push_back({abs, type});
+			} else if (type == "mdat") {
+				// un mdat de video son megabytes; el umbral evita que la palabra "mdat"
+				// suelta dentro de datos ajenos genere candidatos fantasma
+				if (sz != 0 && sz < 1024 * 1024) continue;
+				beacons.push_back({abs, type});
+			} else if (type == "moov") {
+				if (sz < 8 || sz > 256ull * 1024 * 1024) continue;
+				beacons.push_back({abs, type});
+			}
+		}
+		if (pos + to_int64(to_read) >= file_size) break;
+		pos += to_int64(to_read) - to_int64(OVERLAP);
+	}
+	sort(beacons.begin(), beacons.end(),
+	     [](const Beacon& a, const Beacon& b) { return a.off < b.off; });
+	// el solape entre bloques puede haber registrado la misma baliza dos veces
+	beacons.erase(unique(beacons.begin(), beacons.end(),
+	                     [](const Beacon& a, const Beacon& b) { return a.off == b.off; }),
+	              beacons.end());
+	sort(ftyps.begin(), ftyps.end());
+	ftyps.erase(unique(ftyps.begin(), ftyps.end()), ftyps.end());
+
+	if (beacons.empty()) {
+		logg(W, "no MP4 structures ('ftyp'/'mdat'/'moov') found in the image\n");
+		logg(I, "if the recordings are Sony XAVC use '-rsv-scan', if they are MPEG-TS/M2TS use '-ts-scan'\n");
+		return {};
+	}
+
+	// Arrancar un candidato en cada baliza de arranque (ftyp preferido, mdat si el
+	// fichero perdio la cabecera) y descartar las que caen dentro de otro candidato: un
+	// 'ftyp' o un 'mdat' pueden aparecer tambien DENTRO del mdat de otro fichero (un
+	// video adjunto, una miniatura, o pura coincidencia).
+	vector<Mp4Candidate> clips;
+	off_t covered_until = -1;
+	for (const auto& b : beacons) {
+		if (b.off < covered_until) continue;
+		if (b.type != "ftyp" && b.type != "mdat") continue;
+		Mp4Candidate c;
+		c.off = b.off;
+		c.rooted_at_mdat = (b.type == "mdat");
+		for (const auto& f : ftyps) if (f.first == b.off) { c.brand = f.second; break; }
+		walkBoxes(file, file_size, beacons, c);
+		if (!c.has_mdat || c.end - c.off < 1024 * 1024) continue;   // sin datos no hay nada que rescatar
+		covered_until = c.end;
+		if (c.rooted_at_mdat)      c.note = "sin cabecera: solo datos, necesita referencia";
+		else if (!c.has_moov)      c.note = "sin moov: necesita reconstruccion con referencia";
+		else if (c.gap_bytes > 0)  c.note = "cabecera danada, resincronizado en el mdat";
+		else if (c.truncated)      c.note = "moov presente pero el fichero se corta";
+		else                       c.note = "completo: deberia abrirse tal cual";
+		clips.push_back(c);
+	}
+
+	logg(I, "found ", clips.size(), " generic MP4 candidate(s) (", ftyps.size(),
+		" 'ftyp' + ", beacons.size() - ftyps.size(), " mdat/moov beacons)\n");
+	for (size_t i = 0; i < clips.size(); i++) {
+		const auto& c = clips[i];
+		logg(I, "  [", i, "] off=", c.off, " size=", (c.end - c.off) / (1024 * 1024), " MB brand='",
+			c.brand, "' moov=", (c.has_moov ? "si" : "NO"), " mdat=", c.mdat_size / (1024 * 1024),
+			" MB boxes=", c.boxes, (c.resyncs ? ss(" resync=", c.resyncs, " (", c.gap_bytes, " B ilegibles)") : string("")),
+			(c.truncated ? " CORTADO" : ""), " -> ", c.note, "\n");
+	}
+
+	const string map_path = filename + ".mp4map.json";
+	ofstream out(map_path.c_str(), ios::binary);
+	if (out) {
+		out << "{\n  \"image\": \"" << filename << "\",\n";
+		out << "  \"image_bytes\": " << file_size << ",\n";
+		out << "  \"ftyp_hits\": " << ftyps.size() << ",\n";
+		out << "  \"beacons\": " << beacons.size() << ",\n";
+		out << "  \"clips\": [\n";
+		for (size_t i = 0; i < clips.size(); i++) {
+			const auto& c = clips[i];
+			out << "    {\"index\": " << i << ", \"off\": " << c.off << ", \"end\": " << c.end
+			    << ", \"bytes\": " << (c.end - c.off) << ", \"brand\": \"" << c.brand
+			    << "\", \"has_moov\": " << (c.has_moov ? "true" : "false")
+			    << ", \"has_mdat\": " << (c.has_mdat ? "true" : "false")
+			    << ", \"mdat_bytes\": " << c.mdat_size
+			    << ", \"truncated\": " << (c.truncated ? "true" : "false")
+			    << ", \"boxes\": " << c.boxes
+			    << ", \"resyncs\": " << c.resyncs
+			    << ", \"gap_bytes\": " << c.gap_bytes
+			    << ", \"rooted_at_mdat\": " << (c.rooted_at_mdat ? "true" : "false")
+			    << ", \"note\": \"" << c.note << "\"}" << (i + 1 < clips.size() ? "," : "") << "\n";
+		}
+		out << "  ]\n}\n";
+		logg(I, "census written to ", map_path, "\n");
+	}
+	return clips;
+}
+
+bool mp4ExtractRange(const string& image, off_t beg, off_t end, const string& out_path) {
+	if (end <= beg) return false;
+	FileRead in(image);
+	if (beg < 0 || end > in.length()) return false;
+	ofstream out(out_path.c_str(), ios::binary);
+	if (!out) return false;
+
+	const size_t CHUNK = 16 * 1024 * 1024;
+	vector<char> buf(CHUNK);
+	off_t pos = beg;
+	while (pos < end) {
+		size_t n = to_size_t(min<off_t>((off_t)CHUNK, end - pos));
+		in.seek(pos);
+		in.readChar(buf.data(), n);
+		out.write(buf.data(), (streamsize)n);
+		if (!out) return false;
+		pos += to_int64(n);
+	}
+	return true;
+}

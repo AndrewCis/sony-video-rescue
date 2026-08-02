@@ -40,9 +40,9 @@ para reparar RSV de Sony. Ese fork solo sabía reparar archivos *truncados*
 | Versión | Alcance | Estado |
 |---|---|---|
 | **v0.1 — Sony XAVC** | Banco de pruebas, mapa de daño, rescate parcial, freeze+audio, informe JSON | ✅ **Completa y superada** |
-| **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ⚠️ ~35% (H.264 escrito sin validar; perfiles embrionarios; multi-marca 0%) |
-| **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ⚠️ ~60% (lado Sony hecho; falta MPEG-TS y otras marcas) |
-| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~50% (GUI ✅, docs ✅, GitHub y biblioteca pendientes) |
+| **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ⚠️ ~85% (MPEG-TS ✅; tolerancia genérica ✅; huecos de línea de tiempo ✅; validación por decodificador ✅; carving genérico ✅; **falta**: perfiles de cámara persistibles) |
+| **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
+| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta biblioteca de perfiles y exponer lo nuevo en la GUI) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
 caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona
@@ -208,16 +208,25 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
 - [~] **H.264 en paridad**: código escrito, sin regresiones — **falta validar
   con un clip XAVC S real** (Juan debe grabar: MENU → Formato de archivo →
   XAVC S; los "XAVC HS" son HEVC). ~80%.
-- [ ] **Perfiles de cámara formalizados**: hoy el aprendizaje de la referencia
-  es en memoria. Falta: guardar/cargar un perfil como archivo (patrón de
-  entrelazado, tamaños de paquete, GOP, SPS/PPS, balizas) reutilizable sin
+- [x] **Multi-marca (Canon/DJI/GoPro/iPhone)** — resuelto midiendo antes de construir:
+  el camino **clásico** de untrunc ya reconstruye bien un MP4 genérico (moov perdido →
+  100%); lo que faltaba no era un navegador nuevo sino **llevarle las capas de
+  tolerancia** del camino Sony. Hoy `-tolerant` valida cada muestra (estructural + POC),
+  descarta hasta el siguiente keyframe sano y congela para conservar la línea de tiempo.
+- [x] **Huecos de la línea de tiempo** (`restoreTimelineHoles`): el tiempo destruido ya
+  no desaparece del clip — se mide por cobertura de bytes, se estima con el ritmo local
+  y se congela **la misma cantidad en todas las pistas**, que es lo que conserva el sync.
+- [x] **Validación por decodificador** (`-tolerant-deep`): decodifica GOP a GOP con
+  `AV_EF_EXPLODE`; por defecto solo los GOPs que tocan el daño, con `-deep` todos.
+- [x] **Carving genérico** (`-mp4-scan` / `-mp4-carve`): encuentra MP4/MOV dentro de una
+  imagen cruda por balizas `ftyp`/`mdat`/`moov`, incluso sin cabecera.
+- [ ] **Perfiles de cámara formalizados** (ÚNICO PENDIENTE de v0.2): hoy el aprendizaje
+  de la referencia es en memoria. Falta: guardar/cargar un perfil como archivo (patrón
+  de entrelazado, tamaños de paquete, GOP, SPS/PPS, balizas) reutilizable sin
   re-analizar la referencia cada vez.
-- [ ] **Multi-marca (Canon/DJI/GoPro/iPhone)** — el salto técnico grande: el
-  motor navega hoy con las balizas rtmd de Sony. Otras cámaras no las tienen →
-  se necesita una **segunda estrategia de navegación** (GOPs por keyframes +
-  firmas de códec, estilo untrunc clásico, con todas nuestras capas de
-  tolerancia encima). 0%.
-- [ ] Corpus de prueba multi-marca (samples de Canon/DJI/GoPro/iPhone).
+- [ ] Corpus de prueba multi-marca con clips REALES (hoy el banco genérico se fabrica
+  remuxeando los clips Sony: `testbed/make-generic-patients.ps1`). Falta material de
+  Canon/DJI/GoPro/iPhone de verdad.
 
 ### ⚠️ v0.3 — Entrada universal (PARCIAL, nos adelantamos)
 - [x] Archivo corrupto, RSV, MP4 finalizado o imagen de disco cruda por la
@@ -228,19 +237,25 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
   13 grabaciones supervivientes, ~21GB/~57min. Carve de clip real de 6min cosido
   de 373 regiones no contiguas (fragmentación exFAT real), sync exacta. Ver
   BITACORA.md §5.
-- [ ] **Auto-emparejamiento de referencia por modo** (SIGUIENTE — el fix del audio):
-  `-rsv-carve` debe aceptar varias referencias y asignar a cada clip la de su mismo
-  modo de grabación (por tamaño de GOP). Sin esto, el audio de clips cuyo modo no
-  calza con la referencia sale mal. Ver BITACORA.md §6-7.
-- [ ] **MPEG-TS / AVCHD** (.MTS/.M2TS) — "el regalo": TS es auto-sincronizante
-  (paquetes de 188 bytes con byte de sync), el formato más fácil de carvear.
-- [ ] Que la tubería universal sirva a las otras marcas (depende de v0.2).
+- [x] **Auto-emparejamiento de referencia por modo** (el fix del audio): `-rsv-carve`
+  acepta `-refs a,b,c` y asigna a cada clip la referencia de su mismo modo de grabación
+  (por tamaño de GOP). Verificado por oído por Juan. Ver BITACORA.md §6-7.
+- [x] **MPEG-TS / AVCHD** (.MTS/.M2TS) — "el regalo": `-ts-probe`, `-ts-demux`,
+  `-ts-repair`, `-ts-scan`, `-ts-carve`. Rejilla 188/192/204 con puntuación por
+  longitud de racha, PAT/PMT con CRC-32 validado y reintento entre copias, PES→ES con
+  resync, rechazo de clips ajenos por PTS, y síntesis de moov con `ctts` desde PTS−DTS.
+- [x] Que la tubería universal sirva a las otras marcas: `-mp4-scan` / `-mp4-carve`
+  cierran el hueco para MP4/MOV genéricos (iPhone, GoPro, DJI, Canon, Android).
 
 ### ⚠️ v1.0 — Para el mundo
 - [x] GUI (con mapa de daño — más completa de lo prometido).
 - [x] Documentación técnica (README_RSV_PATCH.md + este documento).
-- [ ] **Publicar en GitHub** (10 min; necesita la cuenta de Juan). Nota: al
-  heredar de untrunc el proyecto es **GPL** — obligatoriamente open-source.
+- [x] **Publicar en GitHub**: repo **privado** `AndrewCis/sony-video-rescue`, un solo
+  repositorio con motor + GUI (`gui/`) + banco de pruebas + documentación. Nota: al
+  heredar de untrunc el proyecto es **GPL** — al hacerlo público habrá que publicar
+  también el código, que es justo la intención.
+- [ ] **Exponer lo nuevo en la GUI**: `-tolerant`, `-tolerant-deep`, `-ts-*` y `-mp4-*`
+  solo están en la línea de comandos; la GUI sigue ofreciendo los tres modos originales.
 - [ ] **Biblioteca comunitaria de perfiles de cámara** (depende de v0.2).
 - [ ] Documentación para público general (guía de usuario, no solo técnica).
 

@@ -2389,8 +2389,18 @@ void Mp4::repair(const string& filename) {
 	// la pasada no conoce la duracion real por muestra. Tras filtrar se vuelve a llamar
 	// para recalcular duration_ con las muestras conservadas.
 	for (auto& track : tracks_) track.fixTimes();
-	if (g_tolerant && applyVideoTolerance(filename_fixed + ".report.json") > 0)
-		for (auto& track : tracks_) track.fixTimes();
+	if (g_tolerant) {
+		resetToleranceStats();
+		// El orden importa: restoreTimelineHoles mide lo que el walk NUNCA encontro
+		// (bytes ilegibles) sobre la cobertura completa. Si corriera despues, los bytes
+		// de las muestras que applyVideoTolerance descarta pareceran tambien un hueco y
+		// su tiempo se contaria dos veces.
+		int holes = restoreTimelineHoles();
+		int dropped = applyVideoTolerance();
+		if (holes > 0 || dropped > 0)
+			for (auto& track : tracks_) track.fixTimes();
+		writeToleranceReport(filename_fixed + ".report.json");
+	}
 
 	saveVideo(filename_fixed);
 }

@@ -27,8 +27,10 @@
 #include "mp4.h"
 #include "atom.h"
 #include "common.h"
+#include "file.h"
 #include "rsv.h"
 #include "rsv_ts.h"
+#include "mp4carve.h"
 
 using namespace std;
 
@@ -65,12 +67,15 @@ void usage() {
 	     << "-rsv-scan - scan a raw image/blob for Sony rtmd islands (no reference needed)\n"
 	     << "-rsv-carve - scan a raw image and reconstruct every clip found: untrunc -rsv-carve <ok.mp4> <image>\n"
 	     << "-carve-only <i,j,..> - with '-rsv-carve': only reconstruct the recordings containing these census clip indices\n"
-	     << "-tolerant - generic ISO-BMFF: drop damaged samples and freeze the timeline (v0.2, use with '-s')\n"
+	     << "-tolerant - generic ISO-BMFF: drop damaged samples, restore unreadable gaps and freeze the timeline (v0.2, use with '-s')\n"
+	     << "-tolerant-deep - as '-tolerant' but decode-validates EVERY GOP (slower; catches damage the structural checks miss)\n"
 	     << "-ts-probe - probe an MPEG-TS/M2TS file: detect packet grid + PAT/PMT (v0.2 groundwork)\n"
 	     << "-ts-demux - demux the video PID of an MPEG-TS to a contiguous ES + sample index (v0.2)\n"
 	     << "-ts-repair <ok.mp4> <file.ts> - rebuild a playable MP4 from an MPEG-TS (video+AAC audio)\n"
 	     << "-ts-scan <image> - census of MPEG-TS recordings inside a raw disk image (no reference needed)\n"
 	     << "-ts-carve <ok.mp4> <image> - rebuild every MPEG-TS recording found in a raw image\n"
+	     << "-mp4-scan <image> - census of generic MP4/MOV files inside a raw disk image ('ftyp' headers, no reference needed)\n"
+	     << "-mp4-carve <ok.mp4> <image> - extract every generic MP4 found in a raw image; those missing a moov are rebuilt from the reference\n"
 	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
@@ -124,6 +129,8 @@ int main(int argc, char *argv[]) {
 	bool ts_repair = false;
 	bool ts_scan = false;
 	bool ts_carve = false;
+	bool mp4_scan = false;
+	bool mp4_carve = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	off_t arg_offset = -1;
@@ -191,8 +198,11 @@ int main(int argc, char *argv[]) {
 			else if (a == "ts-demux") ts_demux = true;
 			else if (a == "ts-repair") ts_repair = true;
 			else if (a == "tolerant") g_tolerant = true;
+			else if (a == "tolerant-deep") { g_tolerant = true; g_tolerant_deep = true; }
 			else if (a == "ts-scan") ts_scan = true;
 			else if (a == "ts-carve") ts_carve = true;
+			else if (a == "mp4-scan") mp4_scan = true;
+			else if (a == "mp4-carve") mp4_carve = true;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -242,6 +252,53 @@ int main(int argc, char *argv[]) {
 		if (ts_probe) {rsvTsProbe(ok); return 0;}
 		if (ts_demux) {rsvTsDemux(ok); return 0;}
 		if (ts_scan) {tsScanImage(ok); return 0;}
+		if (mp4_scan) {mp4ScanImage(ok); return 0;}
+		if (mp4_carve) {
+			chkC();
+			auto clips = mp4ScanImage(corrupt);
+			if (clips.empty()) return 0;
+			// El destino es un directorio (-dst); si no se dio, se escribe junto a la imagen.
+			string base;
+			if (g_dst_path.size() && isdir(g_dst_path)) base = g_dst_path;
+			else {
+				size_t slash = corrupt.find_last_of("/\\");
+				base = slash == string::npos ? string(".") : corrupt.substr(0, slash);
+			}
+			for (size_t i = 0; i < clips.size(); i++) {
+				const auto& c = clips[i];
+				string out = base + "/carved_" + to_string(i) + ".MP4";
+				cout << '\n';
+				logg(I, "=== extrayendo clip ", i, " [", c.off, " .. ", c.end, ") -> ", out, " ===\n");
+				if (!mp4ExtractRange(corrupt, c.off, c.end, out)) {
+					logg(W, "no se pudo extraer el clip ", i, "\n");
+					continue;
+				}
+				if (c.has_moov && !c.truncated && !g_tolerant) {
+					// Indice intacto: el fichero deberia abrirse tal cual, y reconstruirlo
+					// con la referencia solo podria empeorarlo (perderia sus metadatos).
+					// OJO: "tiene moov" NO quiere decir "esta sano" — el dano puede estar
+					// en los datos (en el banco, un clip con el moov intacto salia con 407
+					// frames y errores de AAC). Por eso con '-tolerant', que es el usuario
+					// pidiendo explicitamente las capas de tolerancia, se pasan TODOS los
+					// clips por la reconstruccion.
+					logg(I, "clip ", i, ": moov intacto, se deja tal cual SIN VERIFICAR "
+						"(usa '-tolerant' para pasarlo tambien por la reconstruccion)\n");
+					continue;
+				}
+				logg(I, "clip ", i, ": ", c.note, "; reconstruyendo con la referencia\n");
+				try {
+					Mp4 mp4c;
+					g_mp4 = &mp4c;
+					mp4c.parseOk(ok);
+					mp4c.repair(out);
+				} catch (const char* e) {
+					logg(W, "clip ", i, ": la reconstruccion fallo (", e, ")\n");
+				} catch (const std::exception& e) {
+					logg(W, "clip ", i, ": la reconstruccion fallo (", e.what(), ")\n");
+				}
+			}
+			return 0;
+		}
 		if (ts_carve) {
 			chkC();
 			auto recs = tsScanImage(corrupt);
