@@ -4,6 +4,12 @@
 #include <fstream>
 
 #include "file.h"
+#include "mp4.h"
+#include "track.h"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
 
 using namespace std;
 
@@ -14,6 +20,22 @@ inline uint32_t be32(const uchar* p) {
 }
 inline uint64_t be64(const uchar* p) {
 	return ((uint64_t)be32(p) << 32) | (uint64_t)be32(p + 4);
+}
+
+// Las rutas de Windows llevan '\', que en JSON es el caracter de escape: sin esto
+// "C:\work\untrunc" es JSON invalido y cualquier parser lo rechaza.
+string jsonEscape(const string& s) {
+	string r;
+	r.reserve(s.size() + 8);
+	for (char c : s) {
+		if (c == '\\' || c == '"') { r += '\\'; r += c; }
+		else if (c == '\n') r += "\\n";
+		else if (c == '\r') r += "\\r";
+		else if (c == '\t') r += "\\t";
+		else if ((unsigned char)c < 0x20) continue;
+		else r += c;
+	}
+	return r;
 }
 
 bool isPrintable4(const uchar* p) {
@@ -227,7 +249,7 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 	const string map_path = filename + ".mp4map.json";
 	ofstream out(map_path.c_str(), ios::binary);
 	if (out) {
-		out << "{\n  \"image\": \"" << filename << "\",\n";
+		out << "{\n  \"image\": \"" << jsonEscape(filename) << "\",\n";
 		out << "  \"image_bytes\": " << file_size << ",\n";
 		out << "  \"ftyp_hits\": " << ftyps.size() << ",\n";
 		out << "  \"beacons\": " << beacons.size() << ",\n";
@@ -271,4 +293,56 @@ bool mp4ExtractRange(const string& image, off_t beg, off_t end, const string& ou
 		pos += to_int64(n);
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Perfil de camara (v0.2 Fase 2, ultimo pendiente).
+//
+// Un perfil NO es un JSON con parametros: es un MP4 corto y valido de la misma camara
+// y el mismo modo de grabacion. La razon es estructural — parseHealthy() abre la
+// referencia con avformat_open_input() POR RUTA, y genDynPatterns() aprende los
+// patrones de los BYTES REALES del fichero sano (muestrea ~100 transiciones de chunk
+// con getFragment). Un perfil sin datos no podria alimentar ese aprendizaje.
+//
+// La consecuencia practica se midio en el banco (HEVC 4K ~48 Mbps, clip de 18 s /
+// 108 MB), reparando el mismo GP2 con perfiles de distinto tamano:
+//   12 MB (1.8 s) -> 391 frames y aviso de DTS no monotono
+//   24 MB (3.6 s) -> 391 frames, igual
+//   48 MB (8 s)   -> 408 frames LIMPIO = EXACTAMENTE el resultado de la referencia
+//                    completa de 108 MB
+// Es decir: un perfil util pesa MB, no KB. Quien monte una biblioteca de perfiles debe
+// contar con alojar unos segundos de video real por camara y modo, no un fichero de
+// texto. A cambio no hace falta ningun codigo de carga nuevo: un perfil se pasa como
+// referencia igual que cualquier fichero sano.
+//
+// Este JSON es el acompanante del perfil: lo que un emparejador necesita para elegir
+// el perfil correcto ante un fichero roto, sin abrir todos los perfiles.
+void Mp4::writeProfileJson(const string& path, const string& source, off_t profile_bytes) {
+	ofstream out(path.c_str(), ios::binary);
+	if (!out) { logg(W, "no se pudo escribir ", path, "\n"); return; }
+
+	out << "{\n";
+	out << "  \"kind\": \"untrunc camera profile\",\n";
+	out << "  \"note\": \"el perfil es el .MP4 hermano de este fichero; se pasa como referencia\",\n";
+	out << "  \"source\": \"" << jsonEscape(source) << "\",\n";
+	out << "  \"profile_bytes\": " << profile_bytes << ",\n";
+	out << "  \"ftyp\": \"" << ftyp_ << "\",\n";
+	out << "  \"tracks\": [\n";
+	for (size_t i = 0; i < tracks_.size(); i++) {
+		Track& t = tracks_[i];
+		out << "    {\"codec\": \"" << t.codec_.name_ << "\""
+		    << ", \"handler\": \"" << t.handler_type_ << "\""
+		    << ", \"timescale\": " << t.timescale_
+		    << ", \"constant_duration\": " << t.constant_duration_
+		    << ", \"samples\": " << t.getNumSamples();
+		if (AVCodecParameters* cp = t.codec_.av_codec_params_) {
+			if (cp->width > 0)  out << ", \"width\": " << cp->width;
+			if (cp->height > 0) out << ", \"height\": " << cp->height;
+			if (cp->sample_rate > 0) out << ", \"sample_rate\": " << cp->sample_rate;
+			if (cp->bit_rate > 0) out << ", \"bit_rate\": " << cp->bit_rate;
+		}
+		out << "}" << (i + 1 < tracks_.size() ? "," : "") << "\n";
+	}
+	out << "  ]\n}\n";
+	logg(I, "metadatos del perfil: ", path, "\n");
 }

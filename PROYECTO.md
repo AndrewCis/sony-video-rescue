@@ -40,7 +40,7 @@ para reparar RSV de Sony. Ese fork solo sabía reparar archivos *truncados*
 | Versión | Alcance | Estado |
 |---|---|---|
 | **v0.1 — Sony XAVC** | Banco de pruebas, mapa de daño, rescate parcial, freeze+audio, informe JSON | ✅ **Completa y superada** |
-| **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ⚠️ ~85% (MPEG-TS ✅; tolerancia genérica ✅; huecos de línea de tiempo ✅; validación por decodificador ✅; carving genérico ✅; **falta**: perfiles de cámara persistibles) |
+| **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ✅ ~95% (tolerancia genérica, huecos de línea de tiempo, validación por decodificador, carving genérico y perfiles de cámara — todo verificado en banco; queda validar H.264 con un XAVC S real) |
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
 | **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta biblioteca de perfiles y exponer lo nuevo en la GUI) |
 
@@ -220,10 +220,13 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
   `AV_EF_EXPLODE`; por defecto solo los GOPs que tocan el daño, con `-deep` todos.
 - [x] **Carving genérico** (`-mp4-scan` / `-mp4-carve`): encuentra MP4/MOV dentro de una
   imagen cruda por balizas `ftyp`/`mdat`/`moov`, incluso sin cabecera.
-- [ ] **Perfiles de cámara formalizados** (ÚNICO PENDIENTE de v0.2): hoy el aprendizaje
-  de la referencia es en memoria. Falta: guardar/cargar un perfil como archivo (patrón
-  de entrelazado, tamaños de paquete, GOP, SPS/PPS, balizas) reutilizable sin
-  re-analizar la referencia cada vez.
+- [x] **Perfiles de cámara** (`-profile-save`): un perfil **no puede ser un JSON de
+  parámetros** — `parseHealthy()` abre la referencia por ruta con libavformat y
+  `genDynPatterns()` aprende de sus **bytes reales**. Un perfil es un **MP4 corto y
+  válido** de la misma cámara y modo, que se pasa como referencia sin código nuevo.
+  Medido: 12 y 24 MB degradan el resultado (391 frames); **48 MB reproduce exactamente**
+  el de la referencia completa (408 limpios). O sea: un perfil pesa MB, no KB — dato
+  clave para diseñar la biblioteca comunitaria.
 - [ ] Corpus de prueba multi-marca con clips REALES (hoy el banco genérico se fabrica
   remuxeando los clips Sony: `testbed/make-generic-patients.ps1`). Falta material de
   Canon/DJI/GoPro/iPhone de verdad.

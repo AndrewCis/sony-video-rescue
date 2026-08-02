@@ -111,6 +111,9 @@ public:
 	// cero antes de cada reparacion o, con '-mp4-carve', el segundo clip hereda las del
 	// primero.
 	static void resetToleranceStats();
+	// Metadatos que acompanan a un perfil de camara (ver mp4carve.cpp): lo que un
+	// emparejador necesita para elegir el perfil correcto sin abrirlos todos.
+	void writeProfileJson(const std::string& path, const std::string& source, off_t profile_bytes);
 
 	bool wouldMatch(const WouldMatchCfg& cfg);
 	bool wouldMatch2(const uchar* start);

@@ -40,7 +40,14 @@ using namespace std;
 uint64_t Mp4::step_ = 1;
 
 Mp4::~Mp4() {
+	// El orden importa: los atomos (BufferedAtom) leen a traves de current_file_, asi
+	// que hay que destruirlos ANTES de cerrar el fichero.
 	delete root_atom_;
+	// current_file_ se quedaba sin liberar: ademas de la fuga, el FILE* seguia abierto y
+	// en Windows eso impide borrar o renombrar el fichero despues (lo destapo
+	// '-profile-save', que no podia borrar su recorte intermedio).
+	delete current_file_;
+	current_file_ = nullptr;
 }
 
 void Mp4::parseHealthy() {

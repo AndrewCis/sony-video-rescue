@@ -83,6 +83,9 @@ void usage() {
 	     << "other options:\n"
 	     << "-ms  - make streamable\n"
 	     << "-sh  - shorten\n"
+	     << "-profile-save <ok.mp4> [MB] - build a shareable camera profile: a short, valid MP4 of the same\n"
+	     << "        camera+mode, usable as reference for broken files. Default size = half the file (min 48MB);\n"
+	     << "        measured: too small a profile degrades the repair (see mp4carve.cpp)\n"
 	     << "-u <mdat-file> <moov-file> - unite fragments\n"
 	     << "\n"
 	     << "logging options:\n"
@@ -133,6 +136,7 @@ int main(int argc, char *argv[]) {
 	bool mp4_carve = false;
 	bool shorten = false;
 	bool force_shorten = false;
+	bool profile_save = false;
 	off_t arg_offset = -1;
 	int arg_step = -1;
 	int arg_range = -1;
@@ -167,6 +171,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "st") arg_step = kExpectArg;
 			else if (a == "sh") shorten = true;
 			else if (a == "fsh") force_shorten = shorten = true;
+			else if (a == "profile-save") profile_save = true;
 			else if (a == "lsm") listm = true;
 			else if (a == "s") g_ignore_unknown = true;
 			else if (a == "k") g_dont_exclude = true;
@@ -467,6 +472,62 @@ int main(int argc, char *argv[]) {
 		}
 		if (unite) {chkC(); Mp4::unite(ok, corrupt); return 0;}
 		if (shorten) {Mp4::shorten(ok, corrupt.size() ? stoi(corrupt) : 500, force_shorten); return 0;}
+		if (profile_save) {
+			// Un perfil de camara es un MP4 CORTO Y VALIDO del mismo modelo y modo, no un
+			// fichero de parametros: parseHealthy() abre la referencia por ruta con
+			// libavformat y genDynPatterns() aprende de sus bytes reales. Ver la nota
+			// larga en mp4carve.cpp con las medidas de que tamano hace falta.
+			off_t fsz = 0;
+			{ FileRead f(ok); fsz = f.length(); }
+			int mb = corrupt.size() ? stoi(corrupt) : 0;
+			if (mb <= 0) mb = (int)max<off_t>(48, (fsz / 2) >> 20);
+			if (((off_t)mb << 20) >= fsz) {
+				logg(W, "el fichero ya mide ", fsz >> 20, " MB: usalo tal cual como perfil\n");
+				return 0;
+			}
+			logg(I, "creando perfil de ", mb, " MB a partir de ", ok, "\n");
+
+			// paso 1: recortar (deja el moov describiendo mas muestras de las que quedan)
+			Mp4::shorten(ok, mb, true);
+			const string ext = getMovExtension(ok);
+			const string shortp = ss(ok + "_fshort-", mb, ext);
+
+			// paso 2: repararlo CONTRA SI MISMO -> un MP4 corto y consistente
+			string fixedp;
+			{
+				Mp4 m;
+				g_mp4 = &m;
+				m.parseOk(ok);
+				fixedp = m.getPathRepaired(ok, shortp);
+				m.repair(shortp);
+			}
+
+			// paso 3: renombrarlo a algo reconocible y describirlo
+			const string base = ok.substr(0, ok.find_last_of('.') == string::npos ? ok.size() : ok.find_last_of('.'));
+			string profp = base + ".profile" + ext;
+			remove(profp.c_str());
+			if (rename(fixedp.c_str(), profp.c_str()) != 0) {
+				logg(W, "no se pudo renombrar ", fixedp, " -> ", profp, "; se deja donde esta\n");
+				profp = fixedp;
+			}
+			// el recorte intermedio ya no hace falta; si sigue abierto en la cache de
+			// ficheros de untrunc el borrado falla, y entonces se dice en vez de dejarlo
+			// ahi en silencio
+			if (remove(shortp.c_str()) != 0)
+				logg(W, "borra a mano el intermedio: ", shortp, "\n");
+
+			off_t psz = 0;
+			{ FileRead f(profp); psz = f.length(); }
+			{
+				Mp4 m;
+				g_mp4 = &m;
+				m.parseOk(profp);
+				m.writeProfileJson(base + ".profile.json", ok, psz);
+			}
+			logg(I, "perfil listo: ", profp, " (", psz >> 20, " MB)\n");
+			logg(I, "usalo como referencia igual que un fichero sano: untrunc <perfil> <roto>\n");
+			return 0;
+		}
 		if (listm) {Mp4::listm(ok); return 0;}
 
 		Mp4 mp4;

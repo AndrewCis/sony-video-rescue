@@ -6,9 +6,17 @@
 > Claude), **lee esto junto con PROYECTO.md**. Aquí está el "por qué" detrás de
 > cada línea de código no obvia.
 >
-> Última actualización: 2026-07-08. Estado del repo: 22 commits, último `docs`. Hitos
-> recientes: auto-emparejamiento de referencia (`-refs`), audio verificado por oído
-> sobre datos reales, diseño v0.2 multi-marca (`DISENO-v0.2.md`).
+> Última actualización: 2026-08-02. Repo: `AndrewCis/sony-video-rescue` (privado), 34
+> commits. Hitos recientes: **v0.2 Fase 2 cerrada** — tolerancia genérica (`-tolerant`),
+> restauración de huecos de la línea de tiempo, validación por decodificador
+> (`-tolerant-deep`), carving de MP4 genéricos (`-mp4-scan` / `-mp4-carve`) y perfiles
+> de cámara (`-profile-save`). Antes: MPEG-TS completo (`-ts-*`), auto-emparejamiento de
+> referencia (`-refs`) y audio verificado por oído sobre datos reales.
+>
+> **Para compilar: `.\build.ps1`** (no `make` a secas — ver trampas 27 y 28).
+> **Para la regresión: `testbed\run-harness.ps1 -Exe ...\untrunc-60.exe`** (el `-Exe` es
+> obligatorio, ver trampa 29). Números de referencia que deben salir siempre:
+> 912 / 832 / 686 / 847 / 846 / 357 / 912 frames.
 
 ---
 
@@ -258,7 +266,7 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     **una vez consumido el `mdat`, lo único que puede seguir legítimamente es un `moov`
     final**.
 
-33. **Estado estático + varios ficheros en el mismo proceso = informes contaminados.**
+33. **Estado estatico + varios ficheros en el mismo proceso = informes contaminados.**
     Las estadísticas de las pasadas de tolerancia viven en un estado de fichero
     (`g_tol_stats`). `-mp4-carve` repara varios clips en una sola ejecución, así que el
     segundo heredaba las cifras del primero: los informes de los clips 2 y 3 declaraban
@@ -267,7 +275,22 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     empezar cada reparación. Se detectó comparando el JSON con lo que decía la consola
     ("ninguna muestra sospechosa") — **las dos salidas no coincidían**.
 
-34. **"Tiene moov" no significa "está sano".** Al hacer carving es tentador dejar
+34. **Un perfil de cámara NO puede ser un fichero de parámetros.** `parseHealthy()` abre
+    la referencia con `avformat_open_input()` **por ruta**, y `genDynPatterns()` aprende
+    los patrones de los **bytes reales** del fichero sano (~100 transiciones de chunk vía
+    `getFragment`). Sin datos no hay aprendizaje. Un perfil es un **MP4 corto y válido**
+    — y entonces no hace falta ningún código de carga nuevo: se pasa como referencia.
+    Medido en el banco (HEVC 4K ~48 Mbps): 12 MB y 24 MB → 391 frames con aviso de DTS
+    no monótono; **48 MB → 408 limpios, idéntico a la referencia de 108 MB**. Un perfil
+    útil pesa MB, no KB.
+
+35. **`~Mp4` no liberaba `current_file_`.** Además de la fuga, el `FILE*` seguía abierto
+    y en Windows eso **impide borrar o renombrar el fichero** después. Lo destapó
+    `-profile-save`, que no lograba borrar su recorte intermedio de 54 MB. Al arreglarlo,
+    el orden importa: primero `delete root_atom_` (los `BufferedAtom` leen a través de
+    `current_file_`) y después el fichero.
+
+36. **"Tiene moov" no significa "está sano".** Al hacer carving es tentador dejar
     intactos los clips cuyo índice sobrevivió. Medido: un clip con el `moov` perfecto y
     4 MB de ceros en los datos salía con 407 frames y errores de AAC. Si el usuario pidió
     `-tolerant`, hay que pasar **todos** los clips por la reconstrucción; y si no, decir

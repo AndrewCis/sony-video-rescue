@@ -269,7 +269,54 @@
 > se reensambla (para Sony y MPEG-TS si se hace, porque sus balizas estan repartidas por
 > TODO el fichero: ver `-rsv-carve` y `-ts-carve`).
 >
-> PENDIENTE de Fase 2: perfiles de camara persistibles (JSON) + libreria y emparejador.
+> **INCREMENTO 4 — perfiles de camara** (`-profile-save`). Cierra la Fase 2, y el
+> resultado contradice el plan original: **un perfil no puede ser un JSON de parametros.**
+>
+> La razon es estructural y se ve leyendo el codigo: `parseHealthy()` abre la referencia
+> con `avformat_open_input()` **por ruta**, y `genDynPatterns()` aprende los patrones de
+> los **bytes reales** del fichero sano (muestrea ~100 transiciones de chunk con
+> `getFragment`). Un fichero de parametros no puede alimentar ese aprendizaje. Un perfil
+> tiene que ser **un MP4 corto y valido de la misma camara y el mismo modo**.
+>
+> La buena noticia: eso **no necesita ningun codigo de carga nuevo**. Un perfil se pasa
+> como referencia igual que cualquier fichero sano — `untrunc <perfil> <roto>` — y todo
+> el motor funciona sin cambios.
+>
+> **Cuanto tiene que pesar un perfil? Medido**, reparando el mismo GP2 con perfiles de
+> distinto tamano sacados de la misma referencia de 108 MB (HEVC 4K ~48 Mbps, 18 s):
+>
+> | perfil | duracion | resultado |
+> |---|---|---|
+> | 12 MB | ~1.8 s | 391 frames + aviso de DTS no monotono |
+> | 24 MB | ~3.6 s | 391 frames, igual |
+> | **48 MB** | **~8 s** | **408 frames LIMPIO = identico a la referencia completa** |
+> | 108 MB | 18 s | 408 frames LIMPIO (referencia) |
+>
+> Es decir: **un perfil util pesa MB, no KB.** Quien monte la biblioteca comunitaria debe
+> contar con alojar unos segundos de video real por camara y modo — con las
+> implicaciones practicas y de licencia que eso tiene — y no un fichero de texto. Esto
+> hay que decidirlo antes de construir la biblioteca, no despues.
+>
+> `-profile-save <ok.mp4> [MB]` encadena lo que ya existia: recorta con `-fsh`, repara
+> el recorte **contra el propio fichero sano** (asi las tablas quedan consistentes con
+> los datos que quedan) y renombra el resultado a `<nombre>.profile.MP4`, con un
+> `<nombre>.profile.json` al lado: ftyp, y por pista codec/handler/timescale/
+> duracion constante/muestras/resolucion/sample rate/bitrate. Ese JSON es lo que un
+> **emparejador** necesita para elegir el perfil correcto ante un fichero roto sin abrir
+> todos los perfiles. Por defecto toma la mitad del fichero (minimo 48 MB), que es donde
+> convergio la medida.
+> **VERIFICADO**: el perfil de 54 MB generado por el comando repara GP2 con el resultado
+> **exacto** de la referencia completa (9 sospechosas -> 9 descartadas, 0.375375 s
+> congelados, 408 frames limpios).
+>
+> **Bug de fondo que destapo:** `~Mp4` no liberaba `current_file_`. Ademas de la fuga, el
+> `FILE*` quedaba abierto y en Windows eso impide borrar o renombrar el fichero despues
+> — `-profile-save` no podia borrar su recorte intermedio. Arreglado destruyendo primero
+> `root_atom_` (los `BufferedAtom` leen a traves de `current_file_`) y despues el fichero.
+>
+> PENDIENTE (ya fuera de la Fase 2): la **biblioteca** de perfiles y el **emparejador**
+> automatico que, dado un fichero roto, elija el perfil adecuado leyendo su codec /
+> resolucion / fps (o el `gop_bytes` en el caso Sony, que ya existe para `-refs`).
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el
