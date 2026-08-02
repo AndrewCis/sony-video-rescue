@@ -314,9 +314,84 @@
 > — `-profile-save` no podia borrar su recorte intermedio. Arreglado destruyendo primero
 > `root_atom_` (los `BufferedAtom` leen a traves de `current_file_`) y despues el fichero.
 >
-> PENDIENTE (ya fuera de la Fase 2): la **biblioteca** de perfiles y el **emparejador**
-> automatico que, dado un fichero roto, elija el perfil adecuado leyendo su codec /
-> resolucion / fps (o el `gop_bytes` en el caso Sony, que ya existe para `-refs`).
+> **INCREMENTO 5 — biblioteca de perfiles y emparejador** (`src/profile.cpp`:
+> `-fingerprint`, `-profile-index`, `-profile-match`, `-profile-repair`). Quita el
+> requisito mas duro de toda la herramienta: **ya no hace falta tener una referencia
+> sana propia**, basta con que alguien haya aportado un perfil de esa camara.
+>
+> **1. Huella (`-fingerprint`).** Lo que se puede saber de un fichero, con indice o sin
+> el. Con moov: contenedor, marca del ftyp, codec, resolucion, fps, audio, frecuencia.
+> Sin moov, por orden: el `ftyp` (que sobrevive porque esta en el byte 0 — y su marca a
+> veces identifica la familia: `XAVC` es Sony), la reticula MPEG-TS, las balizas rtmd
+> (que dan el MODO de grabacion), y los conjuntos de parametros del bitstream.
+>
+> **HALLAZGO ESTRUCTURAL que limita esto** (medido, no supuesto): en un MP4 `hvc1` los
+> conjuntos de parametros viven **SOLO en el `hvcC` del moov**. Se comprobo sobre GP1:
+> **cero** start codes en los datos. Es decir, un MP4 `hvc1` sin moov **no se puede
+> identificar por su video** — no es un fallo del olfateador, es que la informacion ya
+> no esta en el fichero. Sony y MPEG-TS si se identifican sin moov porque sus balizas
+> estan repartidas por TODO el fichero. Cuando no hay ninguna senal el emparejador **lo
+> dice y se niega a elegir** en vez de inventarse una respuesta (salvo que la biblioteca
+> tenga un unico perfil, y aun asi avisa de que no esta comprobado).
+>
+> Primer intento del olfateador: buscar el byte `0x67` (SPS de H.264) en los datos. En
+> 108 MB de HEVC dio **2976 "coincidencias"** y declaro el fichero H.264. Arreglado
+> exigiendo que el NAL venga DELIMITADO como en un stream real: start code Annex-B, o
+> prefijo de longitud de 4 bytes **encadenado** (donde acaba este NAL empieza otro con
+> longitud plausible).
+>
+> **2. Emparejador.** Codec y resolucion son cribas duras; fps, audio y marca afinan; y
+> el desempate que de verdad importa es el **modo de grabacion** (`gop_bytes`), porque
+> dos perfiles de la misma camara coinciden en todo lo demas y usar el modo equivocado
+> es lo que destrozaba el audio (BITACORA §6). Cada puntuacion se **explica**, para que
+> la eleccion se pueda discutir en vez de tragarsela.
+> **VERIFICADO** con una biblioteca de 3 perfiles (dos Sony del mismo modelo que solo se
+> distinguen por el modo, y uno generico):
+>
+> | fichero roto | como se identifica | elegido | por que |
+> |---|---|---|---|
+> | GP2 (generico, con moov) | moov | Generico-HEVC-AAC (93 pts) | los Sony bajan a 80 por `audio!=` |
+> | P6 (Sony modo A, SIN moov) | ftyp `XAVC` + balizas | SonyXAVC-modoA (45) | modo x1.00 vs x1.86 del otro |
+> | PB (Sony modo B, SIN moov) | ftyp `XAVC` + balizas | SonyXAVC-modoB (45) | modo x1.002 vs x1.87 del otro |
+>
+> **3. `-profile-repair` no solo elige el perfil: elige el CAMINO.** Reparar un XAVC por
+> la via clasica da un resultado pobre, y un MPEG-TS no se repara como un MP4. La huella
+> ya dice cual es, asi que despacha sola. Resultados de punta a punta, **sin que el
+> usuario indique referencia alguna**: GP2 -> identico a la referencia completa; P6 ->
+> **912 frames y 38.038 s**, el mismo numero del harness con la referencia de 512 MB;
+> PB -> 276 frames y 12.012 s en video y audio, la verdad medida.
+>
+> **4. Los perfiles se VERIFICAN al crearse.** Es lo mas importante del incremento.
+> Un perfil puede salir defectuoso sin que se note: uno de C2490 al 41% declaraba los
+> 276 fotogramas correctos con las duraciones correctas y aun asi solo **265
+> decodificaban**. Por eso `-profile-save` ahora, tras crear el perfil, trunca el propio
+> original y lo repara DOS veces — con el original y con el perfil — y compara.
+> Dos cosas que costaron un intento cada una:
+> - el banco debe ejercitar datos que el perfil **no contiene**, o la prueba es circular
+>   (con un banco del 25%, dentro del propio perfil, el perfil defectuoso aprobaba);
+> - hay que **decodificar**, no mirar el moov: la geometria salia perfecta y el fallo
+>   estaba en el bitstream.
+>
+> El veredicto es **graduado**, no un aprobado/suspenso: las duraciones son criba dura
+> (si no cuadran, el fichero saldria desincronizado y no se debe usar), pero el
+> rendimiento se informa en porcentaje — un perfil que recupera el 96% de lo que daria
+> la referencia completa **no es defectuoso** para quien no tiene ninguna referencia; lo
+> que no se puede es callarselo. Medido: los perfiles genericos reproducen el resultado
+> **exacto**; los de Sony se quedan en ~96% (el camino Sony se apoya mas en la estructura
+> aprendida de la referencia). Con `-profile-quick` se salta la comprobacion.
+>
+> **5. Bug de raiz arreglado por el camino:** cuando la deteccion de GOP no puede contar
+> el primer bloque rtmd (le pasa a C2490), caia a un **12 fijo** siendo el GOP real 24 —
+> y el chunk de audio salia a la mitad (96096 en vez de 192192 bytes). El fichero
+> original lo sobrevivia porque conserva su propia tabla de chunks, pero un PERFIL
+> generado asi **congelaba la geometria equivocada** y desincronizaba el audio a la mitad
+> (6.005 s donde el original da 12.012 s). Ahora el respaldo sale del espaciado de
+> keyframes de la referencia sana, que **es** la estructura de GOP: da 24, correcto.
+> Suite Sony byte-identica tras el cambio.
+>
+> PENDIENTE: publicar una biblioteca real (implica alojar decenas de MB de video por
+> camara y modo, con sus implicaciones practicas y de licencia) y exponer todo esto en la
+> GUI, que sigue ofreciendo solo los tres modos originales.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

@@ -131,6 +131,9 @@ struct H265MiniParams {
 	int num_extra_slice_header_bits = 0;
 	bool dependent_slices = false;
 	int addr_bits = 0;  // width of slice_segment_address, for non-first slices
+	// resolucion en muestras de luma: la usa la huella digital para reconocer un
+	// fichero roto SIN moov (el SPS vive en los datos, el indice no)
+	int width = 0, height = 0;
 };
 
 bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
@@ -163,6 +166,8 @@ bool parseH265SpsMini(const uchar* data, int size, H265MiniParams& out) {
 	int width = br.golomb();   // pic_width_in_luma_samples
 	int height = br.golomb();  // pic_height_in_luma_samples
 	if (br.overflow || width <= 0 || height <= 0) return false;
+	out.width = width;
+	out.height = height;
 	if (br.bits(1)) {                 // conformance_window_flag
 		for (int i = 0; i < 4; i++) br.golomb();
 	}
@@ -1458,6 +1463,34 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		return;
 	}
 	logg(I, "video track: ", video_track_idx, " (", (is_hevc ? "HEVC" : "H.264"), "), audio tracks: ", num_audio_tracks, ", rtmd track: ", rtmd_track_idx, "\n");
+
+	// Mejor respaldo que el 12 fijo: la REFERENCIA esta sana y su tabla de keyframes ES
+	// la estructura de GOP. Solo se usa como punto de partida — si la deteccion sobre el
+	// fichero roto tiene exito, manda ella.
+	//
+	// Importa mas de lo que parece: cuando la deteccion falla (con C2490 no puede contar
+	// el primer bloque rtmd), el 12 fijo hace que el chunk de audio salga a la mitad
+	// (96096 en vez de 192192 bytes). El fichero original sobrevive porque conserva su
+	// propia tabla de chunks, pero un PERFIL generado con ese valor congela la geometria
+	// equivocada y desincroniza el audio a la mitad en todo lo que se repare con el.
+	{
+		const auto& kfs = tracks_[video_track_idx].keyframes_;
+		if (kfs.size() >= 3) {
+			vector<int> gaps;
+			for (size_t i = 1; i < kfs.size(); i++) {
+				int g = kfs[i] - kfs[i - 1];
+				if (g > 0 && g <= 300) gaps.push_back(g);
+			}
+			if (gaps.size() >= 2) {
+				sort(gaps.begin(), gaps.end());
+				int med = gaps[gaps.size() / 2];
+				if (med >= 2 && med <= 300) {
+					frames_per_gop = med;
+					logg(I, "GOP de la referencia por espaciado de keyframes: ", med, " frames\n");
+				}
+			}
+		}
+	}
 
 	// Select AUD pattern based on codec
 	const uchar* aud_pattern = is_hevc ? aud_pattern_hevc : aud_pattern_h264;
@@ -3011,4 +3044,94 @@ bool rsvSelfTest() {
 	logg(I, "  hevcSlicePocLsb:  ", slice_calls, " calls (", slice_ok, " returned a POC), no crash\n");
 	logg(I, "rsv self-test PASSED: all bit-parser paths terminated safely on truncated/random input\n");
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Huella de video desde datos CRUDOS (sin moov).
+//
+// Cuando el indice se perdio no hay stsd que leer: lo unico que queda del formato
+// esta en el propio bitstream, en los conjuntos de parametros. Se busca un SPS y se
+// saca de el la resolucion, que es la primera criba para elegir un perfil de camara.
+//
+// Contra falsos positivos: la cabecera de un SPS son dos bytes muy comunes, asi que no
+// basta con encontrarla — hay que PARSEAR y quedarse con la resolucion mas repetida
+// entre todos los aciertos. Un byte suelto que casualmente parezca un SPS no va a
+// coincidir 20 veces con la misma resolucion plausible.
+RawVideoHint sniffRawVideoParams(const string& filename, off_t max_scan_bytes) {
+	RawVideoHint hint;
+	FileRead file(filename);
+	const off_t file_size = file.length();
+	const off_t limit = max_scan_bytes > 0 ? min(file_size, max_scan_bytes) : file_size;
+
+	const size_t CHUNK = 8 * 1024 * 1024;
+	const size_t OVERLAP = 256;   // un SPS entero cabe de sobra
+	vector<uchar> buf(CHUNK + OVERLAP);
+
+	map<pair<int, int>, int> votes;
+	int avc_hits = 0;
+	off_t pos = 0;
+	while (pos < limit) {
+		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, limit - pos));
+		file.seek(pos);
+		file.readChar((char*)buf.data(), to_read);
+
+		for (size_t i = 4; i + 64 <= to_read; i++) {
+			// La cabecera de un NAL son uno o dos bytes muy comunes: encontrarlos no
+			// significa nada por si solo. Solo cuenta si viene DELIMITADA como en un
+			// stream real — start code Annex-B, o prefijo de longitud de 4 bytes
+			// ENCADENADO (estilo MP4): donde acaba este NAL debe empezar otro con una
+			// longitud tambien plausible. Sin esta comprobacion, buscar el byte 0x67 en
+			// 108 MB de HEVC daba 2976 "coincidencias" y el fichero se declaraba H.264.
+			const uchar* p = buf.data() + i;
+			bool annexb = (p[-1] == 0x01 && p[-2] == 0x00 && p[-3] == 0x00);
+			bool prefixed = false;
+			if (!annexb) {
+				uint32_t len = ((uint32_t)p[-4] << 24) | ((uint32_t)p[-3] << 16) |
+				               ((uint32_t)p[-2] << 8) | (uint32_t)p[-1];
+				if (len >= 16 && len <= 8u * 1024 * 1024 && (size_t)(i + len + 4) <= to_read) {
+					const uchar* q = buf.data() + i + len;
+					uint32_t len2 = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) |
+					                ((uint32_t)q[2] << 8) | (uint32_t)q[3];
+					prefixed = (len2 >= 16 && len2 <= 8u * 1024 * 1024);
+				}
+			}
+			if (!annexb && !prefixed) continue;
+
+			// HEVC: nal_unit_type 33 (SPS) => primer byte 33<<1 = 0x42, segundo 0x01
+			if (p[0] == 0x42 && p[1] == 0x01) {
+				H265MiniParams sps;
+				if (parseH265SpsMini(p + 2, (int)min<size_t>(to_read - i - 2, 160), sps)
+				    && sps.width >= 128 && sps.width <= 16384 && sps.height >= 96 && sps.height <= 16384) {
+					votes[{sps.width, sps.height}]++;
+				}
+			}
+			// H.264: nal_ref_idc=3, type=7 => 0x67, seguido del profile_idc (66/77/100/
+			// 122/244 son los de camara). No hay parser de resolucion para AVC: solo se
+			// reconoce el codec.
+			else if (p[0] == 0x67 && (p[1] == 100 || p[1] == 77 || p[1] == 66 || p[1] == 122 || p[1] == 244)) {
+				avc_hits++;
+			}
+		}
+		if (pos + to_int64(to_read) >= limit) break;
+		pos += to_int64(to_read) - to_int64(OVERLAP);
+	}
+
+	int best = 0;
+	for (const auto& kv : votes) {
+		if (kv.second > best) {
+			best = kv.second;
+			hint.width = kv.first.first;
+			hint.height = kv.first.second;
+		}
+	}
+	if (best >= 2) {                 // una sola coincidencia no basta
+		hint.ok = true;
+		hint.is_hevc = true;
+		hint.sps_hits = best;
+	} else if (avc_hits >= 4) {
+		hint.ok = true;
+		hint.is_hevc = false;        // resolucion desconocida: no hay parser AVC de tamano
+		hint.sps_hits = avc_hits;
+	}
+	return hint;
 }

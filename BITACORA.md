@@ -290,7 +290,37 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     el orden importa: primero `delete root_atom_` (los `BufferedAtom` leen a través de
     `current_file_`) y después el fichero.
 
-36. **"Tiene moov" no significa "está sano".** Al hacer carving es tentador dejar
+36. **En un MP4 `hvc1` los conjuntos de parámetros están SOLO en el moov.** El `hvcC`
+    del stsd los guarda, y el bitstream del mdat no los repite (a diferencia de `hev1`,
+    `avc3`, MPEG-TS o Annex-B). Comprobado sobre GP1: **cero** start codes en los datos.
+    Consecuencia para el emparejador: un MP4 `hvc1` sin moov **no se puede identificar
+    por su vídeo** — la información ya no está en el fichero. Sony y MPEG-TS sí, porque
+    sus balizas están repartidas por todo el fichero. Cuando no hay ninguna señal hay que
+    **decirlo y no elegir**, en vez de inventarse una respuesta.
+
+37. **Buscar una cabecera de NAL "a pelo" es puro ruido.** Primer intento del olfateador:
+    contar bytes `0x67` (SPS de H.264). En 108 MB de HEVC dio **2976 "coincidencias"** y
+    declaró el fichero H.264. Un byte, o dos, aparecen por azar cada pocos KB. Hay que
+    exigir que el NAL venga **delimitado** como en un stream real: start code Annex-B, o
+    prefijo de longitud de 4 bytes **encadenado** (donde acaba ese NAL debe empezar otro
+    con una longitud también plausible).
+
+38. **El respaldo del tamaño de GOP era un 12 fijo, y eso envenena los perfiles.** Cuando
+    `countConsecutiveRtmdPackets` no puede contar el primer bloque (le pasa a C2490), el
+    código caía a `frames_per_gop = 12` siendo el GOP real 24, y el chunk de audio salía
+    a la mitad (96096 en vez de 192192 bytes). El fichero original lo sobrevive porque
+    conserva su propia tabla de chunks — pero un **perfil** generado con ese valor congela
+    la geometría equivocada y desincroniza el audio a la mitad (6.005 s donde el original
+    da 12.012 s) en todo lo que se repare con él. Respaldo correcto: el **espaciado de
+    keyframes de la referencia sana**, que *es* la estructura de GOP.
+
+39. **Verificar un perfil mirando el moov no sirve; hay que decodificar.** El perfil malo
+    de C2490 declaraba los 276 fotogramas correctos, con las duraciones correctas, y aun
+    así **265 decodificaban**. Y el banco de prueba debe ejercitar datos que el perfil
+    **no contiene**: con un banco del 25% del original —dentro de los 53 MB del propio
+    perfil— la prueba es circular y el perfil defectuoso aprueba con nota.
+
+40. **"Tiene moov" no significa "está sano".** Al hacer carving es tentador dejar
     intactos los clips cuyo índice sobrevivió. Medido: un clip con el `moov` perfecto y
     4 MB de ceros en los datos salía con 407 frames y errores de AAC. Si el usuario pidió
     `-tolerant`, hay que pasar **todos** los clips por la reconstrucción; y si no, decir

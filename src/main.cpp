@@ -18,6 +18,7 @@
 
 							*/
 
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <set>
@@ -31,6 +32,7 @@
 #include "rsv.h"
 #include "rsv_ts.h"
 #include "mp4carve.h"
+#include "profile.h"
 
 using namespace std;
 
@@ -86,6 +88,11 @@ void usage() {
 	     << "-profile-save <ok.mp4> [MB] - build a shareable camera profile: a short, valid MP4 of the same\n"
 	     << "        camera+mode, usable as reference for broken files. Default size = half the file (min 48MB);\n"
 	     << "        measured: too small a profile degrades the repair (see mp4carve.cpp)\n"
+	     << "-profile-quick <ok.mp4> [MB] - as '-profile-save' but SKIPS the verification step (faster, profile unchecked)\n"
+	     << "-profile-index <dir> - census of a profile library; writes <dir>/library.json\n"
+	     << "-profile-match <dir> <broken> - show which profile of the library fits the broken file, and why\n"
+	     << "-profile-repair <dir> <broken> - pick the best profile automatically and repair with it\n"
+	     << "-fingerprint <file> - what can be told about a file (works without a moov: sniffs the data)\n"
 	     << "-u <mdat-file> <moov-file> - unite fragments\n"
 	     << "\n"
 	     << "logging options:\n"
@@ -137,6 +144,11 @@ int main(int argc, char *argv[]) {
 	bool shorten = false;
 	bool force_shorten = false;
 	bool profile_save = false;
+	bool profile_quick = false;
+	bool profile_index = false;
+	bool profile_match = false;
+	bool profile_repair = false;
+	bool fingerprint = false;
 	off_t arg_offset = -1;
 	int arg_step = -1;
 	int arg_range = -1;
@@ -172,6 +184,11 @@ int main(int argc, char *argv[]) {
 			else if (a == "sh") shorten = true;
 			else if (a == "fsh") force_shorten = shorten = true;
 			else if (a == "profile-save") profile_save = true;
+			else if (a == "profile-quick") { profile_save = true; profile_quick = true; }
+			else if (a == "profile-index") profile_index = true;
+			else if (a == "profile-match") profile_match = true;
+			else if (a == "profile-repair") profile_repair = true;
+			else if (a == "fingerprint") fingerprint = true;
 			else if (a == "lsm") listm = true;
 			else if (a == "s") g_ignore_unknown = true;
 			else if (a == "k") g_dont_exclude = true;
@@ -258,6 +275,53 @@ int main(int argc, char *argv[]) {
 		if (ts_demux) {rsvTsDemux(ok); return 0;}
 		if (ts_scan) {tsScanImage(ok); return 0;}
 		if (mp4_scan) {mp4ScanImage(ok); return 0;}
+		if (fingerprint) {
+			printFingerprint(probeFingerprint(ok), ss("huella de ", ok));
+			return 0;
+		}
+		if (profile_index) {indexProfileLibrary(ok); return 0;}
+		if (profile_match || profile_repair) {
+			chkC();   // <dir_de_perfiles> <fichero_roto>
+			auto lib = loadProfileLibrary(ok);
+			if (lib.empty()) {
+				logg(W, "no hay perfiles en ", ok, "; crealos con '-profile-save <sano.mp4>'\n");
+				return 0;
+			}
+			auto target = probeFingerprint(corrupt);
+			printFingerprint(target, ss("huella de ", corrupt));
+			cout << '\n';
+			string why;
+			int best = matchProfile(lib, target, true, &why);
+			if (best < 0) {
+				logg(W, "ningun perfil de la biblioteca sirve para este fichero\n");
+				logg(I, "hace falta un perfil de la misma camara y modo: "
+					"'untrunc -profile-save <clip_sano_de_esa_camara.mp4>'\n");
+				return 1;
+			}
+			logg(I, "elegido: ", why, "\n");
+			logg(I, "perfil: ", lib[best].media_path, "\n");
+			if (profile_match) return 0;
+			cout << '\n';
+			Mp4 mp4p;
+			g_mp4 = &mp4p;
+			mp4p.parseOk(lib[best].media_path);
+			// Elegir el perfil no basta: hay que entrar por el camino correcto. Reparar
+			// un XAVC de Sony por la via clasica da un resultado muy pobre (el PCM twos
+			// y el entrelazado rtmd la confunden), igual que un MPEG-TS no se repara
+			// como si fuera un MP4. La huella ya dice cual es.
+			if (target.container == "mpeg-ts") {
+				logg(I, "camino: MPEG-TS\n");
+				mp4p.repairTs(corrupt);
+			} else if (target.container == "sony-rsv" || target.brand == "XAVC") {
+				logg(I, "camino: Sony XAVC (rsv-ben)\n");
+				g_rsv_ben_mode = true;
+				mp4p.repairRsvBen(corrupt);
+			} else {
+				logg(I, "camino: ISO-BMFF generico\n");
+				mp4p.repair(corrupt);
+			}
+			return 0;
+		}
 		if (mp4_carve) {
 			chkC();
 			auto clips = mp4ScanImage(corrupt);
@@ -492,14 +556,28 @@ int main(int argc, char *argv[]) {
 			const string ext = getMovExtension(ok);
 			const string shortp = ss(ok + "_fshort-", mb, ext);
 
-			// paso 2: repararlo CONTRA SI MISMO -> un MP4 corto y consistente
+			// paso 2: repararlo CONTRA SI MISMO -> un MP4 corto y consistente.
+			// Por el camino QUE CORRESPONDA: construir un perfil Sony por la via clasica
+			// sale mal justo en lo que el perfil tiene que ensenar. Medido: un perfil de
+			// C2490 hecho asi daba 6.005 s de audio donde el original da 12.012 s — o
+			// sea, un perfil que desincroniza en vez de arreglar.
+			auto srcfp = probeFingerprint(ok);
+			const bool src_is_sony = (srcfp.container == "sony-rsv" || srcfp.brand == "XAVC");
 			string fixedp;
 			{
 				Mp4 m;
 				g_mp4 = &m;
 				m.parseOk(ok);
+				if (src_is_sony) {
+					logg(I, "origen Sony XAVC: se construye el perfil por el camino rsv-ben\n");
+					g_rsv_ben_mode = true;
+					m.repairRsvBen(shortp);
+				} else m.repair(shortp);
+				// OJO: DESPUES de reparar. El sufijo del nombre de salida depende de
+				// opciones que la propia reparacion activa sobre la marcha (con Sony se
+				// enciende el modo dinamico y el fichero sale como '..._fixed-dyn.MP4'),
+				// asi que calcularlo antes apunta a un fichero que no existe.
 				fixedp = m.getPathRepaired(ok, shortp);
-				m.repair(shortp);
 			}
 
 			// paso 3: renombrarlo a algo reconocible y describirlo
@@ -525,6 +603,113 @@ int main(int argc, char *argv[]) {
 				m.writeProfileJson(base + ".profile.json", ok, psz);
 			}
 			logg(I, "perfil listo: ", profp, " (", psz >> 20, " MB)\n");
+
+			// paso 4: VERIFICAR el perfil, no darlo por bueno.
+			//
+			// Un perfil puede salir defectuoso sin que se note: con C2490 uno del 41% del
+			// original reparaba 265 frames de 276 y con errores de NAL, mientras que el
+			// mismo fichero con la referencia entera sale limpio. Y no hay una regla
+			// simple de tamano que lo prediga — un perfil de C7418 con solo 4 keyframes
+			// funciona perfecto. La unica forma honesta de saberlo es PROBARLO.
+			//
+			// Banco: se trunca el propio original (el dano mas comun) y se repara dos
+			// veces, con el original y con el perfil. Si no coinciden, el perfil miente.
+			if (!profile_quick) {
+				const string probe = base + ".profile-check" + ext;
+				// El banco DEBE ejercitar datos que el perfil no contiene, o la prueba es
+				// circular: con un banco del 25% (dentro de los 53 MB del perfil) el
+				// perfil defectuoso de C2490 pasaba con nota, y sin embargo con un
+				// fichero del 60% recuperaba 265 frames de 276 y con errores de NAL.
+				const off_t probe_bytes = min<off_t>(fsz - 1,
+					max<off_t>(fsz * 3 / 5, ((off_t)mb << 20) + fsz / 8));
+				logg(I, "verificando el perfil contra un recorte del original (", probe_bytes >> 20, " MB)...\n");
+				if (!mp4ExtractRange(ok, 0, probe_bytes, probe)) {
+					logg(W, "no se pudo crear el banco de verificacion; el perfil queda SIN COMPROBAR\n");
+					return 0;
+				}
+
+				struct Geo { int64_t frames = 0; double vsec = 0, asec = 0; int dec = 0, dec_err = 0; bool ok = false; };
+				auto repairWith = [&](const string& ref) -> Geo {
+					Geo g;
+					string outp;
+					try {
+						Mp4 m;
+						g_mp4 = &m;
+						mute();
+						m.parseOk(ref);
+						if (src_is_sony) { g_rsv_ben_mode = true; m.repairRsvBen(probe); }
+						else m.repair(probe);
+						outp = m.getPathRepaired(ref, probe);
+					} catch (...) { unmute(); return g; }
+					unmute();
+					try {
+						Mp4 m2;
+						g_mp4 = &m2;
+						mute();
+						m2.parseOk(outp, true);
+						for (Track& t : m2.tracks_) {
+							if (t.handler_type_ == "vide") {
+								g.frames = t.getNumSamples();
+								if (t.timescale_ > 0) g.vsec = (double)t.duration_ / t.timescale_;
+							} else if (t.handler_type_ == "soun" && g.asec == 0 && t.timescale_ > 0) {
+								g.asec = (double)t.duration_ / t.timescale_;
+							}
+						}
+						g.ok = g.frames > 0;
+					} catch (...) {}
+					unmute();
+					g_mp4 = nullptr;
+					// contar lo que DECODIFICA, no lo que declara el moov
+					mute();
+					g.dec = decodeCountFrames(outp, &g.dec_err);
+					unmute();
+					if (!outp.empty()) remove(outp.c_str());
+					return g;
+				};
+
+				Geo truth = repairWith(ok);
+				Geo prof  = repairWith(profp);
+				remove(probe.c_str());
+
+				if (!truth.ok || !prof.ok) {
+					logg(W, "la verificacion no pudo completarse; el perfil queda SIN COMPROBAR\n");
+				} else {
+					const bool frames_ok = llabs(truth.frames - prof.frames) <= max<int64_t>(1, truth.frames / 100);
+					const bool vsec_ok = fabs(truth.vsec - prof.vsec) < 0.05;
+					const bool asec_ok = truth.asec <= 0 || fabs(truth.asec - prof.asec) < 0.05;
+					logg(I, "  con el original: ", truth.frames, " frames declarados, ", truth.dec,
+						" decodificados (", truth.dec_err, " errores), ", truth.vsec, " s video, ", truth.asec, " s audio\n");
+					logg(I, "  con el perfil  : ", prof.frames, " frames declarados, ", prof.dec,
+						" decodificados (", prof.dec_err, " errores), ", prof.vsec, " s video, ", prof.asec, " s audio\n");
+
+					// Las duraciones son criba DURA: si no cuadran, el fichero sale
+					// desincronizado y eso no se arregla mirandolo. El rendimiento, en
+					// cambio, se GRADUA: un perfil que recupera el 96% de lo que daria la
+					// referencia completa no es "defectuoso" — para quien no tiene NINGUNA
+					// referencia es la diferencia entre recuperar algo y no recuperar nada.
+					// Lo que no se puede hacer es callarselo.
+					const double rate = (truth.dec > 0 && prof.dec >= 0) ? (double)prof.dec / truth.dec : 1.0;
+					if (!frames_ok || !vsec_ok || !asec_ok) {
+						logg(W, "  GEOMETRIA DISTINTA: el perfil produce otra duracion o otro numero de\n");
+						logg(W, "  muestras que la referencia completa. Saldria desincronizado; NO lo uses.\n");
+						logg(W, "  Rehazlo mas grande: 'untrunc -profile-save \"", ok, "\" ",
+							(int)min<off_t>((fsz >> 20) - 1, (off_t)mb * 2), "'\n");
+					} else if (rate >= 0.99 && prof.dec_err <= truth.dec_err) {
+						logg(I, "  VERIFICADO: el perfil reproduce el resultado de la referencia completa\n");
+					} else if (rate >= 0.90) {
+						logg(I, "  VERIFICADO CON MERMA: recupera el ", (int)(rate * 100),
+							"% de los fotogramas que daria la referencia completa,\n");
+						logg(I, "  con la sincronia intacta. Es utilizable; para acercarte al 100% hazlo\n");
+						logg(I, "  mas grande: 'untrunc -profile-save \"", ok, "\" ",
+							(int)min<off_t>((fsz >> 20) - 1, (off_t)mb * 2), "'\n");
+					} else {
+						logg(W, "  MERMA GRANDE: solo recupera el ", (int)(rate * 100),
+							"% de los fotogramas de la referencia completa.\n");
+						logg(W, "  Rehazlo mas grande: 'untrunc -profile-save \"", ok, "\" ",
+							(int)min<off_t>((fsz >> 20) - 1, (off_t)mb * 2), "'\n");
+					}
+				}
+			}
 			logg(I, "usalo como referencia igual que un fichero sano: untrunc <perfil> <roto>\n");
 			return 0;
 		}

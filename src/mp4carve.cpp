@@ -5,6 +5,7 @@
 
 #include "file.h"
 #include "mp4.h"
+#include "rsv.h"
 #include "track.h"
 
 extern "C" {
@@ -326,14 +327,30 @@ void Mp4::writeProfileJson(const string& path, const string& source, off_t profi
 	out << "  \"note\": \"el perfil es el .MP4 hermano de este fichero; se pasa como referencia\",\n";
 	out << "  \"source\": \"" << jsonEscape(source) << "\",\n";
 	out << "  \"profile_bytes\": " << profile_bytes << ",\n";
+	// Firma del MODO de grabacion. Es el campo que decide entre dos perfiles de la MISMA
+	// camara con el mismo codec y la misma resolucion — y equivocarse ahi es lo que
+	// destrozaba el audio (BITACORA §6). Se mide sobre el fichero original, no sobre el
+	// recorte, porque el recorte podria no tener balizas suficientes.
+	off_t gop_bytes = 0;
+	try { gop_bytes = measureFileGopBytes(source); } catch (...) {}
+	out << "  \"gop_bytes\": " << gop_bytes << ",\n";
 	out << "  \"ftyp\": \"" << ftyp_ << "\",\n";
 	out << "  \"tracks\": [\n";
 	for (size_t i = 0; i < tracks_.size(); i++) {
 		Track& t = tracks_[i];
+		// fps explicito: no se puede derivar de la ficha, porque tras la reparacion las
+		// duraciones van POR MUESTRA y 'constant_duration' vale -1
+		double fps = 0;
+		{
+			int dur = t.constant_duration_ > 0 ? t.constant_duration_
+			        : (!t.times_.empty() ? t.times_[0] : 0);
+			if (dur > 0 && t.timescale_ > 0) fps = (double)t.timescale_ / dur;
+		}
 		out << "    {\"codec\": \"" << t.codec_.name_ << "\""
 		    << ", \"handler\": \"" << t.handler_type_ << "\""
 		    << ", \"timescale\": " << t.timescale_
 		    << ", \"constant_duration\": " << t.constant_duration_
+		    << ", \"fps\": " << fps
 		    << ", \"samples\": " << t.getNumSamples();
 		if (AVCodecParameters* cp = t.codec_.av_codec_params_) {
 			if (cp->width > 0)  out << ", \"width\": " << cp->width;

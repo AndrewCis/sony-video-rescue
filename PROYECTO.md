@@ -226,7 +226,16 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
   válido** de la misma cámara y modo, que se pasa como referencia sin código nuevo.
   Medido: 12 y 24 MB degradan el resultado (391 frames); **48 MB reproduce exactamente**
   el de la referencia completa (408 limpios). O sea: un perfil pesa MB, no KB — dato
-  clave para diseñar la biblioteca comunitaria.
+  clave para diseñar la biblioteca comunitaria. Cada perfil se **verifica al crearse**
+  (se repara un recorte del original con el perfil y con la referencia, y se comparan
+  los fotogramas **decodificados**); el veredicto es graduado y honesto.
+- [x] **Biblioteca de perfiles y emparejador** (`-fingerprint`, `-profile-index`,
+  `-profile-match`, `-profile-repair`): quita el requisito más duro de la herramienta —
+  ya no hace falta tener una referencia sana propia. El emparejador saca la huella del
+  fichero roto (funciona **sin moov**: ftyp, balizas rtmd, retícula TS, parámetros del
+  bitstream), puntúa cada perfil **explicando cada punto**, y `-profile-repair` elige
+  además el **camino** correcto (Sony / MPEG-TS / genérico). Verificado: P6 sin moov →
+  912 frames, el mismo número que con la referencia de 512 MB.
 - [ ] Corpus de prueba multi-marca con clips REALES (hoy el banco genérico se fabrica
   remuxeando los clips Sony: `testbed/make-generic-patients.ps1`). Falta material de
   Canon/DJI/GoPro/iPhone de verdad.
@@ -259,7 +268,10 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
   también el código, que es justo la intención.
 - [ ] **Exponer lo nuevo en la GUI**: `-tolerant`, `-tolerant-deep`, `-ts-*` y `-mp4-*`
   solo están en la línea de comandos; la GUI sigue ofreciendo los tres modos originales.
-- [ ] **Biblioteca comunitaria de perfiles de cámara** (depende de v0.2).
+- [ ] **Biblioteca comunitaria de perfiles de cámara**: el motor ya está (`-profile-save`
+  + `-profile-index` + `-profile-match` + `-profile-repair`, verificados). Falta la parte
+  no técnica: **alojar** decenas de MB de vídeo real por cámara y modo, y decidir bajo qué
+  licencia se aportan.
 - [ ] Documentación para público general (guía de usuario, no solo técnica).
 
 ---
