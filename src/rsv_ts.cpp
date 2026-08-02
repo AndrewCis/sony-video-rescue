@@ -523,6 +523,226 @@ void rsvTsDemux(const string& filename) {
 	}
 }
 
+// ---- Paso 1.5: audio AAC ----------------------------------------------------
+
+namespace {
+const int kAacRates[16] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
+                           16000, 12000, 11025, 8000, 7350, 0, 0, 0};
+
+// Lee una cabecera ADTS (7 o 9 bytes). Devuelve la longitud TOTAL del frame (con
+// cabecera) o 0 si no hay syncword valido.
+int parseAdts(const uchar* p, size_t avail, AacInfo& info, int& hdr_len) {
+	if (avail < 7) return 0;
+	if (p[0] != 0xFF || (p[1] & 0xF0) != 0xF0) return 0;
+	int protection_absent = p[1] & 1;
+	hdr_len = protection_absent ? 7 : 9;
+	int prof = (p[2] >> 6) & 3;
+	int sfi = (p[2] >> 2) & 0xF;
+	int ch = ((p[2] & 1) << 2) | ((p[3] >> 6) & 3);
+	int flen = ((p[3] & 3) << 11) | (p[4] << 3) | ((p[5] >> 5) & 7);
+	if (flen < hdr_len || kAacRates[sfi] == 0 || ch < 1 || ch > 8) return 0;
+	if (!info.ok) {
+		info.obj_type = prof + 1;          // ADTS profile = objectType - 1
+		info.sf_index = sfi;
+		info.sample_rate = kAacRates[sfi];
+		info.channels = ch;
+		info.ok = true;
+	}
+	return flen;
+}
+
+void put32(vector<uchar>& v, uint32_t x) {
+	v.push_back((uchar)(x >> 24)); v.push_back((uchar)(x >> 16));
+	v.push_back((uchar)(x >> 8));  v.push_back((uchar)x);
+}
+void put16(vector<uchar>& v, uint16_t x) {
+	v.push_back((uchar)(x >> 8)); v.push_back((uchar)x);
+}
+}  // namespace
+
+vector<uchar> buildMp4aStsd(const AacInfo& a) {
+	// AudioSpecificConfig: 5 bits objectType | 4 bits freqIndex | 4 bits channels | 3 bits ceros
+	uint16_t asc = (uint16_t)(((a.obj_type & 0x1F) << 11) | ((a.sf_index & 0xF) << 7) |
+	                          ((a.channels & 0xF) << 3));
+
+	vector<uchar> esds_body;
+	put32(esds_body, 0);                                  // version + flags
+	// ES_Descriptor
+	esds_body.push_back(0x03); esds_body.push_back(25);   // tag, len
+	put16(esds_body, 0);                                  // ES_ID
+	esds_body.push_back(0x00);                            // flags (sin dependencias/URL)
+	//   DecoderConfigDescriptor
+	esds_body.push_back(0x04); esds_body.push_back(17);
+	esds_body.push_back(0x40);                            // objectTypeIndication: Audio ISO/IEC 14496-3
+	esds_body.push_back(0x15);                            // streamType=5 (audio) <<2 | upStream=0 | reserved=1
+	esds_body.push_back(0); esds_body.push_back(0); esds_body.push_back(0);  // bufferSizeDB
+	put32(esds_body, 0);                                  // maxBitrate (desconocido)
+	put32(esds_body, 0);                                  // avgBitrate (desconocido)
+	//     DecoderSpecificInfo
+	esds_body.push_back(0x05); esds_body.push_back(2);
+	put16(esds_body, asc);
+	//   SLConfigDescriptor
+	esds_body.push_back(0x06); esds_body.push_back(1); esds_body.push_back(0x02);
+
+	vector<uchar> esds;
+	put32(esds, (uint32_t)(8 + esds_body.size()));
+	esds.push_back('e'); esds.push_back('s'); esds.push_back('d'); esds.push_back('s');
+	esds.insert(esds.end(), esds_body.begin(), esds_body.end());
+
+	vector<uchar> entry;
+	put32(entry, (uint32_t)(36 + esds.size()));           // tamano de la entrada
+	entry.push_back('m'); entry.push_back('p'); entry.push_back('4'); entry.push_back('a');
+	for (int i = 0; i < 6; i++) entry.push_back(0);       // reserved
+	put16(entry, 1);                                      // data_reference_index
+	put16(entry, 0); put16(entry, 0); put32(entry, 0);    // version, revision, vendor
+	put16(entry, (uint16_t)a.channels);
+	put16(entry, 16);                                     // sample size (bits)
+	put16(entry, 0);                                      // compression_id
+	put16(entry, 0);                                      // packet_size
+	put32(entry, (uint32_t)(a.sample_rate << 16));        // samplerate 16.16
+	entry.insert(entry.end(), esds.begin(), esds.end());
+
+	vector<uchar> stsd;
+	put32(stsd, 0);                                       // version + flags
+	put32(stsd, 1);                                       // entry_count
+	stsd.insert(stsd.end(), entry.begin(), entry.end());
+	return stsd;
+}
+
+bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append_at,
+                     DemuxedAudio& out, off_t range_start, off_t range_end) {
+	ifstream f(filename, ios::binary);
+	if (!f) return false;
+	f.seekg(0, ios::end);
+	off_t fsize = (off_t)f.tellg();
+	if (range_end < 0 || range_end > fsize) range_end = fsize;
+	if (range_start < 0) range_start = 0;
+
+	f.seekg(range_start, ios::beg);
+	size_t head = to_size_t(min<off_t>(range_end - range_start, 8 * 1024 * 1024));
+	vector<uchar> hb(head);
+	f.read((char*)hb.data(), head);
+	head = (size_t)f.gcount();
+	TsGrid grid = detectTsPacketSize(hb.data(), head);
+	if (!grid.ok()) return false;
+	TsProgram prog = parseTsProgram(hb.data(), head, grid);
+	if (prog.audio_pid < 0) { logg(W, "el TS no declara PID de audio\n"); return false; }
+	if (prog.audio_type != 0x0f && prog.audio_type != 0x11) {
+		logg(W, "audio del TS con stream_type ", hexIf(prog.audio_type),
+			" (no AAC): por ahora solo se muxea AAC, el MP4 saldra sin audio\n");
+		return false;
+	}
+
+	// abrir el ES en modo lectura/escritura y posicionarse al final del video
+	fstream es(es_path, ios::binary | ios::in | ios::out);
+	if (!es) { logg(E, "no se pudo reabrir el ES para anexar audio\n"); return false; }
+	es.seekp(append_at, ios::beg);
+
+	off_t es_off = append_at;
+	vector<uchar> pes;
+	int64_t cur_pts = -1;
+	int last_cc = -1;
+	bool cur_damaged = false, carry_damage = false;
+	const size_t kMaxPes = 8u * 1024 * 1024;
+
+	// Parte el ES ADTS acumulado en frames, quita la cabecera y anexa el AAC crudo.
+	auto flushAdts = [&]() {
+		size_t i = 0;
+		while (i + 7 <= pes.size()) {
+			int hdr = 0;
+			int flen = parseAdts(pes.data() + i, pes.size() - i, out.aac, hdr);
+			if (!flen) { i++; continue; }                      // resincronizar al proximo syncword
+			if (i + to_size_t(flen) > pes.size()) break;       // frame incompleto: espera mas payload
+			size_t raw = to_size_t(flen - hdr);
+			if (raw > 0) {
+				DemuxedSample s;
+				s.off = es_off;
+				s.size = (uint)raw;
+				s.pts = cur_pts;
+				s.dts = cur_pts;
+				s.damaged = cur_damaged;
+				es.write((const char*)pes.data() + i + hdr, raw);
+				es_off += (off_t)raw;
+				out.bytes += (int64_t)raw;
+				out.samples.push_back(s);
+				out.adts_frames++;
+				if (cur_damaged) out.damaged_frames++;
+				if (out.first_pts < 0 && cur_pts >= 0) out.first_pts = cur_pts;
+			}
+			i += to_size_t(flen);
+		}
+		if (i > 0) pes.erase(pes.begin(), pes.begin() + i);
+		if (pes.size() > kMaxPes) pes.clear();                 // tope de seguridad
+	};
+
+	const size_t CHUNK = to_size_t(32 * 1024 * 1024 / grid.stride) * grid.stride;
+	vector<uchar> buf(CHUNK);
+	off_t pos0 = (grid.sync_off <= range_start)
+		? (off_t)grid.sync_off + ((range_start - grid.sync_off + grid.stride - 1) / grid.stride) * grid.stride
+		: (off_t)grid.sync_off;
+	if (pos0 < range_start) pos0 = range_start;
+
+	for (off_t base = pos0; base < range_end; ) {
+		f.seekg(base, ios::beg);
+		size_t want = to_size_t(min<off_t>((off_t)CHUNK, range_end - base));
+		f.read((char*)buf.data(), want);
+		size_t got = (size_t)f.gcount();
+		if (got < to_size_t(grid.stride)) break;
+
+		for (size_t o = 0; o + to_size_t(grid.stride) <= got; o += to_size_t(grid.stride)) {
+			const uchar* pkt = buf.data() + o;
+			if (pkt[0] != 0x47) { cur_damaged = carry_damage = true; continue; }
+			int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
+			if (pid != prog.audio_pid) continue;
+			if ((pkt[3] >> 6) & 0x3) { cur_damaged = carry_damage = true; continue; }
+			if (pkt[1] & 0x80) { cur_damaged = carry_damage = true; continue; }
+
+			int po = payloadOffset(pkt);
+			int cc = pkt[3] & 0x0F;
+			bool dup = false;
+			if (po >= 0) {
+				if (last_cc >= 0) {
+					if (cc == last_cc) dup = true;
+					else if (cc != ((last_cc + 1) & 0x0F)) cur_damaged = carry_damage = true;
+				}
+				last_cc = cc;
+			}
+			if (po < 0 || dup) continue;
+
+			bool pusi = (pkt[1] >> 6) & 1;
+			const uchar* pay = pkt + po;
+			int pay_len = min(grid.stride - po, 188 - po);
+			if (pay_len <= 0) continue;
+
+			if (pusi) {
+				flushAdts();
+				pes.clear();                                  // restos incompletos: se descartan
+				cur_damaged = carry_damage;
+				carry_damage = false;
+				cur_pts = -1;
+				if (pay_len >= 9 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1
+				    && (pay[3] & 0xE0) == 0xC0                // stream_id de audio (0xC0-0xDF)
+				    && (pay[6] & 0xC0) == 0x80) {
+					int hdr_len = pay[8];
+					int ts_flags = (pay[7] >> 6) & 0x3;
+					if (ts_flags >= 2 && pay_len >= 14 && (pay[9] & 0xF0) >= 0x20)
+						cur_pts = readTimestamp(pay + 9);
+					int es_start = 9 + hdr_len;
+					if (es_start <= pay_len) pes.insert(pes.end(), pay + es_start, pay + pay_len);
+				}
+			} else if (!pes.empty() || !out.samples.empty()) {
+				pes.insert(pes.end(), pay, pay + pay_len);
+			}
+		}
+		base += (off_t)got;
+	}
+	flushAdts();
+	es.flush();
+	bool ok = es.good();
+	es.close();
+	return ok && !out.samples.empty() && out.aac.ok;
+}
+
 // ---- Paso 1.4: sintesis del MP4 a partir del TS -----------------------------
 // Reusa toda la maquinaria de escritura de untrunc: se monta el ES demuxeado como
 // mdat y se rellenan las tablas de la pista de video con el indice del demuxer. La
@@ -629,7 +849,21 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 	if (frozen_ticks > 0)
 		logg(I, "TS: ", (double)frozen_ticks / ref_timescale, " s congelados para conservar la linea de tiempo\n");
 
-	// 3) Limpiar las pistas de la referencia y montar el ES como mdat
+	// 3) Audio: se demuxea ANTES de montar el mdat, porque el ES crece al anexarlo y
+	//    el mdat debe abarcar el fichero COMPLETO (video + audio). Un MP4 tiene un solo
+	//    mdat: ambas pistas apuntan a este mismo fichero.
+	int audio_track_idx = -1;
+	for (uint i = 0; i < tracks_.size(); i++)
+		if (tracks_[i].handler_type_ == "soun") { audio_track_idx = (int)i; break; }
+
+	DemuxedAudio da;
+	bool have_audio = false;
+	if (audio_track_idx >= 0)
+		have_audio = demuxTsAudioAac(filename, es_path, d.stats.es_bytes, da, range_start, range_end);
+	if (audio_track_idx >= 0 && !have_audio)
+		logg(W, "no se pudo extraer audio del TS: el MP4 saldra sin audio\n");
+
+	// 4) Limpiar las pistas de la referencia y montar el ES (ya completo) como mdat
 	duration_ = 0;
 	for (uint i = 0; i < tracks_.size(); i++) tracks_[i].clear();
 
@@ -662,7 +896,51 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 
 	logg(I, "MP4 sintetizado: ", vt.num_samples_, " muestras de video, ", vt.keyframes_.size(),
 		" keyframes", (dropped ? ss(" (", dropped, " descartadas por dano)") : string("")), "\n");
-	logg(W, "nota: esta pasada reconstruye SOLO video (el audio del TS llega en el paso 1.5)\n");
+
+	// 6) Rellenar la pista de audio. La entrada stsd 'mp4a' se FABRICA: la referencia
+	//    Sony trae PCM 'twos' y no sirve de plantilla para AAC.
+	if (have_audio) {
+		Track& at = tracks_[audio_track_idx];
+		Atom* stsd = at.trak_ ? at.trak_->atomByName("stsd") : nullptr;
+		if (!stsd) {
+			logg(W, "no se encontro el stsd de la pista de audio: se omite el audio\n");
+		} else {
+			stsd->content_ = buildMp4aStsd(da.aac);
+			at.codec_.name_ = "mp4a";
+			at.constant_size_ = 0;            // AAC es de tamano variable (PCM no)
+			at.constant_duration_ = -1;
+			at.pkt_sz_gcd_ = 1;
+
+			// cada frame AAC son 1024 muestras; duracion en la escala del track
+			const int at_ts = at.timescale_ > 0 ? at.timescale_ : da.aac.sample_rate;
+			const int frame_dur = (int)((int64_t)1024 * at_ts / max(1, da.aac.sample_rate));
+			if (at_ts != da.aac.sample_rate)
+				logg(W, "la escala de tiempo del audio de la referencia (", at_ts,
+					") no coincide con la del TS (", da.aac.sample_rate, "): se reescala\n");
+
+			for (const auto& s : da.samples) {
+				if (!s.size) continue;
+				at.num_samples_++;
+				at.times_.push_back(frame_dur);
+				at.sizes_.push_back((int)s.size);
+				Track::Chunk c;
+				c.off_ = s.off;
+				c.size_ = s.size;
+				c.n_samples_ = 1;
+				at.chunks_.push_back(c);
+				pkt_idx_++;
+			}
+
+			logg(I, "audio AAC: ", at.num_samples_, " frames, ", da.aac.sample_rate, " Hz, ",
+				da.aac.channels, " canal(es), ", da.bytes, " bytes",
+				(da.damaged_frames ? ss(" (", da.damaged_frames, " tocados por dano)") : string("")), "\n");
+			if (da.first_pts >= 0 && have_dts) {
+				double skew = (double)(da.first_pts - d.samples[idx[0]].dts) / 90000.0;
+				if (skew > 0.05 || skew < -0.05)
+					logg(W, "desfase A/V inicial de ", skew, " s (no compensado todavia)\n");
+			}
+		}
+	}
 
 	for (auto& track : tracks_) track.fixTimes();
 	saveVideo(out_name);

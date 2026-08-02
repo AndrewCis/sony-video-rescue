@@ -150,6 +150,25 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     `hevc_mp4toannexb`. Se deja el modo Annex-B crudo para poder seguir verificando
     byte a byte contra ffmpeg.
 
+17. **`FileRead::length()` cachea el tamaño al abrir.** Si el fichero crece después
+    (p.ej. al anexar el audio al ES), el `mdat` montado sobre él se queda con el
+    tamaño viejo y los datos nuevos quedan FUERA del archivo escrito — la pista
+    existe pero decodifica 0 bytes. Regla: terminar de escribir el ES **antes** de
+    `openFile()`/montar el `BufferedAtom`.
+
+18. **Comparar `framemd5` entre contenedores distintos NO es válido.** MP4 vs TS da
+    hashes totalmente distintos aunque el vídeo sea el mismo (distinta
+    inicialización del decodificador, frames de borde). Se comprueba con un control:
+    el propio remux de ffmpeg también "difiere". Lo válido es comparar sobre los
+    **ES crudos** (o el PCM crudo, para audio).
+
+19. **Un track `mp4a` exige AAC crudo, sin cabeceras ADTS**, y una entrada `stsd` con
+    `esds`/AudioSpecificConfig. Cuando la referencia trae otro códec (Sony da PCM
+    `twos`), hay que fabricar el `stsd` entero — `stsd` se guarda como bytes crudos
+    (es DUAL_STATE, sus hijos no se parsean), así que basta reemplazar `content_`.
+    Al hacerlo hay que resetear también `constant_size_` (PCM lo usa, AAC no puede)
+    y `constant_duration_`.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

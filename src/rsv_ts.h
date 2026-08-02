@@ -88,6 +88,37 @@ struct DemuxedEs {
 	}
 };
 
+// ---- Audio (paso 1.5) -------------------------------------------------------
+// En TS el audio suele ser AAC en ADTS. Un track mp4a exige AAC CRUDO (sin las
+// cabeceras ADTS) + una entrada stsd con esds/AudioSpecificConfig, que hay que
+// FABRICAR: la referencia Sony trae PCM 'twos', no sirve de plantilla.
+
+struct AacInfo {
+	bool ok = false;
+	int obj_type = 0;      // AudioSpecificConfig audioObjectType (2 = AAC-LC)
+	int sf_index = 0;      // indice de frecuencia de muestreo
+	int sample_rate = 0;
+	int channels = 0;
+};
+
+struct DemuxedAudio {
+	std::vector<DemuxedSample> samples;   // off dentro del MISMO fichero ES que el video
+	AacInfo aac;
+	int64_t first_pts = -1;
+	int64_t bytes = 0;
+	int64_t adts_frames = 0;
+	int64_t damaged_frames = 0;
+};
+
+// Demuxea el PID de audio AAC y ANEXA los frames crudos al fichero ES ya escrito por
+// demuxTsVideo (un MP4 tiene un solo mdat: ambas pistas apuntan al mismo fichero).
+bool demuxTsAudioAac(const std::string& filename, const std::string& es_path,
+                     off_t append_at, DemuxedAudio& out,
+                     off_t range_start = 0, off_t range_end = -1);
+
+// Construye el contenido completo de un atomo 'stsd' con una entrada mp4a+esds.
+std::vector<uchar> buildMp4aStsd(const AacInfo& a);
+
 // Demuxea el PID de video a un fichero ES contiguo + indice de muestras.
 // range_end < 0 = hasta el fin del fichero. Devuelve false si no es TS o no hay video.
 //

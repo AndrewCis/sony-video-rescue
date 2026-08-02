@@ -93,8 +93,27 @@
 >   en 18.018 s (= la del original intacto). Los 4 pacientes TS decodifican limpio y
 >   los archivos sanos no pierden ni una muestra (cero falsos positivos).
 >
-> PENDIENTE (Fase 1): 1.5 audio por PID (el MP4 sigue saliendo mudo), 1.7 carving.
-> Ver §5 Fase 1 para el detalle.
+> - **Paso 1.5 HECHO — audio AAC muxado desde el TS.** El MP4 ya no sale mudo.
+>   `demuxTsAudioAac()` extrae el PID de audio, parte el ES en frames ADTS, **quita las
+>   cabeceras ADTS** (un track mp4a exige AAC crudo) y anexa los frames al MISMO
+>   fichero ES que el video (un MP4 tiene un solo mdat: ambas pistas apuntan a el).
+>   Como la referencia Sony trae PCM `twos` y NO sirve de plantilla, se **fabrica** la
+>   entrada stsd completa: `buildMp4aStsd()` construye mp4a + esds con el
+>   AudioSpecificConfig (objectType/freqIndex/channels) derivado de la cabecera ADTS.
+>   Duraciones: 1024 muestras por frame AAC, reescaladas si la escala de la referencia
+>   difiere del sample rate.
+>   **VERIFICADO**: 846 frames, 48 kHz, estereo; **el audio decodificado es
+>   byte-identico al del TS de origen** (mismo SHA1 sobre el PCM crudo); video+audio
+>   decodifican limpio en los 4 pacientes; el desfase A/V inicial se mide y se informa.
+>   **TRAMPA (costo un bug real)**: el ES crece al anexar el audio, asi que el demux de
+>   audio debe correr ANTES de montar el `mdat` — `FileRead::length()` cachea el tamano
+>   al abrir, y montarlo primero dejaba el audio FUERA del mdat (la pista existia pero
+>   decodificaba 0 bytes).
+>   PENDIENTE del audio: solo AAC (stream_type 0x0f/0x11); AC-3 y LPCM de BD (comunes
+>   en AVCHD real) se detectan y se informan, pero aun no se muxan — necesitan sus
+>   propias cajas `dac3`/`lpcm`.
+>
+> PENDIENTE (Fase 1): 1.7 carving de imagenes con TS. Ver §5 Fase 1 para el detalle.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el
