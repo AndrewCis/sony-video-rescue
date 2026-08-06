@@ -145,12 +145,17 @@ string idxTag(int i) {
 	return string(buf);
 }
 
+// El porcentaje va al NOMBRE DEL FICHERO, asi que no puede llevar caracteres que las
+// herramientas interpreten. Nada de '%' (cmd.exe lo usa para variables) y nada de
+// corchetes: PowerShell trata '[' y ']' en -Path como CLASES DE CARACTERES, asi que un
+// 'Remove-Item "...[incompleto].MP4"' no borra nada y no da error. Se descubrio a la
+// mala intentando limpiar tres extracciones a medias.
 string pctText(off_t bad, off_t total) {
-	if (total <= 0) return "0%";
+	if (total <= 0) return "0pct";
 	double p = 100.0 * (double)bad / (double)total;
-	if (p > 0 && p < 0.5) return "<1%";
-	char buf[16];
-	snprintf(buf, sizeof(buf), "%.0f%%", p);
+	char buf[24];
+	// por debajo del 1% un entero mentiria (redondea a 0 o infla a 1): un decimal
+	snprintf(buf, sizeof(buf), p < 1.0 ? "%.1fpct" : "%.0fpct", p);
 	return string(buf);
 }
 
@@ -164,11 +169,11 @@ Verdict judge(const CensusClip& c, off_t bad, off_t denom) {
 	bool structure_ok = c.has_moov && !c.truncated && !c.rooted_at_mdat && c.gap_bytes == 0;
 	Verdict v;
 	if (structure_ok && bad == 0) { v.word = "limpio"; return v; }
-	if (structure_ok)             { v.word = "con huecos"; v.tag = "_[huecos " + pctText(bad, denom) + "]"; return v; }
+	if (structure_ok)             { v.word = "con huecos"; v.tag = "_huecos-" + pctText(bad, denom); return v; }
 	v.needs_repair = true;
-	if (bad == 0) { v.word = "estructura incompleta"; v.tag = "_[incompleto]"; return v; }
+	if (bad == 0) { v.word = "estructura incompleta"; v.tag = "_incompleto"; return v; }
 	v.word = "DANADO";
-	v.tag = "_[DANADO " + pctText(bad, denom) + "]";
+	v.tag = "_DANADO-" + pctText(bad, denom);
 	return v;
 }
 
@@ -246,7 +251,6 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		fs::create_directories(fs::path(d), ec);
 		if (!isdir(d)) { logg(E, "el destino no existe y no se pudo crear: ", d, "\n"); return 1; }
 	}
-	const string repair_dir = dests[0] + "/para-reparar";
 
 	// --- cuentas antes de tocar nada ----------------------------------------------
 	off_t want_bytes = 0;
@@ -280,8 +284,10 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	// extraido sigue siendo el mismo rango de bytes.
 	map<string, off_t> already;
 	{
+		// Cada destino puede tener su propio 'para-reparar/', porque los rotos van al
+		// destino que tenga hueco igual que los sanos.
 		vector<string> scan = dests;
-		scan.push_back(repair_dir);
+		for (const string& d : dests) scan.push_back(d + "/para-reparar");
 		for (const string& d : scan) {
 			std::error_code ec;
 			if (!fs::exists(fs::path(d), ec)) continue;
@@ -353,37 +359,39 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 
 		string name = buildName(c, m, v);
 
-		string dir;
+		// Buscar un destino con hueco, empezando por el actual. Vale TAMBIEN para los
+		// rotos: mandarlos siempre al primer destino sin mirar el espacio es una bomba
+		// de relojeria — en el caso real eran 17 GB en un disco con 297 libres y colaba,
+		// pero una biblioteca con la proporcion al reves llenaria el disco y las escrituras
+		// fallarian una a una sin que el reparto entre destinos llegara a actuar.
+		size_t tried = 0;
+		while (tried < dests.size()) {
+			off_t f = freeBytes(dests[dest_i]);
+			if (f - c.bytes >= opts.reserve_bytes) break;
+			logg(I, "destino ", dests[dest_i], " lleno (", f / (1024 * 1024 * 1024),
+			     " GB libres); pasando al siguiente\n");
+			dest_i = (dest_i + 1) % dests.size();
+			tried++;
+		}
+		if (tried >= dests.size()) {
+			logg(W, "clip ", c.index, " (", c.bytes / (1024 * 1024), " MB): SIN ESPACIO en ningun destino\n");
+			no_space++;
+			if (csv) csv << c.index << "," << c.off << "," << c.bytes << ","
+			             << (c.bytes / (1024 * 1024)) << "," << csvQuote(m.when) << ","
+			             << csvQuote(m.when_src) << "," << csvQuote(m.cameraLabel()) << ","
+			             << m.width << "x" << m.height << "," << csvQuote(m.vcodec) << ","
+			             << csvQuote(m.acodec) << "," << (long long)m.seconds << ","
+			             << m.video_samples << "," << csvQuote(m.brand) << ","
+			             << (bad_pay / (1024 * 1024)) << ","
+			             << csvQuote(pctText(bad_pay, denom)) << "," << (bad_raw / (1024 * 1024))
+			             << "," << (m.payload_bytes / (1024 * 1024)) << ","
+			             << csvQuote(v.word) << "," << csvQuote("(sin espacio)") << "\n";
+			continue;
+		}
+		string dir = dests[dest_i];
 		if (v.needs_repair) {
-			dir = repair_dir;
+			dir += "/para-reparar";
 			if (!opts.dry_run) { std::error_code ec; fs::create_directories(fs::path(dir), ec); }
-		} else {
-			// buscar un destino con hueco, empezando por el actual
-			size_t tried = 0;
-			while (tried < dests.size()) {
-				off_t f = freeBytes(dests[dest_i]);
-				if (f - c.bytes >= opts.reserve_bytes) break;
-				logg(I, "destino ", dests[dest_i], " lleno (", f / (1024 * 1024 * 1024),
-				     " GB libres); pasando al siguiente\n");
-				dest_i = (dest_i + 1) % dests.size();
-				tried++;
-			}
-			if (tried >= dests.size()) {
-				logg(W, "clip ", c.index, " (", c.bytes / (1024 * 1024), " MB): SIN ESPACIO en ningun destino\n");
-				no_space++;
-				if (csv) csv << c.index << "," << c.off << "," << c.bytes << ","
-				             << (c.bytes / (1024 * 1024)) << "," << csvQuote(m.when) << ","
-				             << csvQuote(m.when_src) << "," << csvQuote(m.cameraLabel()) << ","
-				             << m.width << "x" << m.height << "," << csvQuote(m.vcodec) << ","
-				             << csvQuote(m.acodec) << "," << (long long)m.seconds << ","
-				             << m.video_samples << "," << csvQuote(m.brand) << ","
-				             << (bad_pay / (1024 * 1024)) << ","
-				             << csvQuote(pctText(bad_pay, denom)) << "," << (bad_raw / (1024 * 1024))
-				             << "," << (m.payload_bytes / (1024 * 1024)) << ","
-				             << csvQuote(v.word) << "," << csvQuote("(sin espacio)") << "\n";
-				continue;
-			}
-			dir = dests[dest_i];
 		}
 		string out_path = dir + "/" + name;
 

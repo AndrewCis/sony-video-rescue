@@ -143,8 +143,10 @@ untrunc -extract -dst P:\videos -dst-more C:\videos \
 - Solo pone la cámara si de verdad la sabe. `mp42`, `isom`, `qt  ` son marcas de
   contenedor, no de fabricante.
 - Extensión según lo que es: `qt  `→`.MOV`, `crx `→`.CR3`/`.CRM`, resto `.MP4`.
-- Con el mapa del clonado añade el daño **medido**: `_[huecos 3%]`, `_[DANADO 32%]`,
-  `_[incompleto]`. Los estructuralmente rotos van a `para-reparar/`.
+- Con el mapa del clonado añade el daño **medido**: `_huecos-3pct`, `_DANADO-32pct`,
+  `_incompleto`. Los estructuralmente rotos van a `para-reparar/` del destino que tenga
+  hueco. Sin corchetes ni `%` a propósito: PowerShell trata `[ ]` en `-Path` como clases
+  de caracteres y cmd.exe abre variables con `%` (BITACORA §3 trampa 47).
 - Reparte entre varios discos (`-dst-more`) y se puede reanudar: lo ya extraído se
   salta solo, comparando por la etiqueta `cNNNN` y el tamaño.
 - Emite `<imagen>.extract.csv` con todo lo anterior por clip (esto es, de hecho, el

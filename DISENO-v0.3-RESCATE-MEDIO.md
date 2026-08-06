@@ -149,9 +149,11 @@ Convierte una imagen carveada en una biblioteca usable. **Entrada:** la imagen +
    - **extensión**: `qt  `→`.MOV`, `crx `→`.CR3`/`.CRM` (según si hay 1 muestra o muchas),
      resto `.MP4`.
 3. Añade el daño **medido** cruzando el mapa del clonado con las tablas `stco`/`stsc`/`stsz`:
-   `_[huecos 3%]`, `_[DANADO 32%]`, `_[incompleto]`. Ver §6 trampa nueva: medirlo sobre el
-   rango entero del fichero da falsos positivos masivos.
-4. Los estructuralmente rotos van a `para-reparar/`.
+   `_huecos-3pct`, `_DANADO-32pct`, `_incompleto`. Ver §6 trampa 11: medirlo sobre el
+   rango entero del fichero da falsos positivos masivos. Y §6 trampa 13: nada de corchetes
+   ni `%` en el nombre.
+4. Los estructuralmente rotos van a `para-reparar/` **del destino que tenga hueco** — no
+   del primero: ver §6 trampa 14.
 5. Emite `<imagen>.extract.csv` — que **es** el informe de la pieza B.
 
 **Sobre el espacio.** El diseño original proponía extraer del final hacia atrás y **recortar
@@ -332,8 +334,23 @@ Contraprueba obligatoria: los 12 clips que el análisis anterior daba por dañad
 marcados**, con las mismas cifras.
 
 **12. La fecha del `mvhd` puede ser la de la copia.** Ver BITACORA §3 trampas 42-46 para las
-seis trampas de metadatos (fecha de copia vs de grabación, `gmtime` vs hora local, marca de
+cinco trampas de metadatos (fecha de copia vs de grabación, `gmtime` vs hora local, marca de
 contenedor vs de cámara, tipos numéricos en `ilst`, `meta` FullBox vs box normal).
+
+**13. Nada de `[` `]` ni `%` en los nombres que generes.** PowerShell trata los corchetes en
+`-Path` como clases de caracteres, así que `Remove-Item "...[incompleto].MP4"` **no borra
+nada y no da error**. Se pisó de verdad limpiando tres extracciones a medias: se creyó
+hecho y el disco seguía lleno. El sufijo de daño pasó de `_[huecos 3%]` a `_huecos-3pct`.
+
+**14. Una excepción al reparto de destinos es un agujero en el reparto de destinos.** Los
+clips rotos iban a `para-reparar/` del primer destino **sin comprobar espacio**. Con 17 GB
+de rotos y 297 libres parecía inocuo; en la corrida real se comió los 10 GB de reserva y
+falló al escribir tres ficheros. Si una ruta del código elige destino, todas deben hacerlo.
+
+**15. Verifica por TAMAÑO, no por presencia.** Un fallo de escritura deja el fichero a
+medias, con su nombre correcto y su etiqueta correcta. Contar ficheros daba 1015 de 1015;
+comparar cada tamaño contra el censo destapó que eran 1012 buenos, uno a un tercio y dos de
+0 bytes. **La comprobación de una extracción es la suma de bytes por clip, siempre.**
 
 ---
 

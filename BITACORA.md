@@ -420,6 +420,28 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     bytes de version+flags antes de los hijos; en el segundo no. Se distingue mirando si
     el primer hijo empieza en el byte 0 o en el 4 del contenido.
 
+47. **Nunca pongas `[` ni `]` en un nombre de fichero que vayas a manejar con PowerShell.**
+    En `-Path` los corchetes son **clases de caracteres**, así que
+    `Remove-Item "...[incompleto].MP4"` no borra nada **y no da error**: dice que hizo el
+    trabajo. Pisado de verdad al intentar limpiar tres extracciones a medias; se creyó
+    borrado y el disco seguía lleno. Vale `-LiteralPath`, pero la lección real es que el
+    sufijo de daño no debe llevar caracteres que alguna herramienta interprete: se pasó
+    de `_[huecos 3%]` a `_huecos-3pct` (fuera corchetes y fuera `%`, que en cmd.exe abre
+    una variable).
+
+48. **Una excepción al reparto de destinos es un agujero en el reparto de destinos.** Los
+    clips estructuralmente rotos iban a `para-reparar/` del PRIMER destino sin pasar por
+    la comprobación de espacio. Con 17 GB de rotos y 297 libres parecía inocuo, y en el
+    caso real **se comió los 10 GB de reserva y falló al escribir tres ficheros**, dejando
+    dos de 0 bytes y uno a un tercio. Si una ruta del código elige destino, TODAS tienen
+    que hacerlo.
+
+49. **Un fallo de escritura deja el fichero a medias, no lo deshace.** `mp4ExtractRange`
+    abre, escribe hasta que falla y devuelve `false`, pero el fichero parcial se queda en
+    disco — con la etiqueta `cNNNN` correcta, así que un recuento por nombre lo da por
+    bueno. **La verificación tiene que ser por TAMAÑO contra el censo**, no por presencia:
+    fue lo que destapó que "1015 ficheros" eran en realidad 1012 buenos y 3 truncados.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)
