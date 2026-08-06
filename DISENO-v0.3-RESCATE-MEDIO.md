@@ -48,10 +48,30 @@ enumerarlo, no porque la estructura estuviera rota.
 
 ## 2. El hallazgo: **recuperación guiada por contenido**
 
-Es la idea central de este documento y no la he visto en ninguna herramienta existente.
+Es la idea central de este documento. Conviene ser **preciso** con lo que tiene de nuevo,
+porque hay precedentes parciales y sobrevender esto no ayudaría a nadie:
 
-`ddrescue` y sus equivalentes tratan **todos los sectores malos por igual**, porque no
-saben qué archivos hay dentro. Nosotros sí lo sabemos, porque **carveamos primero**.
+| herramienta | qué hace | qué le falta |
+|---|---|---|
+| `ddrescue` | `--domain-logfile` permite **restringir** el rescate a un conjunto de rangos | no calcula esos rangos: se los tienes que dar tú |
+| `ddrutility` (`ddru_ntfsfindbad`) | **sí** relaciona sectores malos con los archivos afectados | lo hace **leyendo el MFT**: si el sistema de archivos murió, no sirve |
+| recuperadores comerciales (R-Studio, DMDE…) | recuperan archivos concretos y priorizan | dependen igualmente de metadatos del sistema de archivos, o carvean sin cruzar con el mapa de daño |
+
+**Lo que aporta esto:** deducir el mapa de archivos **del propio contenido carveado**, sin
+sistema de archivos, y cruzarlo con el mapa del clonado para decidir por qué sectores vale
+la pena pelear y en qué orden.
+
+Es una franja estrecha, pero es exactamente la del caso real: el MFT estaba muerto (3
+sectores legibles de 1152), así que `ddru_ntfsfindbad` no habría podido ayudar. El censo
+de vídeos sí, porque las balizas de los archivos están repartidas por todo el disco.
+
+> ⚠️ Antes de publicar esta afirmación en cualquier sitio, **verifícala**: el panorama de
+> herramientas cambia y esta comparación se escribió de memoria, sin revisar el estado del
+> arte a fondo.
+
+`ddrescue` y sus equivalentes, en su uso normal, tratan **todos los sectores malos por
+igual**, porque no saben qué archivos hay dentro. Nosotros sí lo sabemos, porque
+**carveamos primero**.
 
 En el caso real eso cambió el problema por completo:
 
@@ -174,7 +194,7 @@ decimales de coma, releerlo convierte `3.910,2` en `39102`.
 
 ---
 
-### Pieza C — **Plan de recuperación por valor** *(lo novedoso)*
+### Pieza C — **Plan de recuperación por valor** *(la aportación; ver §2 para qué tiene exactamente de nuevo y qué no)*
 
 `untrunc -recovery-plan <imagen> <mapa>`
 
@@ -362,7 +382,9 @@ grabado el 2022-03-30 22:06:38, **decodifica sin un solo error**.
 2. **A (consolidar el clonador)** — ya funciona; falta documentarlo en el README y llevar
    estas trampas a `BITACORA.md`.
 3. **B (informe de daño)** — sustituye `marcar-danados.ps1` por algo integrado.
-4. **C (plan por valor)** — la aportación original; merece estar en el motor.
+4. **C (plan por valor)** — la aportación; merece estar en el motor. Lo que tiene de nuevo
+   está acotado con honestidad en §2: no es "nadie lo hace", es "nadie lo hace **sin
+   sistema de archivos**".
 5. **E (C++)** — cuando el resto esté hecho.
 
 **Y una decisión de alcance que hay que tomar conscientemente:** esto convierte el
