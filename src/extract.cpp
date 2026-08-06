@@ -311,7 +311,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		// Decimales con PUNTO a proposito: en cultura espanola una coma decimal hace que
 		// al releer el CSV "3,910.2" se convierta en 39102 (nos paso con estado-videos.csv).
 		csv << "indice,offset,bytes,MB,fecha,origen_fecha,camara,resolucion,vcodec,acodec,"
-		       "segundos,marca_ftyp,MB_ilegible,pct_ilegible,MB_ilegible_bruto,MB_datos,"
+		       "segundos,muestras_video,marca_ftyp,MB_ilegible,pct_ilegible,MB_ilegible_bruto,MB_datos,"
 		       "veredicto,fichero\n";
 	}
 
@@ -376,7 +376,8 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 				             << csvQuote(m.when_src) << "," << csvQuote(m.cameraLabel()) << ","
 				             << m.width << "x" << m.height << "," << csvQuote(m.vcodec) << ","
 				             << csvQuote(m.acodec) << "," << (long long)m.seconds << ","
-				             << csvQuote(m.brand) << "," << (bad_pay / (1024 * 1024)) << ","
+				             << m.video_samples << "," << csvQuote(m.brand) << ","
+				             << (bad_pay / (1024 * 1024)) << ","
 				             << csvQuote(pctText(bad_pay, denom)) << "," << (bad_raw / (1024 * 1024))
 				             << "," << (m.payload_bytes / (1024 * 1024)) << ","
 				             << csvQuote(v.word) << "," << csvQuote("(sin espacio)") << "\n";
@@ -394,7 +395,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 			csv << c.index << "," << c.off << "," << c.bytes << "," << (c.bytes / (1024 * 1024)) << ","
 			    << csvQuote(m.when) << "," << csvQuote(m.when_src) << "," << csvQuote(m.cameraLabel()) << ","
 			    << m.width << "x" << m.height << "," << csvQuote(m.vcodec) << "," << csvQuote(m.acodec) << ","
-			    << (long long)m.seconds << "," << csvQuote(m.brand) << "," << (bad_pay / (1024 * 1024)) << ","
+			    << (long long)m.seconds << "," << m.video_samples << "," << csvQuote(m.brand) << "," << (bad_pay / (1024 * 1024)) << ","
 			    << csvQuote(pctText(bad_pay, denom)) << "," << (bad_raw / (1024 * 1024)) << ","
 			    << (m.payload_bytes / (1024 * 1024)) << "," << csvQuote(v.word) << ","
 			    << csvQuote(name) << "\n";

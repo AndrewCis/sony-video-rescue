@@ -403,8 +403,11 @@ void walkMoov(const vector<uchar>& moov, MediaMeta& m) {
 	}
 
 	// Una foto (CR3 de Canon, HEIC) tambien es un ISO-BMFF con pista de imagen: se
-	// distingue por tener una sola muestra, no por su tamano.
-	if (m.video_samples > 0 && m.video_samples <= 2 && m.seconds < 0.5) m.is_still = true;
+	// distingue por el NUMERO DE MUESTRAS, no por la duracion ni por el tamano. Un CR3
+	// declara 1 segundo de duracion —es la convencion para una imagen fija— asi que
+	// filtrar por duracion los toma por video y les pone extension .CRM, con la que
+	// ningun visor los abre. Una pelicula de verdad tiene cientos de muestras.
+	if (m.video_samples > 0 && m.video_samples <= 2) m.is_still = true;
 
 	// Ordenar y fundir los rangos de las distintas pistas: en un MP4 van entrelazados
 	// (video, audio, metadatos, video, audio...) y sin fundir la lista tendria decenas
