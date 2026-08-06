@@ -290,6 +290,49 @@ gastado en algo de bajo valor es material perdido en otro sitio**.
 
 ---
 
+## 6-bis. Qué de todo esto es GENERAL y qué es de este caso
+
+Importa saberlo antes de construir: un documento de diseño sin sus límites engaña.
+
+### General — vale para cualquier medio dañado
+
+- **La recuperación guiada por contenido** (§2). No depende del formato ni del medio: si
+  sabes qué archivos hay y dónde, puedes pelear solo por los sectores que están dentro de
+  ellos y en orden de valor. Es la aportación y es universal.
+- **El algoritmo del clonador**: saltar al primer error en vez de insistir, mapa
+  reanudable, dos granularidades, extraer→verificar→recortar.
+- **Las diez trampas** (§6). La de los ceros silenciosos, la de leer en bloques pequeños,
+  la regla de parada de una zona muerta, el recorte progresivo para no necesitar el doble
+  de espacio. Ninguna es de este disco en particular.
+
+### Específico — no asumas que se repite
+
+- **El censo solo encuentra VÍDEO.** Hoy "guiada por contenido" quiere decir "guiada por
+  vídeo", porque `-mp4-scan` busca balizas de MP4/MOV, Sony y MPEG-TS. Quien traiga fotos,
+  RAW, documentos o archivos comprimidos **no tiene censo que cruzar**, y las piezas B y C
+  se quedan sin entrada. Para generalizarlo haría falta un censo con firmas de más tipos
+  (JPEG, CR3/ARW, ZIP, PDF...) o apoyarse en un carver existente. **Es la mayor limitación
+  del diseño.**
+- **Asume que el sistema de archivos se perdió.** Es el caso menos común: normalmente
+  sobrevive y basta con copiar los archivos por su nombre. Todo este flujo es el plan B.
+  Un rescate bien hecho **siempre debe intentar antes montar la imagen**.
+- **El clonador es solo Windows** (PowerShell + `\\.\PhysicalDriveN`). En Linux o macOS,
+  `ddrescue` ya hace ese trabajo y mejor; ahí las piezas útiles son la B, la C y la D.
+- **El patrón de daño fue el de ESTE disco**: concentrado al principio, con la zona de
+  datos sana. Otro disco puede tener el daño repartido, o justo al revés. Lo que se
+  generaliza es **medir dónde está el daño antes de decidir la estrategia** (§ diag-zonas),
+  no el resultado que dio aquí.
+- **Los números de §7 son para validar, no una expectativa.** Que aquí saliera un 0,2 % de
+  pérdida no dice nada sobre el próximo disco.
+
+### Consecuencia práctica
+
+Si el objetivo es que esto sirva "a cualquiera", el trabajo que más amplía el alcance
+**no** es ninguna de las piezas A-E: es **ampliar el censo a más tipos de archivo**. Con
+eso, B, C y D funcionan igual para las fotos de alguien que para los vídeos de Juan.
+
+---
+
 ## 7. Datos de referencia para validar
 
 Si alguien reconstruye estas piezas, estos son los números del caso real contra los que
