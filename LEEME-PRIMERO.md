@@ -45,9 +45,14 @@ en vez de ruido) que fingir magia.
    antes vivía fuera del repo.
 
 También: `README_RSV_PATCH.md` (referencia técnica de los modos),
-`testbed/tools/README.md` (herramientas forenses de diagnóstico a nivel de bytes), y
+`testbed/tools/README.md` (herramientas forenses de diagnóstico a nivel de bytes),
 `DISENO-v0.2.md` (plan de diseño para el salto multi-marca: MPEG-TS, Canon, GoPro,
-iPhone — la arquitectura `FormatNavigator` y el roadmap de implementación).
+iPhone — la arquitectura `FormatNavigator` y el roadmap de implementación) y
+**`DISENO-v0.3-RESCATE-MEDIO.md`** (la siguiente capa: leer el **medio** dañado, no solo
+reparar los archivos. Nace de un rescate real de 2026-08-05 — 1015 vídeos de un disco
+moribundo — y trae una idea nueva: **recuperación guiada por contenido**, que en ese caso
+convirtió 87 horas de lectura ciega en tres comandos dirigidos. El clonador
+(`clonar.ps1`) ya funciona; las otras cuatro piezas están especificadas y sin construir).
 
 ---
 

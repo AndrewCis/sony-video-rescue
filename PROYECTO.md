@@ -56,6 +56,7 @@ este proyecto **47 %**. Detalle y fuentes de los números en `BITACORA.md` §1.
 | **v0.1 — Sony XAVC** | Banco de pruebas, mapa de daño, rescate parcial, freeze+audio, informe JSON | ✅ **Completa y superada** |
 | **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ✅ ~95% (tolerancia genérica, huecos de línea de tiempo, validación por decodificador, carving genérico y perfiles de cámara — todo verificado en banco; queda validar H.264 con un XAVC S real) |
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
+| **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~20% (clonador ✅ verificado sobre un disco real; faltan extractor, informe de daño y plan por valor — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
 | **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta biblioteca de perfiles y exponer lo nuevo en la GUI) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el

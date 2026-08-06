@@ -1,0 +1,329 @@
+# Diseño v0.3 — Rescate del **medio** dañado
+
+> **Qué es esto.** El plan para la siguiente capa del proyecto: que la herramienta sepa
+> leer un disco moribundo, no solo reparar los archivos que salen de él. Nació de un caso
+> real el **2026-08-05** y todo lo que hay aquí está medido sobre ese caso, no imaginado.
+>
+> **Si retomas el proyecto desde cero**, lee antes `LEEME-PRIMERO.md` → `PROYECTO.md` →
+> `BITACORA.md`. Este documento asume que ya conoces el motor.
+>
+> **Estado a 2026-08-05:** la pieza A (clonador) existe, funciona y está verificada. Las
+> piezas B, C, D y E están especificadas aquí pero **no construidas**. La D es la que más
+> falta hace.
+
+---
+
+## 1. De dónde sale esto: el caso real
+
+Juan conectó un disco de 4 TB que Windows no podía leer. Contenía varios cientos de GB de
+vídeo de tres cámaras (Sony A6400, Nikon D5500, Canon). Lo que se encontró:
+
+| | |
+|---|---|
+| Disco | `WDC WD40NPZZ-00PDPT0`, serial `WD-WX11D88EJ3UP`, 4 TB (7.814.037.168 sectores de 512 B) |
+| Cómo lo veía Windows | "Partición protectora GPT" de 2048 GB + 1678 GB sin asignar |
+| Estado real | GPT **intacta** pero ilegible de forma intermitente; 1318 errores de lectura no corregidos; 45 eventos de disco en 30 min |
+| Zona dañada | Concentrada al **principio**: 3 sectores legibles de los primeros 1152 |
+| Zona de datos | Sana: ~65 MB/s sin errores |
+| Datos escritos | Hasta ~500-600 GB; de 600 GB en adelante, todo ceros |
+
+**El diagnóstico que importa:** no era corrupción del sistema de archivos, era **falta de
+fiabilidad de lectura**. Windows no montaba el disco porque las lecturas le fallaban al
+enumerarlo, no porque la estructura estuviera rota.
+
+### Resultado del rescate
+
+| | |
+|---|---|
+| Clonado (1→600 GB) | **592,6 GB en 3,3 h**; 136 MB fallados, 6.400 MB saltados |
+| Vídeos encontrados | **1015** · 538,4 GB |
+| Perfectos | **992** |
+| Sin índice (datos íntegros) | 11 |
+| Con huecos internos | 7 |
+| Ambas cosas | 5 |
+| **Perdido de verdad** | **1,16 GB de 538 → 0,2 %** |
+| Nombres originales | **perdidos** (la región del índice tenía 3 sectores vivos de 1152) |
+
+---
+
+## 2. El hallazgo: **recuperación guiada por contenido**
+
+Es la idea central de este documento y no la he visto en ninguna herramienta existente.
+
+`ddrescue` y sus equivalentes tratan **todos los sectores malos por igual**, porque no
+saben qué archivos hay dentro. Nosotros sí lo sabemos, porque **carveamos primero**.
+
+En el caso real eso cambió el problema por completo:
+
+```
+6.536 MB de tramos no recuperados
+  └─ 1.160 MB dentro de vídeos          <- lo único que importa
+      └─ 801 MB en TRES sitios concretos <- el 69 % del valor
+  └─ 5.376 MB en espacio que no pertenece a ningún archivo  <- irrelevante
+```
+
+Una pasada ciega sobre los 6.536 MB, al ritmo medido de ~2,5 s por bloque de 64 KB,
+habría sido de **~87 horas**. Sabiendo dónde estaban los vídeos se reduce a tres comandos
+dirigidos.
+
+**Corolario de diseño:** el orden correcto de un rescate no es *clonar todo → carvear*,
+sino **clonar lo fácil → carvear → volver a por lo difícil, ordenado por valor**.
+
+---
+
+## 3. Lo que ya existe y funciona
+
+### `clonar.ps1` (+ `clonar-run.ps1`) — pieza A, **hecha y verificada**
+
+Clonador tolerante a fallos para Windows, con la lógica de `ddrescue`:
+
+- **No insiste ante un error**: marca, salta hacia delante, sigue. Lo difícil se deja para
+  una segunda pasada. Si el disco muere a mitad, ya tienes salvado todo lo fácil.
+- **Mapa persistente**: se puede parar con `Ctrl+C` y reanudar con el mismo comando.
+- **Dos pasadas**: la 1 con bloques de 4 MB, la 2 con 64 KB solo sobre lo pendiente.
+- **Detección de ceros** (`-ReintentosCeros`): ver trampa 3 más abajo.
+- **Comprobación de espacio** antes de empezar, y verificación del modelo del disco
+  (`-ModeloEsperado`) para no leer el disco equivocado.
+
+Verificado: clon de un rango de 1 GB **byte a byte idéntico** (SHA1) a una extracción
+independiente del mismo rango.
+
+```powershell
+# pasada 1
+.\clonar.ps1 -Disco 2 -Destino E:\rescate\datos.img -DesdeGB 1 -HastaGB 600 -ModeloEsperado WD40NPZZ
+# pasada 2, solo lo pendiente
+.\clonar.ps1 -Disco 2 -Destino E:\rescate\datos.img -DesdeGB 1 -HastaGB 600 -Pasada 2 -ModeloEsperado WD40NPZZ
+```
+
+### Scripts de diagnóstico sueltos (en la raíz del repo)
+
+`diag-disco5.ps1`, `diag-zonas.ps1`, `diag-velocidad.ps1`, `diag-frontera.ps1`,
+`diag-4k.ps1`, `rescatar-cabecera.ps1`, `rescatar-cabecera2.ps1`, `marcar-danados.ps1`,
+`prioridad.ps1`. Son de un solo uso pero documentan **cómo se diagnosticó**; conviene
+consolidarlos en las piezas B y C en vez de dejarlos así.
+
+---
+
+## 4. Las piezas a construir
+
+### Pieza D — **Extractor con nombres** *(la más urgente)*
+
+`untrunc -extract <imagen> [-dst <dir>]`
+
+Convierte una imagen carveada en una biblioteca usable.
+
+**Entrada:** la imagen + su `<imagen>.mp4map.json` (censo) + opcionalmente
+`<imagen>.mapa.txt` (mapa del clonado).
+
+**Qué hace, por cada clip del censo:**
+1. Extrae los bytes `[off, off+bytes)` a un fichero.
+2. Lee sus metadatos internos (`creation_time`, `com.apple.quicktime.creationdate`,
+   marca/modelo si están) para nombrarlo.
+3. Nombra: `AAAA-MM-DD_HH-MM-SS_<marca>_<resolución>.<ext>`
+   - la extensión sale del `ftyp`: `qt  ` → `.MOV`, el resto → `.MP4`
+   - si no hay fecha: `sin-fecha_<índice>`
+4. Si el mapa dice que tiene bytes ilegibles, añade el sufijo con el daño **medido**:
+   `... [huecos 3%].MP4` o `... [DAÑADO 32%].MP4`
+5. Los que el censo marca como estructuralmente rotos van a un subdirectorio
+   `para-reparar/` en vez de a la biblioteca.
+
+**El problema del espacio, y su solución.** Extraer 538 GB de una imagen de 599 GB exige
+538 GB libres que normalmente no hay. Solución: **extraer del final hacia atrás y recortar
+la imagen**.
+
+```
+1. extraer el ÚLTIMO clip           -> gasta el tamaño de ese clip
+2. verificar que abre               -> si no abre, NO recortar: apartarlo
+3. truncar la imagen a su offset    -> libera ese clip + el hueco que hubiera detrás
+4. repetir con el penúltimo
+```
+
+En cada vuelta se libera **más** de lo que se gasta, porque la imagen contiene los vídeos
+*más* los huecos entre ellos (en el caso real: 538 GB de vídeo dentro de 643 GB de
+imagen → 105 GB de aire). **Espacio máximo necesario en cualquier momento: el del clip más
+grande.**
+
+⚠️ Recortar es irreversible. El orden **extraer → verificar → recortar** no es negociable,
+y debe llevar un registro para poder reanudar. Debe existir un modo `-no-recortar` para
+quien tenga espacio de sobra.
+
+---
+
+### Pieza B — **Informe de daño**
+
+`untrunc -damage-report <imagen> <mapa>`
+
+Cruza el censo con el mapa del clonado y emite, **por vídeo**, cuántos bytes no se
+pudieron leer. Hoy esto lo hace `marcar-danados.ps1`.
+
+**Por qué hace falta:** el censo solo comprueba la **estructura** (que estén el `ftyp`, el
+`moov` y el `mdat`). Un vídeo puede pasar esa prueba y tener agujeros dentro. En el caso
+real, **7 de los 999 "completos" tenían huecos** y se habrían dado por buenos.
+
+**Veredictos:**
+
+| estructura | bytes ilegibles | veredicto |
+|---|---|---|
+| ok | 0 | `limpio` |
+| ok | >0 | `con huecos` |
+| rota | 0 | `estructura incompleta` (datos íntegros → recuperación total) |
+| rota | >0 | `DAÑADO` |
+
+**Salida:** CSV + resumen por consola. ⚠️ Escribir el CSV en cultura invariante: con
+decimales de coma, releerlo convierte `3.910,2` en `39102`.
+
+---
+
+### Pieza C — **Plan de recuperación por valor** *(lo novedoso)*
+
+`untrunc -recovery-plan <imagen> <mapa>`
+
+Emite los rangos del disco que conviene releer, **ordenados por MB de vídeo que
+desbloquean**, y descarta explícitamente los tramos rotos que no tocan ningún archivo.
+
+**Salida esperada** (formato real del caso):
+
+```
+clip   video MB   rotos MB   comando
+1014      3.910      461,4   -DesdeGB 570 -HastaGB 571
+ 480      6.511      204,0   -DesdeGB 250 -HastaGB 251
+ 937      4.071      136,0   -DesdeGB 421 -HastaGB 423
+...
+total dentro de vídeos: 1.160,1 MB (de 6.536 MB pendientes)
+el resto, 5.375,9 MB, no pertenece a ningún vídeo: no vale la pena
+```
+
+**Regla de parada, aprendida en el caso real:** si al releer un rango la posición no
+avanza, `fallados` sube y la velocidad de copia se queda en 0,0x MB/s durante varios
+minutos, **esa zona está muerta** — hay que abandonarla, no insistir. En el caso real, 7
+minutos de esa señal predijeron correctamente que 4,5 horas más no habrían recuperado
+nada.
+
+---
+
+### Pieza E — **El clonador en C++** *(sin prisa)*
+
+Portar `clonar.ps1` al motor (`src/imager.cpp`) para que sea multiplataforma y rápido. La
+versión PowerShell hace el trabajo; esto es para cuando el resto esté hecho.
+
+Si se hace, conservar **exactamente** estos comportamientos, que son los que hacen que
+funcione: saltar al primer error, mapa reanudable, dos granularidades, y la detección de
+ceros.
+
+---
+
+## 5. Formatos de datos
+
+### Mapa del clonado — `<imagen>.mapa.txt`
+
+Una línea por tramo, texto plano:
+
+```
+<offset_en_el_disco> <tamaño> <estado>
+```
+
+| estado | significado |
+|---|---|
+| `+` | copiado correctamente |
+| `-` | ilegible (la lectura dio error) |
+| `?` | saltado sin intentar (zona mala; se revisa en la pasada 2) |
+| `z` | leído pero **todo ceros** tras reintentar: puede ser vacío real o fallo disfrazado |
+
+⚠️ Los offsets son del **disco**, no de la imagen. Si la imagen empieza en el byte N,
+`offset_imagen = offset_mapa − N`.
+
+⚠️ Los tramos de la pasada 1 miden 4 MB y los de la 2, 64 KB. Al consultar el mapa hay que
+buscar **el tramo que CONTIENE la posición**, no el que empieza exactamente en ella (ver
+trampa 5).
+
+### Censo de vídeos — `<imagen>.mp4map.json`
+
+Lo emite `-mp4-scan` (ya existe). Por clip: `index`, `off`, `end`, `bytes`, `brand`,
+`has_moov`, `has_mdat`, `truncated`, `resyncs`, `gap_bytes`, `rooted_at_mdat`, `note`.
+
+---
+
+## 6. Trampas aprendidas *(las de verdad, todas costaron tiempo)*
+
+**1. Windows devuelve CEROS en vez de dar error.** Cuando el controlador no puede leer un
+sector, a veces devuelve ceros y la lectura parece haber funcionado. Así se perdió el
+primer GB entero del caso real: 191 MB de ceros donde había tabla de particiones e índice,
+y el clonador lo dio por copiado. **Toda lectura que salga todo a cero hay que
+reintentarla y marcarla.** Es la trampa más peligrosa porque no hace ruido.
+
+**2. Leer en bloques pequeños salva lo que los grandes pierden.** Pedir 2 MB de golpe falla
+si hay **un solo** sector malo dentro. Sector a sector se salvan los vecinos sanos. En el
+caso real, la cabecera falló 40 veces seguidas leyendo 2 MB, y sector a sector se
+recuperaron 3 sectores. Poco, pero la técnica es correcta.
+
+**3. Saltar vence a insistir.** Con un disco que tarda 2-5 segundos en rendirse por bloque,
+esperar a 3 fallos consecutivos antes de saltar son 9 minutos tirados por cada bache.
+Saltar al **primer** fallo y volver en la segunda pasada es estrictamente mejor.
+
+**4. `[Math]::Min` en PowerShell elige la sobrecarga de 32 bits** si el primer argumento lo
+es, y entonces un rango de 600 GB (644.245.094.400) no le entra. Se manifiesta **solo con
+rangos mayores de 2 GB**, así que las pruebas pequeñas pasan por debajo del radar. Todo a
+`[int64]` explícito.
+
+**5. El mapa se consulta por posición, no por clave.** La pasada 1 anota tramos de 4 MB y la
+2 pregunta cada 64 KB: buscar la clave exacta solo reconoce el primer trozo de cada bloque
+y **relee los otros 63**. Síntoma delator: la pasada 2 avanza linealmente y muestra
+`0 MB fallados` — si de verdad fuera a las zonas rotas, casi todo lo que tocara fallaría.
+
+**6. `Measure-Object -Property` no funciona sobre tablas hash** (no exponen las claves como
+propiedades). Hay que sumar a mano.
+
+**7. La política de ejecución de scripts** bloquea los `.ps1` aunque seas administrador.
+`Set-ExecutionPolicy -Scope Process Bypass -Force` afecta solo a esa ventana.
+
+**8. `Start-Process -Verb RunAs` y `-RedirectStandardOutput` son incompatibles** (conjuntos
+de parámetros distintos). Para leer la salida de un proceso elevado: un envoltorio con
+`Start-Transcript`.
+
+**9. No se pueden pasar bytes nulos como patrón a `grep`** (el argumento se corta en el
+primer cero). Para buscar texto UTF-16 en un binario: `strings -e l`.
+
+**10. El propósito manda sobre la completitud.** El disco se degradaba mientras
+trabajábamos: la misma zona pasó de 100 MB/s sin errores a 4 MB/s con fallos en 20
+minutos, y la cabecera de legible a 40 fallos seguidos. Con un medio así, **cada minuto
+gastado en algo de bajo valor es material perdido en otro sitio**.
+
+---
+
+## 7. Datos de referencia para validar
+
+Si alguien reconstruye estas piezas, estos son los números del caso real contra los que
+comprobar que el resultado tiene sentido:
+
+| magnitud | valor |
+|---|---|
+| Imagen clonada | 643.171.352.576 bytes (599 GB), desde el byte 1 GB del disco |
+| Tramos en el mapa | 214.806 |
+| Copiado bueno | 596,3 GB |
+| Pendiente final | 6.467,1 MB |
+| Recuperado en las pasadas 2 | 68,9 MB |
+| Clips en el censo | 1015 · 538,4 GB · el mayor de 8,8 GB |
+| Reparto por marca | `mp42` 432, `qt  ` 285, `XAVC` 174, `isom` 78, `crx ` 21, `mp41` 20 |
+| Veredictos | limpio 992 · estructura incompleta 11 · con huecos 7 · DAÑADO 5 |
+| MB rotos dentro de vídeos | 1.160,1 de 6.536 |
+
+Un clip de muestra verificado de punta a punta: **índice 7**, marca `XAVC`, offset
+2.425.880.576, 588 MB → H.264 1920×1080 a 59,94 fps + PCM 48 kHz + pista `rtmd`, 94,1 s,
+grabado el 2022-03-30 22:06:38, **decodifica sin un solo error**.
+
+---
+
+## 8. Orden sugerido
+
+1. **D (extractor)** — es lo que devuelve los vídeos. Todo lo demás puede esperar.
+2. **A (consolidar el clonador)** — ya funciona; falta documentarlo en el README y llevar
+   estas trampas a `BITACORA.md`.
+3. **B (informe de daño)** — sustituye `marcar-danados.ps1` por algo integrado.
+4. **C (plan por valor)** — la aportación original; merece estar en el motor.
+5. **E (C++)** — cuando el resto esté hecho.
+
+**Y una decisión de alcance que hay que tomar conscientemente:** esto convierte el
+proyecto de "reparador de archivos de vídeo" en "herramienta de rescate de medios". Es un
+crecimiento coherente —un reparador que no sabe leer el medio dañado tiene un hueco justo
+ahí— pero amplía el alcance. Si se prefiere mantenerlo estrecho, las piezas A-C pueden
+vivir como herramientas auxiliares en `tools/` en vez de dentro del motor.

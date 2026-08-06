@@ -38,3 +38,11 @@ testbed/generic/*
 # '-profile-save' desde los ficheros sanos; el indice tampoco se versiona
 testbed/profiles/
 testbed/profile-out/
+
+# ficheros de diagnostico de un rescate concreto (se regeneran; no son del proyecto)
+diag-*.txt
+cabecera*.txt
+analisis-*.txt
+estado-videos.csv
+censo-datos.log
+clonar*.log
