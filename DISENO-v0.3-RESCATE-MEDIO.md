@@ -126,50 +126,62 @@ consolidarlos en las piezas B y C en vez de dejarlos así.
 
 ## 4. Las piezas a construir
 
-### Pieza D — **Extractor con nombres** *(la más urgente)*
+### Pieza D — **Extractor con nombres** — ✅ **HECHA** (2026-08-06, `src/extract.cpp` + `src/mp4meta.cpp`)
 
-`untrunc -extract <imagen> [-dst <dir>]`
+```
+untrunc -extract -dst <dir> [-dst-more <d2,d3>] [-damage-map <mapa>] [-dry-run] <imagen>
+```
 
-Convierte una imagen carveada en una biblioteca usable.
-
-**Entrada:** la imagen + su `<imagen>.mp4map.json` (censo) + opcionalmente
-`<imagen>.mapa.txt` (mapa del clonado).
+Convierte una imagen carveada en una biblioteca usable. **Entrada:** la imagen + su
+`<imagen>.mp4map.json` (censo) + opcionalmente `<imagen>.mapa.txt` (mapa del clonado).
 
 **Qué hace, por cada clip del censo:**
-1. Extrae los bytes `[off, off+bytes)` a un fichero.
-2. Lee sus metadatos internos (`creation_time`, `com.apple.quicktime.creationdate`,
-   marca/modelo si están) para nombrarlo.
-3. Nombra: `AAAA-MM-DD_HH-MM-SS_<marca>_<resolución>.<ext>`
-   - la extensión sale del `ftyp`: `qt  ` → `.MOV`, el resto → `.MP4`
-   - si no hay fecha: `sin-fecha_<índice>`
-4. Si el mapa dice que tiene bytes ilegibles, añade el sufijo con el daño **medido**:
-   `... [huecos 3%].MP4` o `... [DAÑADO 32%].MP4`
-5. Los que el censo marca como estructuralmente rotos van a un subdirectorio
-   `para-reparar/` en vez de a la biblioteca.
+1. Lee su `moov` **desde dentro de la imagen** (unos cientos de KB) — sin extraerlo antes,
+   así los 538 GB se leen una sola vez. Recorrido de boxes a mano, sin libavformat, para
+   que sobreviva a ficheros rotos (`mp4meta.cpp`).
+2. Nombra `AAAA-MM-DD_HH-MM-SS[_cámara][_WxH]_cNNNN[_daño].EXT`. La etiqueta `cNNNN` es el
+   índice del censo: el nombre siempre se puede cruzar con el informe.
+   - **fecha**: `com.apple.quicktime.creationdate` / `©day` primero (llevan la hora local
+     de la cámara), `mvhd` de respaldo. En el caso real: 959 del `mvhd`, 29 de QuickTime,
+     27 sin fecha de 1015.
+   - **cámara**: solo si se sabe de verdad (`make`/`model`, o `XAVC`→Sony, `crx `→Canon).
+     Las marcas de contenedor (`mp42`, `isom`, `qt  `) no se ponen: no informan.
+   - **extensión**: `qt  `→`.MOV`, `crx `→`.CR3`/`.CRM` (según si hay 1 muestra o muchas),
+     resto `.MP4`.
+3. Añade el daño **medido** cruzando el mapa del clonado con las tablas `stco`/`stsc`/`stsz`:
+   `_[huecos 3%]`, `_[DANADO 32%]`, `_[incompleto]`. Ver §6 trampa nueva: medirlo sobre el
+   rango entero del fichero da falsos positivos masivos.
+4. Los estructuralmente rotos van a `para-reparar/`.
+5. Emite `<imagen>.extract.csv` — que **es** el informe de la pieza B.
 
-**El problema del espacio, y su solución.** Extraer 538 GB de una imagen de 599 GB exige
-538 GB libres que normalmente no hay. Solución: **extraer del final hacia atrás y recortar
-la imagen**.
+**Sobre el espacio.** El diseño original proponía extraer del final hacia atrás y **recortar
+la imagen** para no necesitar 538 GB libres. No se implementó, y a propósito:
 
-```
-1. extraer el ÚLTIMO clip           -> gasta el tamaño de ese clip
-2. verificar que abre               -> si no abre, NO recortar: apartarlo
-3. truncar la imagen a su offset    -> libera ese clip + el hueco que hubiera detrás
-4. repetir con el penúltimo
-```
+- La alternativa es **repartir entre varios discos** (`-dst-more`), que es reversible.
+  Casi nadie tiene un disco libre del tamaño de la imagen, pero sumando dos o tres sí sale
+  (en el caso real había 947 GB repartidos en cinco discos para 538 GB de vídeo).
+- Recortar es irreversible, y un fallo se lleva por delante la única copia del disco muerto.
+- Implementar una función destructiva que no se puede probar sin arriesgar datos reales es
+  mal negocio.
 
-En cada vuelta se libera **más** de lo que se gasta, porque la imagen contiene los vídeos
-*más* los huecos entre ellos (en el caso real: 538 GB de vídeo dentro de 643 GB de
-imagen → 105 GB de aire). **Espacio máximo necesario en cualquier momento: el del clip más
-grande.**
-
-⚠️ Recortar es irreversible. El orden **extraer → verificar → recortar** no es negociable,
-y debe llevar un registro para poder reanudar. Debe existir un modo `-no-recortar` para
-quien tenga espacio de sobra.
+Queda pendiente, con la secuencia **extraer → verificar → recortar** y un registro para
+reanudar, para el caso en que de verdad no haya espacio en ningún sitio. Mientras tanto el
+extractor dice cuánto falta y qué clips se quedaron fuera, y **se reanuda solo**: compara
+por la etiqueta `cNNNN` y el tamaño, así que basta añadir un destino y relanzarlo.
 
 ---
 
-### Pieza B — **Informe de daño**
+### Pieza B — **Informe de daño** — ✅ **HECHA como subproducto de la D**
+
+El `<imagen>.extract.csv` que emite `-extract` ya trae, por vídeo: índice, offset, bytes,
+fecha y de dónde salió, cámara, resolución, códecs, MB ilegibles **dentro de las muestras**,
+MB ilegibles en bruto, MB de datos reales, veredicto y nombre del fichero. Con `-dry-run`
+se obtiene sin escribir un solo byte de vídeo — que es exactamente el "informe de daño"
+que pedía esta pieza.
+
+Un `-damage-report` suelto seguiría teniendo sentido como comando propio (más barato de
+explicar), pero la información ya está. La descripción original se conserva abajo porque
+la **tabla de veredictos** sigue siendo la especificación:
 
 `untrunc -damage-report <imagen> <mapa>`
 
@@ -308,6 +320,21 @@ trabajábamos: la misma zona pasó de 100 MB/s sin errores a 4 MB/s con fallos e
 minutos, y la cabecera de legible a 40 fallos seguidos. Con un medio así, **cada minuto
 gastado en algo de bajo valor es material perdido en otro sitio**.
 
+**11. Los ceros de relleno no son daño** *(descubierta al construir la pieza D)*. Un MP4 de
+cámara no es sólido: el `mdat` se sobredimensiona mientras se graba y el sobrante queda a
+cero. El clonador marca esos bloques como sospechosos —con razón, porque un disco moribundo
+también devuelve ceros en vez de un error— y si el daño se mide sobre el rango entero del
+fichero, **un vídeo perfecto sale marcado como dañado**. Medido: de los 11 primeros clips,
+8 eran falsos positivos; en el clip 2 eran 3 MB de ceros pegados justo delante del `moov`.
+La medida correcta cruza los tramos ilegibles con lo que reclaman las tablas
+`stco`/`co64` + `stsc` + `stsz` — solo cuenta lo que alguna muestra usa de verdad.
+Contraprueba obligatoria: los 12 clips que el análisis anterior daba por dañados **siguen
+marcados**, con las mismas cifras.
+
+**12. La fecha del `mvhd` puede ser la de la copia.** Ver BITACORA §3 trampas 42-46 para las
+seis trampas de metadatos (fecha de copia vs de grabación, `gmtime` vs hora local, marca de
+contenedor vs de cámara, tipos numéricos en `ilst`, `meta` FullBox vs box normal).
+
 ---
 
 ## 6-bis. Qué de todo esto es GENERAL y qué es de este caso
@@ -378,14 +405,22 @@ grabado el 2022-03-30 22:06:38, **decodifica sin un solo error**.
 
 ## 8. Orden sugerido
 
-1. **D (extractor)** — es lo que devuelve los vídeos. Todo lo demás puede esperar.
-2. **A (consolidar el clonador)** — ya funciona; falta documentarlo en el README y llevar
-   estas trampas a `BITACORA.md`.
-3. **B (informe de daño)** — sustituye `marcar-danados.ps1` por algo integrado.
+1. ~~**D (extractor)**~~ — ✅ **hecha el 2026-08-06**. `-extract`, con lectura de metadatos
+   desde la imagen, nombres por fecha real, daño medido contra las tablas de muestras y
+   reparto entre varios discos. Arnés de regresión byte-idéntico (912/832/686/847/846/357/912).
+2. ~~**B (informe de daño)**~~ — ✅ **sale como subproducto de D** (`<imagen>.extract.csv`,
+   obtenible con `-dry-run` sin escribir vídeo). `marcar-danados.ps1` queda obsoleto: además
+   contaba el relleno como daño (trampa 11).
+3. **A (consolidar el clonador)** — ya funciona; falta documentarlo en el README. Las
+   trampas ya están en `BITACORA.md` §3.
 4. **C (plan por valor)** — la aportación; merece estar en el motor. Lo que tiene de nuevo
    está acotado con honestidad en §2: no es "nadie lo hace", es "nadie lo hace **sin
-   sistema de archivos**".
+   sistema de archivos**". Nota: ahora que D mide el daño **dentro de las muestras**, el
+   plan por valor debe ordenar por eso y no por bytes ilegibles en bruto — releer relleno
+   no desbloquea un solo fotograma.
 5. **E (C++)** — cuando el resto esté hecho.
+6. **El recorte progresivo de la imagen** dentro de D, si alguna vez hace falta de verdad
+   (ver Pieza D: se descartó a favor del reparto entre discos, que es reversible).
 
 **Y una decisión de alcance que hay que tomar conscientemente:** esto convierte el
 proyecto de "reparador de archivos de vídeo" en "herramienta de rescate de medios". Es un

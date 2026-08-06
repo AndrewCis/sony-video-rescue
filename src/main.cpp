@@ -32,6 +32,7 @@
 #include "rsv.h"
 #include "rsv_ts.h"
 #include "mp4carve.h"
+#include "extract.h"
 #include "profile.h"
 
 using namespace std;
@@ -78,6 +79,15 @@ void usage() {
 	     << "-ts-carve <ok.mp4> <image> - rebuild every MPEG-TS recording found in a raw image\n"
 	     << "-mp4-scan <image> - census of generic MP4/MOV files inside a raw disk image ('ftyp' headers, no reference needed)\n"
 	     << "-mp4-carve <ok.mp4> <image> - extract every generic MP4 found in a raw image; those missing a moov are rebuilt from the reference\n"
+	     << "-extract <image> - turn a censused image into a named library: reads each clip's moov FROM the image\n"
+	     << "                   and writes it out as <date>_<camera>_<WxH>_cNNNN[_damage].MP4 (v0.3)\n"
+	     << "  -dst <dir>          first destination (required)\n"
+	     << "  -dst-more <d2,d3>   spill to these when the first one fills up\n"
+	     << "  -reserve <GB>       never leave a destination below this (default 10)\n"
+	     << "  -damage-map <file>  clone map, to measure the REAL damage of each clip (default <image>.mapa.txt)\n"
+	     << "  -map-origin <bytes> where the image starts on the disk (default: the map's lowest offset)\n"
+	     << "  -carve-only <i,j>   only these census indices\n"
+	     << "  -dry-run            show the names it would write, touch nothing\n"
 	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
@@ -141,6 +151,7 @@ int main(int argc, char *argv[]) {
 	bool ts_carve = false;
 	bool mp4_scan = false;
 	bool mp4_carve = false;
+	bool do_extract = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	bool profile_save = false;
@@ -158,6 +169,11 @@ int main(int argc, char *argv[]) {
 	string carve_only;  // comma-separated clip indices for -rsv-carve; empty = all
 	int arg_refs = -1;
 	string extra_refs;  // comma-separated extra reference files for -rsv-carve (mode matching)
+	// '-extract' (v0.3 pieza D)
+	int arg_dst_more = -1, arg_reserve = -1, arg_damage_map = -1, arg_map_origin = -1;
+	string dst_more, damage_map;
+	off_t reserve_gb = 10, map_origin = -1;
+	bool dry_run = false;
 
 	argv_as_utf8(argc, argv);
 
@@ -171,6 +187,10 @@ int main(int argc, char *argv[]) {
 		if (arg_mp == kExpectArg) {parseMaxPartsize(arg); arg_mp = -1; continue;}
 		if (arg_carve_only == kExpectArg) {carve_only = arg; arg_carve_only = -1; continue;}
 		if (arg_refs == kExpectArg) {extra_refs = arg; arg_refs = -1; continue;}
+		if (arg_dst_more == kExpectArg) {dst_more = arg; arg_dst_more = -1; continue;}
+		if (arg_reserve == kExpectArg) {reserve_gb = stoll(arg); arg_reserve = -1; continue;}
+		if (arg_damage_map == kExpectArg) {damage_map = arg; arg_damage_map = -1; continue;}
+		if (arg_map_origin == kExpectArg) {map_origin = stoll(arg); arg_map_origin = -1; continue;}
 		if (arg == "--version") printVersion();
 		if (arg[0] == '-') {
 			auto a = arg.substr(1);
@@ -225,6 +245,12 @@ int main(int argc, char *argv[]) {
 			else if (a == "ts-carve") ts_carve = true;
 			else if (a == "mp4-scan") mp4_scan = true;
 			else if (a == "mp4-carve") mp4_carve = true;
+			else if (a == "extract") do_extract = true;
+			else if (a == "dst-more") arg_dst_more = kExpectArg;
+			else if (a == "reserve") arg_reserve = kExpectArg;
+			else if (a == "damage-map") arg_damage_map = kExpectArg;
+			else if (a == "map-origin") arg_map_origin = kExpectArg;
+			else if (a == "dry-run") dry_run = true;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -275,6 +301,30 @@ int main(int argc, char *argv[]) {
 		if (ts_demux) {rsvTsDemux(ok); return 0;}
 		if (ts_scan) {tsScanImage(ok); return 0;}
 		if (mp4_scan) {mp4ScanImage(ok); return 0;}
+		if (do_extract) {
+			// v0.3 pieza D: el censo ya existe (o se hace con '-mp4-scan'); esto lo
+			// convierte en ficheros con nombre real.
+			ExtractOpts o;
+			if (g_dst_path.size()) o.dests.push_back(g_dst_path);
+			for (size_t p = 0; p < dst_more.size(); ) {
+				size_t q = dst_more.find(',', p);
+				if (q == string::npos) q = dst_more.size();
+				string d = dst_more.substr(p, q - p);
+				if (d.size()) o.dests.push_back(d);
+				p = q + 1;
+			}
+			o.reserve_bytes = reserve_gb * (1LL << 30);
+			o.damage_map = damage_map;
+			o.map_origin = map_origin;
+			o.dry_run = dry_run;
+			for (size_t p = 0; p < carve_only.size(); ) {
+				size_t q = carve_only.find(',', p);
+				if (q == string::npos) q = carve_only.size();
+				try { o.only.insert(stoi(carve_only.substr(p, q - p))); } catch (...) {}
+				p = q + 1;
+			}
+			return extractLibrary(ok, o);
+		}
 		if (fingerprint) {
 			printFingerprint(probeFingerprint(ok), ss("huella de ", ok));
 			return 0;

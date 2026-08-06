@@ -56,7 +56,7 @@ este proyecto **47 %**. Detalle y fuentes de los números en `BITACORA.md` §1.
 | **v0.1 — Sony XAVC** | Banco de pruebas, mapa de daño, rescate parcial, freeze+audio, informe JSON | ✅ **Completa y superada** |
 | **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ✅ ~95% (tolerancia genérica, huecos de línea de tiempo, validación por decodificador, carving genérico y perfiles de cámara — todo verificado en banco; queda validar H.264 con un XAVC S real) |
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
-| **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~20% (clonador ✅ verificado sobre un disco real; faltan extractor, informe de daño y plan por valor — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
+| **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
 | **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta biblioteca de perfiles y exponer lo nuevo en la GUI) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
@@ -120,6 +120,36 @@ referencia. Todo lo siguiente es nuevo:
 | **Reparar** | `untrunc -n -rsv-ben <ref.mp4> <dañado>` | Un archivo enfermo + un clip sano de la misma cámara → video reparado + informe | El paciente es *un archivo* (RSV o MP4) |
 | **Escanear** | `untrunc -rsv-scan <imagen>` | Sin referencia: censa qué grabaciones Sony sobreviven en un blob/imagen cruda (cuántas, timecode, duración, cuáles son la misma toma). No modifica nada | "¿Queda algo de mis videos en este disco?" |
 | **Carve** | `untrunc -n -rsv-carve <ref.mp4> <imagen>` | Censo + reconstruye cada grabación como su propio MP4, fusionando fragmentos dispersos (huecos congelados) y descartando lo ajeno | Rescatar todo lo rescatable de un disco revuelto |
+| **Extraer** | `untrunc -extract -dst <dir> <imagen>` | Convierte el censo en una **biblioteca con nombres reales**: fecha de grabación, cámara, resolución y el daño medido en el propio nombre | Ya tienes el censo y quieres los archivos usables, no rangos de bytes |
+
+### El modo Extraer (v0.3b, pieza D)
+
+Lo que resuelve: el censo deja N rangos de bytes anónimos dentro de una imagen. Esto
+los saca a ficheros que un humano puede usar.
+
+```
+untrunc -extract -dst P:\videos -dst-more C:\videos \
+        -damage-map <imagen>.mapa.txt <imagen>
+```
+
+- Lee el `moov` **desde dentro de la imagen** (unos cientos de KB por clip) para
+  decidir el nombre antes de copiar nada: los datos se leen una sola vez.
+- Nombra `AAAA-MM-DD_HH-MM-SS[_camara][_WxH]_cNNNN[_daño].EXT`. La etiqueta `cNNNN`
+  es el índice del censo, así que el nombre siempre se puede cruzar con el informe.
+- La fecha sale de `com.apple.quicktime.creationdate`/`©day` si existen (llevan la
+  hora local de la cámara) y del `mvhd` como respaldo. **Comprobado en el caso real:**
+  cuando las dos existen y no coinciden, la del `mvhd` es la fecha de *copia* y la de
+  QuickTime la de *grabación* — por eso manda la cadena de texto.
+- Solo pone la cámara si de verdad la sabe. `mp42`, `isom`, `qt  ` son marcas de
+  contenedor, no de fabricante.
+- Extensión según lo que es: `qt  `→`.MOV`, `crx `→`.CR3`/`.CRM`, resto `.MP4`.
+- Con el mapa del clonado añade el daño **medido**: `_[huecos 3%]`, `_[DANADO 32%]`,
+  `_[incompleto]`. Los estructuralmente rotos van a `para-reparar/`.
+- Reparte entre varios discos (`-dst-more`) y se puede reanudar: lo ya extraído se
+  salta solo, comparando por la etiqueta `cNNNN` y el tamaño.
+- Emite `<imagen>.extract.csv` con todo lo anterior por clip (esto es, de hecho, el
+  **informe de daño** de la pieza B).
+- `-dry-run` enseña los nombres sin escribir un solo byte.
 
 Flags auxiliares: `-rsv-nofill` (desactiva la preservación de línea de tiempo,
 para comparaciones A/B), `-vv` (log detallado), `-dst <dir>` (carpeta de salida),

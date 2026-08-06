@@ -51,8 +51,9 @@ iPhone — la arquitectura `FormatNavigator` y el roadmap de implementación) y
 **`DISENO-v0.3-RESCATE-MEDIO.md`** (la siguiente capa: leer el **medio** dañado, no solo
 reparar los archivos. Nace de un rescate real de 2026-08-05 — 1015 vídeos de un disco
 moribundo — y trae una idea nueva: **recuperación guiada por contenido**, que en ese caso
-convirtió 87 horas de lectura ciega en tres comandos dirigidos. El clonador
-(`clonar.ps1`) ya funciona; las otras cuatro piezas están especificadas y sin construir).
+convirtió 87 horas de lectura ciega en tres comandos dirigidos. Ya funcionan el clonador
+(`clonar.ps1`) y el **extractor con nombres** (`-extract`, que de paso emite el informe de
+daño); quedan el plan por valor y el clonador en C++).
 
 ---
 
@@ -83,6 +84,12 @@ untrunc -n -rsv-ben   <ref.mp4> <archivo_dañado>   # reparar un archivo
 untrunc    -rsv-scan  <imagen>                      # censar grabaciones en un disco/imagen
 untrunc -n -rsv-carve <ref.mp4> <imagen>            # reconstruir cada grabación de la imagen
 untrunc -n -rsv-carve -carve-only 2,3 <ref> <img>   # solo esas grabaciones del censo
+
+untrunc    -mp4-scan <imagen>                       # censar MP4/MOV de cualquier cámara
+untrunc -extract -dst <dir> [-dst-more <d2,d3>] <imagen>
+      # convierte el censo en una biblioteca con nombres reales (fecha, cámara,
+      # resolución) y el daño medido en el nombre. '-dry-run' enseña los nombres
+      # sin escribir nada. Emite <imagen>.extract.csv con el informe por vídeo.
 ```
 `ref.mp4` = un clip SANO de la misma cámara y **mismo modo de grabación** (esto
 último importa para el audio — ver BITACORA.md §6).

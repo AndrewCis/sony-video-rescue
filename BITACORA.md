@@ -375,6 +375,51 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     `-tolerant`, hay que pasar **todos** los clips por la reconstrucción; y si no, decir
     explícitamente que el fichero se deja **sin verificar**.
 
+### Trampas del rescate del medio (`extract.cpp`, `mp4meta.cpp`, v0.3b)
+
+41. **Los ceros de relleno no son daño.** Un MP4 de cámara no es sólido: el `mdat` se
+    sobredimensiona mientras se graba y el sobrante queda a cero, y entre trozos hay
+    huecos. Si el daño se mide sobre el rango entero del fichero, esos ceros cuentan
+    como bytes ilegibles. **Medido en el caso real:** el clonador marcó como sospechosos
+    3 MB de ceros justo antes del `moov` del clip 2 y el vídeo salía "con huecos"
+    estando perfecto — de los 11 primeros clips, **8 eran falsos positivos**. La medida
+    correcta es cruzar los tramos ilegibles con lo que reclaman las tablas
+    `stco`/`co64` + `stsc` + `stsz`: solo cuenta lo que alguna muestra usa de verdad.
+    Prueba de que no se pasa de listo en la otra dirección: los 12 clips que el análisis
+    anterior marcaba como dañados **siguen marcados**, con las mismas cifras; solo el
+    1001 (0,09 MB, todo en relleno) pasó a limpio.
+
+42. **La fecha del `mvhd` puede ser la de la COPIA, no la de la grabación.** Comprobado
+    con tres clips que traían las dos: `quicktime.creationdate` decía 2022-02-18/19 y el
+    `mvhd` decía 2022-03-09 12:04–12:05 para los tres — firma inconfundible de un volcado
+    por lotes. Por eso manda la cadena de texto (`com.apple.quicktime.creationdate`,
+    `©day`) y el `mvhd` es solo el respaldo. Prueba de que las fechas resultantes son de
+    grabación: el día más cargado (131 clips) las reparte por todo el día, máximo 3 en el
+    mismo minuto; un volcado daría cientos en el mismo minuto.
+
+43. **El tiempo del `mvhd` se formatea con `gmtime`, nunca con la hora local.** El campo
+    cuenta segundos desde 1904-01-01 y el estándar dice UTC, pero **casi todas las
+    cámaras escriben ahí su reloj local**. Aplicar el huso de la máquina que hace el
+    rescate desplazaría la hora de forma arbitraria; formateando en UTC sale exactamente
+    lo que escribió la cámara, que es la hora que el dueño recuerda.
+
+44. **La marca del `ftyp` no es la marca de la cámara.** `mp42`, `isom`, `mp41`, `qt  `
+    son marcas de CONTENEDOR y las usa medio mundo. Meterlas en el nombre daba 737 de
+    1015 ficheros llamados `..._mp42_...` sin haber informado de nada. Solo se pone
+    cámara cuando hay `make`/`model` de verdad, o cuando la marca sí identifica familia
+    (`XAVC`→Sony, `crx `→Canon).
+
+45. **En `ilst` el tipo del box es un NÚMERO, no texto.** Apple/GoPro/DJI guardan los
+    metadatos en `moov/meta`: el box `keys` lista los nombres largos
+    (`com.apple.quicktime.creationdate`) y cada item de `ilst` se identifica por su
+    POSICIÓN (1, 2, 3...) en esa lista. Un recorrido de boxes que exija que el tipo sea
+    imprimible —lo razonable en cualquier otro sitio— corta en el primer item y no
+    encuentra nada.
+
+46. **`meta` es FullBox en ISO-BMFF y box normal en QuickTime.** En el primero hay 4
+    bytes de version+flags antes de los hijos; en el segundo no. Se distingue mirando si
+    el primer hijo empieza en el byte 0 o en el 4 del contenido.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)
