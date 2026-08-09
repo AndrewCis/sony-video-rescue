@@ -25,6 +25,14 @@ struct Mp4Candidate {
 	bool has_mdat = false;
 	off_t mdat_size = 0;
 	bool truncated = false;   // un box declara mas bytes de los que quedan en la imagen
+	bool open_ended = false;  // un box con size==0 ("hasta el final del fichero")
+	// Donde empieza el box cuyo tamano NO se pudo validar (el que trunca o el size==0).
+	// Todo lo anterior esta comprobado box a box; lo posterior es solo lo que ese box
+	// RECLAMA. La distincion importa: un mdat con tamano obsoleto (su fichero fue
+	// sobrescrito) reclamaba hasta el final de la imagen y el censo descartaba todas
+	// las balizas posteriores — clips reales desaparecian en silencio (auditoria
+	// 2026-08-08). La cobertura solo avanza sobre lo validado.
+	off_t claim_from = -1;
 	int boxes = 0;
 	int resyncs = 0;          // veces que hubo que saltar a la siguiente baliza
 	off_t gap_bytes = 0;      // bytes ilegibles saltados (cabeceras destruidas)

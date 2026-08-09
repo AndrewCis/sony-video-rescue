@@ -913,11 +913,16 @@ int Mp4::restoreTimelineHoles() {
 		int64_t si = 0;
 		for (const auto& c : t.chunks_) {
 			int64_t o = (int64_t)c.off_;
+			// La cobertura va POR CHUNK, no por muestra: las muestras de un chunk son
+			// contiguas por construccion (o += sz), asi que un solo tramo las representa.
+			// Por muestra, una pista PCM de media hora son ~86 millones de entradas —
+			// la pasada moria por memoria antes de medir nada (auditoria 2026-08-08).
+			// ref_samples si es por muestra, pero solo del video, que esta acotado.
+			const int64_t chunk_beg = o;
 			for (int k = 0; k < c.n_samples_ && si < ns; k++, si++) {
 				int64_t sz = t.constant_size_ ? t.constant_size_
 				           : ((size_t)si < t.sizes_.size() ? t.sizes_[si] : 0);
 				if (sz <= 0) continue;
-				cover.push_back({o, o + sz});
 				if ((int)ti == ref_idx) {
 					int d = t.constant_duration_ > 0 ? t.constant_duration_
 					      : ((size_t)si < t.times_.size() && t.times_[si] > 0 ? t.times_[si] : fallback_dur);
@@ -925,6 +930,8 @@ int Mp4::restoreTimelineHoles() {
 				}
 				o += sz;
 			}
+			if (o > chunk_beg)
+				cover.push_back({chunk_beg, o});
 		}
 	}
 	if (cover.size() < 8 || ref_samples.size() < 8) {
@@ -1090,10 +1097,9 @@ int Mp4::restoreTimelineHoles() {
 
 void Mp4::writeToleranceReport(const string& path) {
 	if (path.empty() || !g_tol_stats.ran) return;
-	ofstream rep(path.c_str(), ios::binary);
-	if (!rep) return;
+	ostringstream rep;   // en memoria; se escribe por my_open (rutas con tildes)
 	rep << "{\n  \"tool\": \"untrunc tolerance pass (ISO-BMFF generico)\",\n";
-	rep << "  \"codec\": \"" << g_tol_stats.codec << "\",\n";
+	rep << "  \"codec\": \"" << jsonEscapeBytes(g_tol_stats.codec) << "\",\n";
 	rep << "  \"samples_in\": " << g_tol_stats.samples_in << ",\n";
 	rep << "  \"samples_suspicious\": " << g_tol_stats.suspicious << ",\n";
 	rep << "  \"samples_dropped\": " << g_tol_stats.dropped << ",\n";
@@ -1106,8 +1112,9 @@ void Mp4::writeToleranceReport(const string& path) {
 	rep << "  \"decoder_gops_rejected\": " << g_tol_stats.decoder_bad_gops << ",\n";
 	rep << "  \"notes\": [";
 	for (size_t i = 0; i < g_tol_stats.hole_notes.size(); i++)
-		rep << (i ? ", " : "") << '"' << g_tol_stats.hole_notes[i] << '"';
+		rep << (i ? ", " : "") << '"' << jsonEscapeBytes(g_tol_stats.hole_notes[i]) << '"';
 	rep << "]\n}\n";
+	if (!writeWholeFile(path, rep.str())) { logg(W, "no se pudo escribir el informe: ", path, "\n"); return; }
 	logg(I, "informe de tolerancia: ", path, "\n");
 }
 
@@ -1251,7 +1258,7 @@ int Mp4::applyVideoTolerance(const string& out_report_path) {
 				logg(W, "tolerancia: no se pudo abrir el decodificador; se queda en la validacion estructural\n");
 				if (dframe) av_frame_free(&dframe);
 				if (dctx) avcodec_free_context(&dctx);
-			} else {
+			} else try {
 				int bad_gops = 0;
 				vector<uchar> gop_buf;
 				for (size_t g = 0; g < gop_start.size(); g++) {
@@ -1293,6 +1300,14 @@ int Mp4::applyVideoTolerance(const string& out_report_path) {
 				avcodec_free_context(&dctx);
 				logg(I, "tolerancia: decodificador -> ", g_tol_stats.decoder_checked_gops,
 					" GOP(s) validados, ", bad_gops, " rechazado(s)\n");
+			} catch (...) {
+				// una excepcion a mitad (bad_alloc del gop_buf con un GOP gigante, p.ej.)
+				// no debe fugar el contexto del decodificador ni tumbar la reparacion:
+				// se queda con lo validado hasta aqui
+				av_frame_free(&dframe);
+				avcodec_free_context(&dctx);
+				logg(W, "tolerancia: la validacion por decodificador se interrumpio; "
+					"se continua con lo estructural\n");
 			}
 		}
 	}

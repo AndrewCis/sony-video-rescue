@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QFileDialog>
+#include <QCloseEvent>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QUrl>
@@ -62,6 +63,28 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     delete ui;
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (process->state() != QProcess::NotRunning) {
+        const auto answer = QMessageBox::question(this, "Reparación en marcha",
+            "Hay una reparación ejecutándose. Cerrar ahora la mataría a mitad de "
+            "escritura y el archivo de salida quedaría corrupto.\n\n¿Cerrar de todos modos?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+        pendingRuns_.clear();
+        process->kill();
+        process->waitForFinished(1500);
+    }
+    if (detect_->state() != QProcess::NotRunning) {
+        detect_->kill();
+        detect_->waitForFinished(500);
+    }
+    event->accept();
 }
 
 void MainWindow::setupUiState()
@@ -236,22 +259,46 @@ void MainWindow::detectFormat()
     }
     if (detectedFor_ == path)
         return;                       // ya detectado, no repetir
-    if (detect_->state() != QProcess::NotRunning)
+    if (detect_->state() != QProcess::NotRunning) {
+        // Hay una deteccion del fichero ANTERIOR en vuelo. Se mata, pero su señal
+        // finished() llegara igual: detectPath_ es lo que permite descartarla en vez
+        // de estampar el fichero nuevo con la huella del viejo (carrera confirmada
+        // por la auditoria 08-08: la huella vieja quedaba pegada y el fichero nuevo
+        // no se re-detectaba nunca, porque detectedFor_ == path cortocircuitaba).
         detect_->kill();
+        detect_->waitForFinished(200);
+    }
+
+    if (!QFileInfo::exists(buildProgram())) {
+        ui->labelDetected->setText("No se encontró untrunc.exe junto a la interfaz — sin detección.");
+        return;
+    }
 
     ui->labelDetected->setText("Detectando el formato…");
-    detectOutput_.clear();
+    detectPath_ = path;
     detect_->setProgram(buildProgram());
     detect_->setArguments(QStringList() << "-n" << "-fingerprint" << path);
     detect_->setProcessChannelMode(QProcess::MergedChannels);
     detect_->start();
 }
 
-void MainWindow::handleDetectFinished(int, QProcess::ExitStatus)
+void MainWindow::handleDetectFinished(int, QProcess::ExitStatus exitStatus)
 {
     const QString out = QString::fromLocal8Bit(detect_->readAll());
-    detectedFor_ = ui->editDamagedPath->text();
+    // La huella corresponde al fichero PARA el que se lanzo (detectPath_), no al que
+    // haya ahora en el campo: sin esto, cambiar de fichero durante la deteccion
+    // estampaba el nuevo con la huella del viejo — y de forma pegajosa.
+    detectedFor_ = detectPath_;
     detectedEngine_ = EngineAuto;
+    const QString current = ui->editDamagedPath->text();
+    if (exitStatus != QProcess::NormalExit || current != detectPath_) {
+        // deteccion matada u obsoleta: invalidar y, si el campo ya apunta a otro
+        // fichero, relanzar para ese
+        detectedFor_.clear();
+        if (current != detectPath_)
+            detectFormat();
+        return;
+    }
 
     QString container, video, audio, modo;
     for (const QString &raw : out.split('\n')) {
@@ -579,7 +626,13 @@ void MainWindow::startRepair()
     }
 
     process->setProgram(program);
-    process->setWorkingDirectory(outputDir.isEmpty() ? QFileInfo(damaged).absolutePath() : outputDir);
+    // El directorio de trabajo debe EXISTIR o QProcess ni arranca. En los modos sin
+    // salida (escanear) la carpeta por defecto (Documentos/UntruncOutput) puede no
+    // existir todavia en una instalacion nueva — se cae al directorio del fichero.
+    QString wd = outputDir;
+    if (wd.isEmpty() || !QFileInfo::exists(wd))
+        wd = QFileInfo(damaged).absolutePath();
+    process->setWorkingDirectory(wd);
     setRunningState(true);
     startNextRun();
 }
@@ -673,6 +726,31 @@ void MainWindow::loadResults()
     if (currentMode() != ModeRepair && QFileInfo::exists(clipmapPath)) {
         if (addClipmapSummary(clipmapPath))
             loaded++;
+    }
+
+    // Los censos de las otras dos familias (el escaneo 'Automático' corre las tres).
+    // Sin esto, la GUI solo enseñaba el mapa Sony y los resultados TS/MP4 genérico
+    // quedaban invisibles aunque existieran (auditoria 08-08).
+    if (currentMode() != ModeRepair) {
+        for (const char *suffix : {".tsmap.json", ".mp4map.json"}) {
+            const QString p = ui->editDamagedPath->text().trimmed() + suffix;
+            if (!QFileInfo::exists(p))
+                continue;
+            QFile f(p);
+            if (!f.open(QIODevice::ReadOnly))
+                continue;
+            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+            if (!doc.isObject())
+                continue;
+            const QJsonObject o = doc.object();
+            const QJsonArray arr = o.contains("clips") ? o.value("clips").toArray()
+                                                       : o.value("recordings").toArray();
+            appendLog(QString("Censo %1: %2 grabación(es) — detalle en %3")
+                          .arg(QString(suffix).mid(1).replace(".json", ""))
+                          .arg(arr.size())
+                          .arg(QFileInfo(p).fileName()));
+            loaded++;
+        }
     }
 
     // informes de reparación: en la carpeta de salida y junto al archivo de entrada

@@ -409,6 +409,14 @@ int main(int argc, char *argv[]) {
 					Mp4 mp4c;
 					g_mp4 = &mp4c;
 					mp4c.parseOk(ok);
+					// OJO: con '-skip', repair() hace exit(0) si su salida ya existe — y
+					// eso mataria el BUCLE entero, dejando los clips restantes sin
+					// reconstruir en silencio (auditoria 08-08). Se comprueba aqui y se
+					// salta SOLO este clip.
+					if (g_skip_existing && mp4c.alreadyRepaired(ok, out)) {
+						logg(I, "clip ", i, ": la salida ya existe (-skip), se salta\n");
+						continue;
+					}
 					mp4c.repair(out);
 				} catch (const char* e) {
 					logg(W, "clip ", i, ": la reconstruccion fallo (", e, ")\n");
@@ -585,7 +593,14 @@ int main(int argc, char *argv[]) {
 			return 0;
 		}
 		if (unite) {chkC(); Mp4::unite(ok, corrupt); return 0;}
-		if (shorten) {Mp4::shorten(ok, corrupt.size() ? stoi(corrupt) : 500, force_shorten); return 0;}
+		if (shorten) {
+			int mb = 500;
+			if (corrupt.size()) {
+				try { mb = stoi(corrupt); }
+				catch (...) { logg(ET, "el tamano de -sh debe ser numerico, no '", corrupt, "'\n"); }
+			}
+			Mp4::shorten(ok, mb, force_shorten); return 0;
+		}
 		if (profile_save) {
 			// Un perfil de camara es un MP4 CORTO Y VALIDO del mismo modelo y modo, no un
 			// fichero de parametros: parseHealthy() abre la referencia por ruta con
@@ -593,7 +608,11 @@ int main(int argc, char *argv[]) {
 			// larga en mp4carve.cpp con las medidas de que tamano hace falta.
 			off_t fsz = 0;
 			{ FileRead f(ok); fsz = f.length(); }
-			int mb = corrupt.size() ? stoi(corrupt) : 0;
+			int mb = 0;
+			if (corrupt.size()) {
+				try { mb = stoi(corrupt); }
+				catch (...) { logg(ET, "el segundo argumento de -profile-save debe ser un tamano en MB, no '", corrupt, "'\n"); }
+			}
 			if (mb <= 0) mb = (int)max<off_t>(48, (fsz / 2) >> 20);
 			if (((off_t)mb << 20) >= fsz) {
 				logg(W, "el fichero ya mide ", fsz >> 20, " MB: usalo tal cual como perfil\n");
@@ -738,8 +757,16 @@ int main(int argc, char *argv[]) {
 					// referencia completa no es "defectuoso" — para quien no tiene NINGUNA
 					// referencia es la diferencia entre recuperar algo y no recuperar nada.
 					// Lo que no se puede hacer es callarselo.
-					const double rate = (truth.dec > 0 && prof.dec >= 0) ? (double)prof.dec / truth.dec : 1.0;
-					if (!frames_ok || !vsec_ok || !asec_ok) {
+					// Si la decodificacion no estuvo disponible (dec < 0) NO se puede
+					// declarar VERIFICADO: antes ese caso caia a rate=1.0 y aprobaba un
+					// perfil sin haberlo mirado (auditoria 08-08).
+					const bool dec_available = (truth.dec > 0 && prof.dec >= 0);
+					const double rate = dec_available ? (double)prof.dec / truth.dec : 0.0;
+					if (!dec_available) {
+						logg(W, "  la decodificacion de control no estuvo disponible: el perfil queda\n");
+						logg(W, "  SIN COMPROBAR a nivel de decodificador (la geometria si cuadra: ",
+							(frames_ok && vsec_ok && asec_ok) ? "si" : "NO", ")\n");
+					} else if (!frames_ok || !vsec_ok || !asec_ok) {
 						logg(W, "  GEOMETRIA DISTINTA: el perfil produce otra duracion o otro numero de\n");
 						logg(W, "  muestras que la referencia completa. Saldria desincronizado; NO lo uses.\n");
 						logg(W, "  Rehazlo mas grande: 'untrunc -profile-save \"", ok, "\" ",

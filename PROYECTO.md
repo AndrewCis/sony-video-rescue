@@ -431,6 +431,24 @@ de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
    (`-profile-repair`). El trabajo abierto real hoy: piezas C y E de
    `DISENO-v0.3-RESCATE-MEDIO.md` §4, y la biblioteca comunitaria de perfiles.
 
+### Deuda de la auditoría 2026-08-08 (hallazgos SIN arreglar, en orden de interés)
+
+La segunda auditoría multi-agente (14 agentes: 9 confirmados y arreglados — trampas
+50-56 de BITACORA — y 24 sin verificar, de los que se arreglaron los 7 baratos). Queda
+abierto, honesto y por prioridad:
+
+- **GUI**: el modo Escanear con un motor "huérfano" de otro modo
+  censa una sola familia con el combo desactivado; los censos TS/MP4 solo salen como
+  resumen en el log (sin visor propio como el mapa Sony).
+- **profile-save**: las dos reparaciones del banco comparten flags globales
+  (`g_use_chunk_stats`, modo XAVC) — riesgo bajo porque ambas usan la misma familia,
+  pero es contaminación real; y los `remove()` de temporales multi-GB ignoran el
+  resultado (puede quedar basura grande sin aviso).
+- **Menores**: casts sin acotar al leer números de fichas de perfil; `mute()` del
+  fingerprint silencia menos de lo que pretende; el solape del sniffer puede contar dos
+  veces un SPS en la costura (inofensivo: se vota por mayoría); `-mp4-carve` con
+  `-dst` apuntando a un fichero (no carpeta) colapsa las salidas en una sola ruta.
+
 ### Verificaciones VLC pendientes de Juan
 - Los 2 clips del Nivel A sintético: `testbed/carving/image2-frag.bin_..._clip0/1.MP4`.
 - (Ya verificados OK: pacientes P0-P6, clips reales flashE 0 y 3, C2490 audio.)

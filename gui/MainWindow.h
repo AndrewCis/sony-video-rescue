@@ -40,6 +40,11 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
+protected:
+    // Cerrar con una reparacion en marcha mataria untrunc.exe a mitad de escritura:
+    // se pregunta antes (auditoria 08-08).
+    void closeEvent(QCloseEvent *event) override;
+
 private slots:
     void browseReference();
     void browseDamaged();
@@ -79,7 +84,7 @@ private:
 
     // Deteccion de formato: se lanza en segundo plano al elegir el fichero dañado.
     QProcess *detect_;
-    QString detectOutput_;
+    QString detectPath_;       // ruta PARA la que se lanzo la deteccion en curso
     QString detectedFor_;      // ruta a la que corresponde lo detectado
     Engine detectedEngine_ = EngineAuto;
 

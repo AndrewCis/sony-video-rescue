@@ -55,6 +55,11 @@ Mp4::~Mp4() {
 	// '-profile-save', que no podia borrar su recorte intermedio).
 	delete current_file_;
 	current_file_ = nullptr;
+	// context_ (avformat_open_input en parseHealthy) tampoco se cerraba nunca: fuga mas
+	// un handle abierto sobre la REFERENCIA — cada Mp4 efimero de probeFingerprint o del
+	// banco de -profile-save dejaba el suyo (hallazgo de la auditoria 2026-08-08).
+	if (context_)
+		avformat_close_input(&context_);
 }
 
 void Mp4::parseHealthy() {

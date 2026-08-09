@@ -208,6 +208,19 @@ void trim_right(std::string& in);
 std::string getMovExtension(const std::string& path);
 std::string getOutputSuffix();
 
+// Escapes para escribir JSON a mano (los informes .report.json / .mp4map.json / fichas
+// de perfil). jsonEscape: para texto UTF-8 legitimo (rutas) — escapa \ " y controles.
+// jsonEscapeBytes: para BYTES crudos sacados del fichero (marcas ftyp, fourcc de codec):
+// ademas convierte todo byte >= 0x80 en \u00XX, porque 4 bytes arbitrarios de una
+// imagen dentro de un JSON lo dejan invalido para cualquier parser (auditoria 08-08).
+std::string jsonEscape(const std::string& s);
+std::string jsonEscapeBytes(const std::string& s);
+
+// Texto por my_open (rutas UTF-8 reales en Windows; ifstream/ofstream de MinGW van al
+// fopen estrecho ANSI y fallan con tildes — auditoria 08-08).
+bool readWholeFile(const std::string& path, std::string& out);
+bool writeWholeFile(const std::string& path, const std::string& content);
+
 double calcEntropy(const std::vector<uchar>& in);
 int64_t gcd(int64_t a, int64_t b);
 

@@ -553,3 +553,57 @@ vector<string> splitAndTrim(const string &str) {
 
     return result;
 }
+
+string jsonEscape(const string& s) {
+	string r;
+	r.reserve(s.size() + 8);
+	char buf[8];
+	for (unsigned char c : s) {
+		if (c == '\\' || c == '"') { r += '\\'; r += (char)c; }
+		else if (c == '\n') r += "\\n";
+		else if (c == '\r') r += "\\r";
+		else if (c == '\t') r += "\\t";
+		else if (c < 0x20) { snprintf(buf, sizeof(buf), "\\u%04x", c); r += buf; }
+		else r += (char)c;
+	}
+	return r;
+}
+
+string jsonEscapeBytes(const string& s) {
+	string r;
+	r.reserve(s.size() + 8);
+	char buf[8];
+	for (unsigned char c : s) {
+		if (c == '\\' || c == '"') { r += '\\'; r += (char)c; }
+		else if (c < 0x20 || c >= 0x80) { snprintf(buf, sizeof(buf), "\\u%04x", c); r += buf; }
+		else r += (char)c;
+	}
+	return r;
+}
+
+// Lectura/escritura de ficheros de TEXTO (fichas JSON, informes) por my_open: los
+// ifstream/ofstream de MinGW abren con el fopen ESTRECHO del CRT, que interpreta la
+// ruta como ANSI — cualquier ruta con tildes o enie fallaba en silencio y el
+// diagnostico mentia ("ficha vacia" con la ficha perfecta). Hallazgo confirmado de la
+// auditoria 2026-08-08. my_open convierte a UTF-16 y usa _wfopen.
+bool readWholeFile(const string& path, string& out) {
+	out.clear();
+	FILE* f = my_open(path.c_str(), "rb");
+	if (!f) return false;
+	char buf[65536];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+		out.append(buf, n);
+	bool ok = !ferror(f);
+	fclose(f);
+	return ok;
+}
+
+bool writeWholeFile(const string& path, const string& content) {
+	FILE* f = my_open(path.c_str(), "wb");
+	if (!f) return false;
+	size_t n = fwrite(content.data(), 1, content.size(), f);
+	bool ok = (n == content.size()) && fflush(f) == 0;
+	fclose(f);
+	return ok;
+}

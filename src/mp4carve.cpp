@@ -23,21 +23,8 @@ inline uint64_t be64(const uchar* p) {
 	return ((uint64_t)be32(p) << 32) | (uint64_t)be32(p + 4);
 }
 
-// Las rutas de Windows llevan '\', que en JSON es el caracter de escape: sin esto
-// "C:\work\untrunc" es JSON invalido y cualquier parser lo rechaza.
-string jsonEscape(const string& s) {
-	string r;
-	r.reserve(s.size() + 8);
-	for (char c : s) {
-		if (c == '\\' || c == '"') { r += '\\'; r += c; }
-		else if (c == '\n') r += "\\n";
-		else if (c == '\r') r += "\\r";
-		else if (c == '\t') r += "\\t";
-		else if ((unsigned char)c < 0x20) continue;
-		else r += c;
-	}
-	return r;
-}
+// jsonEscape / jsonEscapeBytes viven ahora en common.cpp (los usan tambien los
+// informes de tolerancia de rsv.cpp).
 
 bool isPrintable4(const uchar* p) {
 	for (int i = 0; i < 4; i++)
@@ -94,6 +81,9 @@ void walkBoxes(FileRead& file, off_t image_size, const vector<Beacon>& beacons, 
 				if (want < 16) valid = false;
 				else { size = be64(h + 8); hdr = 16; }
 			} else if (size == 0) {                // "hasta el final del fichero"
+				// Legitimo solo si este es de verdad el ultimo fichero de la imagen.
+				// Se registra como reclamacion sin validar, igual que el truncado.
+				if (c.claim_from < 0) { c.open_ended = true; c.claim_from = pos; }
 				size = (uint64_t)(image_size - pos);
 			}
 			if (valid && size < (uint64_t)hdr) valid = false;
@@ -128,8 +118,10 @@ void walkBoxes(FileRead& file, off_t image_size, const vector<Beacon>& beacons, 
 
 		if ((uint64_t)(image_size - pos) < size) {
 			// el box declara mas bytes de los que quedan: fichero cortado por el borde
-			// de la imagen o por dano
+			// de la imagen, o un TAMANO OBSOLETO (su fichero fue sobrescrito). Se apunta
+			// donde empezo la reclamacion: de aqui en adelante nada esta validado.
 			c.truncated = true;
+			if (c.claim_from < 0) c.claim_from = pos;
 			pos = image_size;
 			boxes++;
 			break;
@@ -228,13 +220,30 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		for (const auto& f : ftyps) if (f.first == b.off) { c.brand = f.second; break; }
 		walkBoxes(file, file_size, beacons, c);
 		if (!c.has_mdat || c.end - c.off < 1024 * 1024) continue;   // sin datos no hay nada que rescatar
-		covered_until = c.end;
+		// La cobertura solo avanza sobre bytes VALIDADOS box a box. Un tamano que no se
+		// pudo comprobar (truncado o size==0) es solo una reclamacion: si tapara la
+		// imagen entera, un solo mdat con tamano obsoleto haria desaparecer del censo
+		// todos los ficheros posteriores (hallazgo confirmado de la auditoria).
+		const bool claimed = (c.truncated || c.open_ended) && c.claim_from >= 0;
+		covered_until = claimed ? c.claim_from + 16 : c.end;
 		if (c.rooted_at_mdat)      c.note = "sin cabecera: solo datos, necesita referencia";
 		else if (!c.has_moov)      c.note = "sin moov: necesita reconstruccion con referencia";
 		else if (c.gap_bytes > 0)  c.note = "cabecera danada, resincronizado en el mdat";
 		else if (c.truncated)      c.note = "moov presente pero el fichero se corta";
 		else                       c.note = "completo: deberia abrirse tal cual";
 		clips.push_back(c);
+	}
+
+	// Acotar cada reclamacion sin validar con el clip siguiente: extraer [off,
+	// image_size) por un tamano mentiroso podia arrastrar decenas de GB ajenos.
+	for (size_t i = 0; i + 1 < clips.size(); i++) {
+		auto& c = clips[i];
+		if ((c.truncated || c.open_ended) && c.end > clips[i + 1].off) {
+			logg(I, "clip en ", c.off, ": su tamano declarado invadia al vecino; acotado de ",
+				c.end, " a ", clips[i + 1].off, "\n");
+			c.end = clips[i + 1].off;
+			if (c.mdat_size > c.end - c.off) c.mdat_size = c.end - c.off;
+		}
 	}
 
 	logg(I, "found ", clips.size(), " generic MP4 candidate(s) (", ftyps.size(),
@@ -248,8 +257,8 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 	}
 
 	const string map_path = filename + ".mp4map.json";
-	ofstream out(map_path.c_str(), ios::binary);
-	if (out) {
+	ostringstream out;   // en memoria; se escribe por my_open (rutas con tildes)
+	{
 		out << "{\n  \"image\": \"" << jsonEscape(filename) << "\",\n";
 		out << "  \"image_bytes\": " << file_size << ",\n";
 		out << "  \"ftyp_hits\": " << ftyps.size() << ",\n";
@@ -258,7 +267,7 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		for (size_t i = 0; i < clips.size(); i++) {
 			const auto& c = clips[i];
 			out << "    {\"index\": " << i << ", \"off\": " << c.off << ", \"end\": " << c.end
-			    << ", \"bytes\": " << (c.end - c.off) << ", \"brand\": \"" << c.brand
+			    << ", \"bytes\": " << (c.end - c.off) << ", \"brand\": \"" << jsonEscapeBytes(c.brand)
 			    << "\", \"has_moov\": " << (c.has_moov ? "true" : "false")
 			    << ", \"has_mdat\": " << (c.has_mdat ? "true" : "false")
 			    << ", \"mdat_bytes\": " << c.mdat_size
@@ -270,30 +279,45 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 			    << ", \"note\": \"" << c.note << "\"}" << (i + 1 < clips.size() ? "," : "") << "\n";
 		}
 		out << "  ]\n}\n";
-		logg(I, "census written to ", map_path, "\n");
+		if (writeWholeFile(map_path, out.str()))
+			logg(I, "census written to ", map_path, "\n");
+		else
+			logg(W, "no se pudo escribir el censo: ", map_path, "\n");
 	}
 	return clips;
 }
 
 bool mp4ExtractRange(const string& image, off_t beg, off_t end, const string& out_path) {
-	if (end <= beg) return false;
-	FileRead in(image);
-	if (beg < 0 || end > in.length()) return false;
-	ofstream out(out_path.c_str(), ios::binary);
-	if (!out) return false;
-
-	const size_t CHUNK = 16 * 1024 * 1024;
-	vector<char> buf(CHUNK);
-	off_t pos = beg;
-	while (pos < end) {
-		size_t n = to_size_t(min<off_t>((off_t)CHUNK, end - pos));
-		in.seek(pos);
-		in.readChar(buf.data(), n);
-		out.write(buf.data(), (streamsize)n);
+	// El contrato es "devuelve false si no pudo": FileRead lanza ante un error de
+	// lectura (sector ilegible de una imagen de disco moribundo — el caso de uso
+	// central), y sin este catch la excepcion se saltaba al driver y abortaba la
+	// extraccion de TODOS los clips restantes, no solo la de este.
+	try {
+		if (end <= beg) return false;
+		FileRead in(image);
+		if (beg < 0 || end > in.length()) return false;
+		ofstream out(out_path.c_str(), ios::binary);
 		if (!out) return false;
-		pos += to_int64(n);
+
+		const size_t CHUNK = 16 * 1024 * 1024;
+		vector<char> buf(CHUNK);
+		off_t pos = beg;
+		while (pos < end) {
+			size_t n = to_size_t(min<off_t>((off_t)CHUNK, end - pos));
+			in.seek(pos);
+			in.readChar(buf.data(), n);
+			out.write(buf.data(), (streamsize)n);
+			if (!out) return false;
+			pos += to_int64(n);
+		}
+		return true;
+	} catch (const std::exception& e) {
+		logg(W, "extraccion fallida (", e.what(), "): ", out_path, "\n");
+		return false;
+	} catch (...) {
+		logg(W, "extraccion fallida: ", out_path, "\n");
+		return false;
 	}
-	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -319,8 +343,7 @@ bool mp4ExtractRange(const string& image, off_t beg, off_t end, const string& ou
 // Este JSON es el acompanante del perfil: lo que un emparejador necesita para elegir
 // el perfil correcto ante un fichero roto, sin abrir todos los perfiles.
 void Mp4::writeProfileJson(const string& path, const string& source, off_t profile_bytes) {
-	ofstream out(path.c_str(), ios::binary);
-	if (!out) { logg(W, "no se pudo escribir ", path, "\n"); return; }
+	ostringstream out;   // en memoria; se escribe por my_open (rutas con tildes)
 
 	out << "{\n";
 	out << "  \"kind\": \"untrunc camera profile\",\n";
@@ -346,8 +369,8 @@ void Mp4::writeProfileJson(const string& path, const string& source, off_t profi
 			        : (!t.times_.empty() ? t.times_[0] : 0);
 			if (dur > 0 && t.timescale_ > 0) fps = (double)t.timescale_ / dur;
 		}
-		out << "    {\"codec\": \"" << t.codec_.name_ << "\""
-		    << ", \"handler\": \"" << t.handler_type_ << "\""
+		out << "    {\"codec\": \"" << jsonEscapeBytes(t.codec_.name_) << "\""
+		    << ", \"handler\": \"" << jsonEscapeBytes(t.handler_type_) << "\""
 		    << ", \"timescale\": " << t.timescale_
 		    << ", \"constant_duration\": " << t.constant_duration_
 		    << ", \"fps\": " << fps
@@ -361,5 +384,6 @@ void Mp4::writeProfileJson(const string& path, const string& source, off_t profi
 		out << "}" << (i + 1 < tracks_.size() ? "," : "") << "\n";
 	}
 	out << "  ]\n}\n";
+	if (!writeWholeFile(path, out.str())) { logg(W, "no se pudo escribir ", path, "\n"); return; }
 	logg(I, "metadatos del perfil: ", path, "\n");
 }

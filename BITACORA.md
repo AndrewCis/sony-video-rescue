@@ -444,6 +444,51 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     bueno. **La verificación tiene que ser por TAMAÑO contra el censo**, no por presencia:
     fue lo que destapó que "1015 ficheros" eran en realidad 1012 buenos y 3 truncados.
 
+### Trampas de la segunda auditoría multi-agente (2026-08-08)
+
+50. **Un tamaño de box es una RECLAMACIÓN, no un hecho.** En una imagen de disco, un
+    `mdat` con tamaño obsoleto (su fichero fue sobrescrito), o con `size==0` ("hasta el
+    final"), reclamaba hasta el final de la imagen; el censo tomaba esa reclamación como
+    cobertura y **descartaba todas las balizas posteriores** — clips reales desaparecían
+    en silencio, y la extracción arrastraba decenas de GB ajenos. La cobertura solo debe
+    avanzar sobre bytes **validados box a box**; lo reclamado se acota con el clip
+    vecino (`claim_from` en `mp4carve.cpp`).
+
+51. **En Windows, `ifstream`/`ofstream` de MinGW abren con el fopen ESTRECHO (ANSI).**
+    Una ruta con tildes o eñe falla el open en silencio, y el diagnóstico miente ("ficha
+    vacia" con la ficha perfecta; biblioteca entera inutilizable). Todo el resto del
+    proyecto ya usaba `my_open` (UTF-16 + `_wfopen`); los ficheros de texto van ahora
+    por `readWholeFile`/`writeWholeFile` (common.cpp). Regla: **nunca** abrir por ruta
+    con streams estrechos en este código.
+
+52. **`~Mp4` tampoco cerraba `context_`** (el AVFormatContext de `avformat_open_input`
+    en parseHealthy): fuga + un handle abierto sobre la REFERENCIA en cada Mp4 efímero
+    (probeFingerprint, banco de -profile-save). Cerrado en el destructor. Y el intento
+    de liberar también `current_mdat_` fue un **doble free** real: `saveVideo` lo ADOPTA
+    en el árbol con `root_atom_->replace()` — está documentado en el propio destructor.
+
+53. **La cobertura de bytes se mide por CHUNK, no por muestra.** Una pista PCM de media
+    hora son ~86 millones de muestras: el vector de cobertura de `restoreTimelineHoles`
+    moría por memoria antes de medir nada. Las muestras de un chunk son contiguas por
+    construcción — un tramo por chunk da la misma cobertura con ~4 órdenes menos.
+
+54. **`exit(0)` dentro de una función llamada en bucle mata el bucle.** Con `-skip`,
+    `Mp4::repair()` sale del proceso si su salida ya existe; dentro del bucle de
+    `-mp4-carve` eso dejaba los clips restantes sin reconstruir, en silencio. La
+    comprobación se hace ahora en el driver, que salta SOLO ese clip.
+
+55. **Una detección asíncrona debe recordar PARA QUÉ se lanzó.** En la GUI, cambiar el
+    fichero mientras `-fingerprint` corría estampaba el fichero nuevo con la huella del
+    viejo — y de forma pegajosa (nunca se re-detectaba, porque `detectedFor_ == path`
+    cortocircuitaba). El resultado se asocia a `detectPath_` (lo que se lanzó), no a lo
+    que haya en el campo al llegar la señal; si difieren, se relanza.
+
+56. **El PES de AC-3 viaja en `private_stream_1` (0xBD), no en 0xC0-0xDF.** La puerta
+    de stream_id del demuxer de audio solo aceptaba audio MPEG: todos los PES de AC-3
+    se rechazaban y el demux decía "sin audio" con el stream sano. (Del mismo trabajo:
+    AC-3 va ENTERO al mdat — 1536 muestras/frame, entrada `ac-3`+`dac3` — a diferencia
+    del ADTS, al que se le quita la cabecera.)
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

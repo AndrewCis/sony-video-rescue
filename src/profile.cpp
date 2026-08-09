@@ -153,7 +153,8 @@ MediaFingerprint probeFingerprint(const string& filename) {
 		} catch (...) {}
 
 		if (fp.vcodec.empty() || fp.width == 0) {
-			RawVideoHint h = sniffRawVideoParams(filename);
+			RawVideoHint h;
+			try { h = sniffRawVideoParams(filename); } catch (...) {}   // las otras sondas tambien tragan
 			if (h.ok) {
 				if (fp.vcodec.empty()) fp.vcodec = h.is_hevc ? "hevc" : "h264";
 				if (h.width > 0) { fp.width = h.width; fp.height = h.height; }
@@ -199,17 +200,23 @@ vector<ProfileEntry> loadProfileLibrary(const string& dir) {
 		if (ec) break;
 		if (!de.is_regular_file()) continue;
 		const string p = de.path().u8string();
-		if (p.size() < 13 || p.substr(p.size() - 13) != ".profile.json") continue;
+		// sufijo sin distinguir mayusculas: en Windows "Perfil.PROFILE.JSON" es el
+		// mismo fichero y antes quedaba invisible
+		if (p.size() < 13) continue;
+		string suffix = p.substr(p.size() - 13);
+		for (auto& ch : suffix) ch = (char)tolower((unsigned char)ch);
+		if (suffix != ".profile.json") continue;
 
 		ProfileEntry e;
 		e.json_path = p;
 		e.name = de.path().filename().u8string();
 		e.name = e.name.substr(0, e.name.size() - 13);
 
-		ifstream in(p.c_str(), ios::binary);
-		stringstream ss_doc;
-		ss_doc << in.rdbuf();
-		const string doc = ss_doc.str();
+		// readWholeFile va por my_open (UTF-16 en Windows): con ifstream, una ruta con
+		// tildes o enie fallaba el open y el diagnostico mentia ("ficha vacia" con la
+		// ficha perfecta). Ahora ademas se distingue "no se pudo leer" de "vacia".
+		string doc;
+		if (!readWholeFile(p, doc)) { e.problem = "no se pudo leer la ficha"; out.push_back(e); continue; }
 		if (doc.empty()) { e.problem = "ficha vacia"; out.push_back(e); continue; }
 
 		e.fp.brand = jsonStr(doc, "ftyp");
@@ -396,30 +403,33 @@ void indexProfileLibrary(const string& dir) {
 	logg(I, "biblioteca de perfiles en ", dir, ": ", lib.size(), " ficha(s)\n");
 	for (const auto& e : lib) {
 		if (!e.usable) { logg(W, "  [X] ", e.name, ": ", e.problem, "\n"); continue; }
-		logg(I, "  [", e.fp.vcodec, "] ", e.name, "  ", e.fp.width, "x", e.fp.height);
-		if (e.fp.fps > 0) logg(I, " @", e.fp.fps, "fps");
-		logg(I, "  audio ", e.fp.acodec.empty() ? "?" : e.fp.acodec);
-		if (e.fp.gop_bytes > 0) logg(I, "  modo ~", e.fp.gop_bytes / 1024, "KB");
-		logg(I, "  (", e.bytes >> 20, " MB)\n");
+		// la linea se compone ENTERA: cada logg antepone su "Info: " (misma trampa que
+		// printFingerprint — la fila salia troceada con "Info:" en medio)
+		string row = ss("  [", e.fp.vcodec, "] ", e.name, "  ", e.fp.width, "x", e.fp.height);
+		if (e.fp.fps > 0) row += ss(" @", e.fp.fps, "fps");
+		row += ss("  audio ", e.fp.acodec.empty() ? "?" : e.fp.acodec);
+		if (e.fp.gop_bytes > 0) row += ss("  modo ~", e.fp.gop_bytes / 1024, "KB");
+		row += ss("  (", e.bytes >> 20, " MB)");
+		logg(I, row, "\n");
 	}
 
 	const string out_path = dir + "/library.json";
-	ofstream out(out_path.c_str(), ios::binary);
-	if (!out) { logg(W, "no se pudo escribir ", out_path, "\n"); return; }
+	ostringstream out;   // se compone en memoria y se escribe por my_open (rutas con tildes)
 	out << "{\n  \"kind\": \"untrunc profile library\",\n  \"profiles\": [\n";
 	bool first = true;
 	for (const auto& e : lib) {
 		if (!e.usable) continue;
 		if (!first) out << ",\n";
 		first = false;
-		out << "    {\"name\": \"" << e.name << "\", \"vcodec\": \"" << e.fp.vcodec
+		out << "    {\"name\": \"" << jsonEscape(e.name) << "\", \"vcodec\": \"" << jsonEscapeBytes(e.fp.vcodec)
 		    << "\", \"width\": " << e.fp.width << ", \"height\": " << e.fp.height
-		    << ", \"fps\": " << e.fp.fps << ", \"acodec\": \"" << e.fp.acodec
+		    << ", \"fps\": " << e.fp.fps << ", \"acodec\": \"" << jsonEscapeBytes(e.fp.acodec)
 		    << "\", \"sample_rate\": " << e.fp.sample_rate
 		    << ", \"gop_bytes\": " << e.fp.gop_bytes
 		    << ", \"bytes\": " << e.bytes << "}";
 	}
 	out << "\n  ]\n}\n";
+	if (!writeWholeFile(out_path, out.str())) { logg(W, "no se pudo escribir ", out_path, "\n"); return; }
 	logg(I, "indice: ", out_path, "\n");
 }
 
