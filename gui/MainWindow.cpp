@@ -713,14 +713,37 @@ bool MainWindow::addTimelineFromReport(const QString &jsonPath)
     QString title = QFileInfo(jsonPath).fileName();
     title.remove(".report.json");
 
-    const QJsonObject video = doc.object().value("video").toObject();
-    if (video.value("frames_real").toDouble() <= 0 && video.value("frames_frozen").toDouble() <= 0) {
+    const QJsonObject obj = doc.object();
+    const QJsonObject video = obj.value("video").toObject();
+    if (video.value("frames_real").toDouble() <= 0 && video.value("frames_frozen").toDouble() <= 0
+        && obj.value("samples_out").toDouble() <= 0) {
         ui->labelStatus->setText("Completado — SIN datos recuperables");
         appendLog(QString("ATENCIÓN: %1 no contiene ningún dato de video recuperable.").arg(title));
     }
 
+    // El informe del camino generico (tolerancia, v0.2) tiene otros campos que el del
+    // camino Sony: se resumen al log, que es donde el usuario mira el resultado.
+    if (obj.contains("samples_in")) {
+        QStringList bits;
+        const int in = (int)obj.value("samples_in").toDouble();
+        const int outn = (int)obj.value("samples_out").toDouble();
+        const int dropped = (int)obj.value("samples_dropped").toDouble();
+        bits << QString("%1 muestras, %2 conservadas").arg(in).arg(outn);
+        if (dropped > 0)
+            bits << QString("%1 descartadas por daño").arg(dropped);
+        const double holes_s = obj.value("hole_seconds_estimated").toDouble();
+        if (holes_s > 0)
+            bits << QString("%1 s de hueco ilegible restaurados en la línea de tiempo")
+                    .arg(holes_s, 0, 'f', 2);
+        const int gops = (int)obj.value("decoder_gops_checked").toDouble();
+        if (gops > 0)
+            bits << QString("decodificador: %1 GOPs validados, %2 rechazados")
+                    .arg(gops).arg((int)obj.value("decoder_gops_rejected").toDouble());
+        appendLog(QString("Tolerancia — %1: %2.").arg(title, bits.join("; ")));
+    }
+
     auto *timeline = new TimelineWidget(ui->scrollTimelinesContents);
-    timeline->setReport(doc.object(), title);
+    timeline->setReport(obj, title);
     ui->layoutTimelines->addWidget(timeline);
     return true;
 }

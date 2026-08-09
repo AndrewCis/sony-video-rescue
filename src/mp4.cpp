@@ -42,6 +42,13 @@ uint64_t Mp4::step_ = 1;
 Mp4::~Mp4() {
 	// El orden importa: los atomos (BufferedAtom) leen a traves de current_file_, asi
 	// que hay que destruirlos ANTES de cerrar el fichero.
+	//
+	// OJO con current_mdat_: NO se libera aqui a proposito. saveVideo() lo ADOPTA en el
+	// arbol (root_atom_->replace(original_mdat, mdat)), asi que tras cualquier
+	// reparacion lo destruye el delete de root_atom_ — un delete aqui seria DOBLE FREE
+	// (paso: access violation 0xC0000005 al salir de -ts-repair). En los caminos que no
+	// llegan a saveVideo se fuga un BufferedAtom, que se acepta: es pequeno y el proceso
+	// esta terminando.
 	delete root_atom_;
 	// current_file_ se quedaba sin liberar: ademas de la fuga, el FILE* seguia abierto y
 	// en Windows eso impide borrar o renombrar el fichero despues (lo destapo

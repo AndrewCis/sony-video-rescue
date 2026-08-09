@@ -122,23 +122,44 @@ struct AacInfo {
 	int channels = 0;
 };
 
+// Cabecera de un syncframe AC-3 (ATSC A/52). Lo minimo para partir el stream en frames
+// y para fabricar el box 'dac3' del stsd.
+struct Ac3Info {
+	bool ok = false;
+	int fscod = 0;         // 2 bits: 48k / 44.1k / 32k
+	int frmsizecod = 0;    // 6 bits: indice en la tabla de tamanos de frame
+	int bsid = 0;          // 5 bits
+	int bsmod = 0;         // 3 bits
+	int acmod = 0;         // 3 bits: configuracion de canales
+	bool lfeon = false;
+	int sample_rate = 0;
+	int channels = 0;      // canales completos (sin contar el LFE)
+};
+
 struct DemuxedAudio {
 	std::vector<DemuxedSample> samples;   // off dentro del MISMO fichero ES que el video
 	AacInfo aac;
+	Ac3Info ac3;
+	bool is_ac3 = false;
 	int64_t first_pts = -1;
 	int64_t bytes = 0;
 	int64_t adts_frames = 0;
 	int64_t damaged_frames = 0;
 };
 
-// Demuxea el PID de audio AAC y ANEXA los frames crudos al fichero ES ya escrito por
-// demuxTsVideo (un MP4 tiene un solo mdat: ambas pistas apuntan al mismo fichero).
+// Demuxea el PID de audio (AAC o AC-3) y ANEXA los frames crudos al fichero ES ya
+// escrito por demuxTsVideo (un MP4 tiene un solo mdat: ambas pistas apuntan al mismo
+// fichero). AAC: se quitan las cabeceras ADTS (mp4a lleva AAC crudo). AC-3: los
+// syncframes van ENTEROS (la entrada 'ac-3' espera el frame completo con su sync).
 bool demuxTsAudioAac(const std::string& filename, const std::string& es_path,
                      off_t append_at, DemuxedAudio& out,
                      off_t range_start = 0, off_t range_end = -1);
 
 // Construye el contenido completo de un atomo 'stsd' con una entrada mp4a+esds.
 std::vector<uchar> buildMp4aStsd(const AacInfo& a);
+
+// Idem con una entrada 'ac-3' + su box 'dac3' (ETSI TS 102 366 Annex F).
+std::vector<uchar> buildAc3Stsd(const Ac3Info& a);
 
 // Demuxea el PID de video a un fichero ES contiguo + indice de muestras.
 // range_end < 0 = hasta el fin del fichero. Devuelve false si no es TS o no hay video.

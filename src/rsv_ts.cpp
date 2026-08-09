@@ -622,6 +622,51 @@ int parseAdts(const uchar* p, size_t avail, AacInfo& info, int& hdr_len) {
 	return flen;
 }
 
+// AC-3 (ATSC A/52). syncinfo: syncword 0x0B77, crc1(16), fscod(2), frmsizecod(6);
+// bsi: bsid(5), bsmod(3), acmod(3), [bits dependientes de acmod], lfeon(1).
+// El tamano del frame sale de la tabla frmsizecod x fscod, en PALABRAS de 16 bits.
+const int kAc3Rates[4] = { 48000, 44100, 32000, 0 };
+const int kAc3Channels[8] = { 2, 1, 2, 3, 3, 4, 4, 5 };   // por acmod, sin el LFE
+// palabras por syncframe a 48 kHz, indexado por frmsizecod>>1 (A/52 tabla 5.18)
+const int kAc3Words48[19] = { 64, 80, 96, 112, 128, 160, 192, 224, 256,
+                              320, 384, 448, 512, 640, 768, 896, 1024, 1152, 1280 };
+
+int parseAc3(const uchar* p, size_t avail, Ac3Info& info) {
+	if (avail < 8) return 0;
+	if (p[0] != 0x0B || p[1] != 0x77) return 0;
+	int fscod = (p[4] >> 6) & 3;
+	int frmsizecod = p[4] & 0x3F;
+	if (fscod == 3 || (frmsizecod >> 1) >= 19) return 0;
+	int words = kAc3Words48[frmsizecod >> 1];
+	// 44.1 kHz: la tabla real anade una palabra a los codigos impares; 32 kHz: x1.5
+	if (fscod == 1) words = words * 48000 / 44100 + (frmsizecod & 1);
+	else if (fscod == 2) words = words * 3 / 2;
+	int bsid = (p[5] >> 3) & 0x1F;
+	if (bsid > 8) return 0;                          // >8 es E-AC-3 u otra cosa
+	int bsmod = p[5] & 7;
+	int acmod = (p[6] >> 5) & 7;
+	// lfeon esta tras campos que dependen de acmod (cmixlev/surmixlev/dsurmod, 2 bits
+	// cada uno): se salta a nivel de bits sobre el byte 6
+	int bitpos = 3;                                   // ya consumidos los 3 de acmod
+	if ((acmod & 1) && acmod != 1) bitpos += 2;       // cmixlev (hay centro)
+	if (acmod & 4) bitpos += 2;                       // surmixlev (hay surround)
+	if (acmod == 2) bitpos += 2;                      // dsurmod (solo estereo)
+	int bit_abs = 8 * 6 + bitpos;                     // p[6] empieza en el bit absoluto 48
+	bool lfeon = (p[bit_abs >> 3] >> (7 - (bit_abs & 7))) & 1;
+	if (!info.ok) {
+		info.fscod = fscod;
+		info.frmsizecod = frmsizecod;
+		info.bsid = bsid;
+		info.bsmod = bsmod;
+		info.acmod = acmod;
+		info.lfeon = lfeon;
+		info.sample_rate = kAc3Rates[fscod];
+		info.channels = kAc3Channels[acmod];
+		info.ok = true;
+	}
+	return words * 2;                                 // bytes
+}
+
 void put32(vector<uchar>& v, uint32_t x) {
 	v.push_back((uchar)(x >> 24)); v.push_back((uchar)(x >> 16));
 	v.push_back((uchar)(x >> 8));  v.push_back((uchar)x);
@@ -680,6 +725,50 @@ vector<uchar> buildMp4aStsd(const AacInfo& a) {
 	return stsd;
 }
 
+vector<uchar> buildAc3Stsd(const Ac3Info& a) {
+	// AC3SpecificBox 'dac3' (ETSI TS 102 366 Annex F): 3 bytes de bits empaquetados —
+	// fscod(2) bsid(5) bsmod(3) acmod(3) lfeon(1) bit_rate_code(5) reserved(5).
+	// bit_rate_code = frmsizecod >> 1 (el bit bajo del frmsizecod solo distingue los
+	// tamanos a 44.1 kHz, no la tasa nominal).
+	const int brc = (a.frmsizecod >> 1) & 0x1F;
+	uint32_t bits = 0;
+	bits |= (uint32_t)(a.fscod & 0x3) << 22;
+	bits |= (uint32_t)(a.bsid & 0x1F) << 17;
+	bits |= (uint32_t)(a.bsmod & 0x7) << 14;
+	bits |= (uint32_t)(a.acmod & 0x7) << 11;
+	bits |= (uint32_t)(a.lfeon ? 1 : 0) << 10;
+	bits |= (uint32_t)brc << 5;
+
+	vector<uchar> dac3;
+	put32(dac3, 8 + 3);
+	dac3.push_back('d'); dac3.push_back('a'); dac3.push_back('c'); dac3.push_back('3');
+	dac3.push_back((uchar)(bits >> 16));
+	dac3.push_back((uchar)(bits >> 8));
+	dac3.push_back((uchar)bits);
+
+	// AudioSampleEntry 'ac-3'. channelcount va con el LFE incluido; segun la espec el
+	// lector debe fiarse del dac3 de todos modos, pero VLC/ffprobe muestran este campo.
+	const int ch = a.channels + (a.lfeon ? 1 : 0);
+	vector<uchar> entry;
+	put32(entry, (uint32_t)(36 + dac3.size()));
+	entry.push_back('a'); entry.push_back('c'); entry.push_back('-'); entry.push_back('3');
+	for (int i = 0; i < 6; i++) entry.push_back(0);       // reserved
+	put16(entry, 1);                                      // data_reference_index
+	put16(entry, 0); put16(entry, 0); put32(entry, 0);    // version, revision, vendor
+	put16(entry, (uint16_t)ch);
+	put16(entry, 16);                                     // sample size (bits)
+	put16(entry, 0);                                      // compression_id
+	put16(entry, 0);                                      // packet_size
+	put32(entry, (uint32_t)(a.sample_rate << 16));        // samplerate 16.16
+	entry.insert(entry.end(), dac3.begin(), dac3.end());
+
+	vector<uchar> stsd;
+	put32(stsd, 0);                                       // version + flags
+	put32(stsd, 1);                                       // entry_count
+	stsd.insert(stsd.end(), entry.begin(), entry.end());
+	return stsd;
+}
+
 bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append_at,
                      DemuxedAudio& out, off_t range_start, off_t range_end) {
 	ifstream f(filename, ios::binary);
@@ -698,9 +787,10 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 	if (!grid.ok()) return false;
 	TsProgram prog = parseTsProgram(hb.data(), head, grid);
 	if (prog.audio_pid < 0) { logg(W, "el TS no declara PID de audio\n"); return false; }
-	if (prog.audio_type != 0x0f && prog.audio_type != 0x11) {
+	out.is_ac3 = (prog.audio_type == 0x81);
+	if (prog.audio_type != 0x0f && prog.audio_type != 0x11 && !out.is_ac3) {
 		logg(W, "audio del TS con stream_type ", hexIf(prog.audio_type),
-			" (no AAC): por ahora solo se muxea AAC, el MP4 saldra sin audio\n");
+			" (ni AAC ni AC-3): el MP4 saldra sin audio\n");
 		return false;
 	}
 
@@ -716,12 +806,16 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 	bool cur_damaged = false, carry_damage = false;
 	const size_t kMaxPes = 8u * 1024 * 1024;
 
-	// Parte el ES ADTS acumulado en frames, quita la cabecera y anexa el AAC crudo.
+	// Parte el ES acumulado en frames y los anexa. AAC: se quita la cabecera ADTS (mp4a
+	// lleva AAC crudo). AC-3: el syncframe va ENTERO — la entrada 'ac-3' del stsd espera
+	// el frame completo, sync incluido; quitarle algo lo rompe.
 	auto flushAdts = [&]() {
 		size_t i = 0;
-		while (i + 7 <= pes.size()) {
+		while (i + 8 <= pes.size()) {
 			int hdr = 0;
-			int flen = parseAdts(pes.data() + i, pes.size() - i, out.aac, hdr);
+			int flen = out.is_ac3
+				? parseAc3(pes.data() + i, pes.size() - i, out.ac3)
+				: parseAdts(pes.data() + i, pes.size() - i, out.aac, hdr);
 			if (!flen) { i++; continue; }                      // resincronizar al proximo syncword
 			if (i + to_size_t(flen) > pes.size()) break;       // frame incompleto: espera mas payload
 			size_t raw = to_size_t(flen - hdr);
@@ -819,8 +913,11 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 				cur_damaged = carry_damage;
 				carry_damage = false;
 				cur_pts = -1;
+				// stream_id: el audio MPEG/AAC va en 0xC0-0xDF, pero el AC-3 viaja en
+				// private_stream_1 (0xBD) — sin aceptarlo, TODOS los PES de AC-3 se
+				// rechazaban aqui y el demux devolvia "sin audio" con el stream sano.
 				if (pay_len >= 9 && pay[0] == 0 && pay[1] == 0 && pay[2] == 1
-				    && (pay[3] & 0xE0) == 0xC0                // stream_id de audio (0xC0-0xDF)
+				    && ((pay[3] & 0xE0) == 0xC0 || pay[3] == 0xBD)
 				    && (pay[6] & 0xC0) == 0x80) {
 					int hdr_len = pay[8];
 					int ts_flags = (pay[7] >> 6) & 0x3;
@@ -875,7 +972,7 @@ bool demuxTsAudioAac(const string& filename, const string& es_path, off_t append
 	es.flush();
 	bool ok = es.good();
 	es.close();
-	return ok && !out.samples.empty() && out.aac.ok;
+	return ok && !out.samples.empty() && (out.is_ac3 ? out.ac3.ok : out.aac.ok);
 }
 
 // ---- Paso 1.4: sintesis del MP4 a partir del TS -----------------------------
@@ -1040,18 +1137,21 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 		if (!stsd) {
 			logg(W, "no se encontro el stsd de la pista de audio: se omite el audio\n");
 		} else {
-			stsd->content_ = buildMp4aStsd(da.aac);
-			at.codec_.name_ = "mp4a";
-			at.constant_size_ = 0;            // AAC es de tamano variable (PCM no)
+			// AAC: 1024 muestras por frame, entrada mp4a+esds.
+			// AC-3: 1536 muestras por syncframe, entrada 'ac-3'+dac3, frames enteros.
+			const int samples_per_frame = da.is_ac3 ? 1536 : 1024;
+			const int src_rate = da.is_ac3 ? da.ac3.sample_rate : da.aac.sample_rate;
+			stsd->content_ = da.is_ac3 ? buildAc3Stsd(da.ac3) : buildMp4aStsd(da.aac);
+			at.codec_.name_ = da.is_ac3 ? "ac-3" : "mp4a";
+			at.constant_size_ = 0;            // frames de tamano variable (PCM no)
 			at.constant_duration_ = -1;
 			at.pkt_sz_gcd_ = 1;
 
-			// cada frame AAC son 1024 muestras; duracion en la escala del track
-			const int at_ts = at.timescale_ > 0 ? at.timescale_ : da.aac.sample_rate;
-			const int frame_dur = (int)((int64_t)1024 * at_ts / max(1, da.aac.sample_rate));
-			if (at_ts != da.aac.sample_rate)
+			const int at_ts = at.timescale_ > 0 ? at.timescale_ : src_rate;
+			const int frame_dur = (int)((int64_t)samples_per_frame * at_ts / max(1, src_rate));
+			if (at_ts != src_rate)
 				logg(W, "la escala de tiempo del audio de la referencia (", at_ts,
-					") no coincide con la del TS (", da.aac.sample_rate, "): se reescala\n");
+					") no coincide con la del TS (", src_rate, "): se reescala\n");
 
 			for (const auto& s : da.samples) {
 				if (!s.size) continue;
@@ -1066,8 +1166,9 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 				pkt_idx_++;
 			}
 
-			logg(I, "audio AAC: ", at.num_samples_, " frames, ", da.aac.sample_rate, " Hz, ",
-				da.aac.channels, " canal(es), ", da.bytes, " bytes",
+			logg(I, "audio ", (da.is_ac3 ? "AC-3" : "AAC"), ": ", at.num_samples_, " frames, ",
+				src_rate, " Hz, ", (da.is_ac3 ? da.ac3.channels : da.aac.channels), " canal(es), ",
+				da.bytes, " bytes",
 				(da.damaged_frames ? ss(" (", da.damaged_frames, " tocados por dano)") : string("")), "\n");
 			if (da.first_pts >= 0 && have_dts) {
 				double skew = (double)(da.first_pts - d.samples[idx[0]].dts) / 90000.0;
@@ -1080,9 +1181,17 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 	for (auto& track : tracks_) track.fixTimes();
 	saveVideo(out_name);
 
-	// el ES temporal queda junto a la salida: es el mdat del MP4 escrito, no se borra
-	// hasta despues de saveVideo (que lo lee) — se informa para que el usuario lo quite
-	logg(I, "ES temporal usado como mdat: ", es_path, " (se puede borrar)\n");
+	// El ES temporal ya cumplio (saveVideo lo leyo entero para escribir el mdat de la
+	// salida). Para poder borrarlo en Windows basta con cerrar el FileRead que lo tiene
+	// abierto. current_mdat_ NO se toca: saveVideo lo ADOPTO en el arbol
+	// (root_atom_->replace), asi que lo destruira ~Mp4 con root_atom_ — liberarlo aqui
+	// fue un doble free real (access violation al salir). Su referencia interna al
+	// FileRead queda colgando, pero nadie vuelve a leer a traves de ella: es el mismo
+	// patron que openFile() aplica desde siempre al reemplazar el fichero actual.
+	delete current_file_;
+	current_file_ = nullptr;
+	if (remove(es_path.c_str()) != 0)
+		logg(W, "no se pudo borrar el ES temporal ", es_path, " (borralo a mano)\n");
 }
 
 // ---- Paso 1.7: carving de imagenes con TS -----------------------------------
