@@ -23,7 +23,7 @@ testbed/ts/*.m2ts
 testbed/ts/*.es
 testbed/ts/*.h265
 testbed/ts/*.h264
-testbed/ts/out/
+testbed/ts/out*/
 dist/
 testbed/ts/carve-out/
 testbed/ts/*.bin

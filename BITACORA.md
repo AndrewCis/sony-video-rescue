@@ -6,12 +6,14 @@
 > Claude), **lee esto junto con PROYECTO.md**. Aquí está el "por qué" detrás de
 > cada línea de código no obvia.
 >
-> Última actualización: 2026-08-02. Repo: `AndrewCis/sony-video-rescue` (privado), 34
+> Última actualización: 2026-08-08. Repo: `AndrewCis/sony-video-rescue` (privado), ~46
 > commits. Hitos recientes: **v0.2 Fase 2 cerrada** — tolerancia genérica (`-tolerant`),
 > restauración de huecos de la línea de tiempo, validación por decodificador
 > (`-tolerant-deep`), carving de MP4 genéricos (`-mp4-scan` / `-mp4-carve`) y perfiles
 > de cámara (`-profile-save`). Antes: MPEG-TS completo (`-ts-*`), auto-emparejamiento de
-> referencia (`-refs`) y audio verificado por oído sobre datos reales.
+> referencia (`-refs`) y audio verificado por oído sobre datos reales. Después: biblioteca
+> de perfiles + emparejador (`-profile-repair`), GUI con los cuatro modos y detección
+> automática, audio **AC-3** en MPEG-TS, y v0.3b (clonador + extractor `-extract`).
 >
 > **Para compilar: `.\build.ps1`** (no `make` a secas — ver trampas 27 y 28).
 > **Para la regresión: `testbed\run-harness.ps1 -Exe ...\untrunc-60.exe`** (el `-Exe` es
@@ -47,8 +49,8 @@ tramos, y conviene tenerlos separados para no atribuir mal el trabajo:
 Fuentes de los números: `464` = `gh api repos/anthwlock/untrunc/contents/src/rsv.cpp?ref=master`;
 `1.393` = `git show <primer-commit>:src/rsv.cpp | wc -l`; `3.137` = estado actual.
 
-En el repositorio completo (~19.500 líneas): **untrunc 48 %, Juan+ChatGPT 5 %, este
-proyecto 47 %** (motor 4.768 + GUI 1.454 + documentación 1.816 + banco de pruebas 1.111).
+En el repositorio completo (~24.500 líneas, medido 2026-08-08): **untrunc ~38 %, Juan+ChatGPT ~4 %, este
+proyecto ~58 %** (tras sumar v0.3b: extractor, mp4meta, clonador; la medición del 08-02 daba 47 % con ~19.500 líneas).
 
 ### Por qué el untrunc original se quedaba corto (verificado en el código)
 
@@ -96,7 +98,7 @@ bytes, que sirven de faro para navegar el archivo.
 
 ---
 
-## 2. Cronología (19 commits, agrupados por tema)
+## 2. Cronología (los primeros 19 commits, agrupados por tema; el resto está en git log y en los registros de DISENO-*)
 
 **Base y tolerancia a sobrescritura** (fases 2/3a/3b):
 - `76d62c8` estado inicial (rsv.cpp con el modo RSV heredado + primeras mejoras)
@@ -264,7 +266,7 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
 26. **`already_excluded_` se RESTA al final, no se suma.** Matiz de la 24/25 que costó
     un bug: durante la reparación `chunk.off_` **ya es** la posición en la fuente (por
     eso `getFragment(off_, size)` lee bien). La conversión a coordenadas del mdat de
-    salida ocurre una sola vez, en `saveChunkOffsets()`: `c.off_ -= c.already_excluded_`
+    salida ocurre una sola vez, en `applyExcludedToOffs()`: `c.off_ -= c.already_excluded_`
     (`track.cpp:882`). Al calcular la cobertura de bytes yo sumaba `already_excluded_`
     "para volver a la fuente" y el salto se contaba **dos veces**: 8.325.096 bytes de
     hueco donde solo había 4.162.548. Señal de alarma útil: el número medido era
@@ -525,7 +527,7 @@ del walker — es un problema de emparejamiento de referencia.**
 casi-silencioso) y modo B (C2490/clip3, GOP ~6-7.4MB, baja tasa). Todos declaran
 codec `twos` (s16be) oficialmente.
 
-**Bug menor pendiente**: al reparar C2490, `frames_per_gop` se detectó como 12 en vez
+**Bug menor — RESUELTO el 2026-08-02 (trampa 38)**: al reparar C2490, `frames_per_gop` se detectaba como 12 en vez
 de 24 real (pero los ratios compensaron y el audio sonó bien — no crítico).
 
 **CIERRE DEFINITIVO (2026-07-08)**: se implementó el auto-emparejamiento (`-refs`, ver
@@ -561,9 +563,10 @@ quedó, correcto.
 **Otros frentes del roadmap** (ver PROYECTO.md §6 para el detalle):
 - Validar H.264 con un clip XAVC S real (toda la videoteca de Juan es HEVC; falta
   que grabe uno en MENU→Formato→XAVC S).
-- Publicar en GitHub (el proyecto es GPL por herencia de untrunc).
-- Salto multi-marca (Canon/DJI/GoPro/iPhone/MPEG-TS): el gran bloque de v0.2 —
-  requiere una segunda estrategia de navegación sin las balizas rtmd de Sony.
+- ✅ Publicar en GitHub — hecho (repo privado AndrewCis/sony-video-rescue).
+- ✅ Salto multi-marca — hecho en v0.2: MPEG-TS con `-ts-*` y genérico con la
+  tolerancia sobre el camino clásico (no hizo falta una segunda estrategia de
+  navegación: medir antes de construir demostró que el camino clásico ya servía).
 - Verificaciones VLC pendientes de Juan: los 2 clips del Nivel A sintético
   (`testbed/carving/image2-frag.bin_..._clip0/1.MP4`).
 

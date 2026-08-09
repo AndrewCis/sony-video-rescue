@@ -1,6 +1,14 @@
 > Documento generado por un workflow multi-agente (5 investigadores + 3 disenadores + sintesis, 2026-07-07).
 > Es un PLAN DE DISENO; abajo el detalle. Progreso de implementacion:
 >
+> ⚠️ **Los numeros de linea `rsv.cpp:NNN` de las secciones de DISENO son del estado de
+> 2026-07-08** (~2.300 lineas; hoy el fichero pasa de 3.100 y las funciones se movieron).
+> Valen como mapa conceptual, no como referencia exacta: busca la funcion por nombre.
+> Igual: la Fase 3 planeaba `saveCameraProfile`/`-rsv-learn` con perfiles JSON — la
+> implementacion real (2026-08-02) descarto el JSON tras medir y el perfil es un MP4
+> corto (`-profile-save`); y `src/rsv_nav.h`/`FormatNavigator` nunca se creo porque
+> medir demostro que el camino clasico ya servia para el MP4 generico.
+>
 > **PROGRESO v0.2 (2026-07-08):** arrancó MPEG-TS (Fase 1) por ser el de mejor retorno
 > (no requiere la Fase 0 de abstraccion — es un driver paralelo). HECHO:
 > - **Paso 1.0** (banco de pruebas): `testbed/ts/make-ts-patients.ps1` remuxea clips

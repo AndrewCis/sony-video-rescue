@@ -58,5 +58,10 @@ for ($p = 0; $p -lt 500 -and -not $hit; $p++) {
 $f.Close()
 if (-not $hit) { Write-Output "  (no se encontro la PMT para romperla)" }
 
+# TP_ac3: mismo video HEVC pero con audio AC-3 (stream_type 0x81; el PES viaja en
+# private_stream_1 = 0xBD, que fue justo el bug del primer intento de muxarlo).
+& $Ffmpeg -y -v error -i "$OrigDir\C2490.MP4" -t 18 -c:v copy -c:a ac3 -b:a 192k -f mpegts "$OutDir\TP_ac3.ts"
+Write-Output "  TP_ac3.ts: HEVC + AC-3 192k (prueba del muxado AC-3)"
+
 Write-Output "`nBanco TS listo en $OutDir"
 Get-ChildItem $OutDir -Filter *.ts | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize | Out-String

@@ -12,7 +12,7 @@ endianness, y que el problema era el emparejamiento de referencia.
 ## Los scripts
 
 - **`diag-moov.ps1`** `-File <mp4>` — parsea el `moov` (en la cola del archivo) y
-  saca los offsets/tamaños reales de los chunks de cada pista (stco/stsz). La verdad
+  saca los offsets/tamaños reales de los chunks de la pista de AUDIO (stco/stsz); de las demás pistas solo lista handler y códec. La verdad
   absoluta de dónde puso la cámara el audio/video en un archivo sano.
 
 - **`codec.ps1`** `-File <mp4>` — extrae el fourcc del códec real de cada pista desde
@@ -43,8 +43,9 @@ endianness, y que el problema era el emparejamiento de referencia.
 - **PCM real**: ratio `mean|delta| / mean|amplitud|` **< ~0.9** (muestras
   correlacionadas). El ENDIANNESS correcto es el que da ratio bajo.
 - **Video comprimido / ruido**: ratio **> ~1.3** (alta entropía, sin correlación).
-- Esta misma firma es la que usa el motor en `audioLooksLikePcmS16be` (rsv.cpp) para
-  silenciar chunks que no son audio real.
+- El motor usa este mismo estadístico en `audioLooksLikePcmS16be` (rsv.cpp) para
+  silenciar chunks que no son audio real, pero con cortes propios: acepta como PCM
+  todo ratio < **1.15**, y un |s| medio < **300** cuenta como silencio legítimo.
 
 ## Rutas de ejemplo (offsets del test flashE)
 

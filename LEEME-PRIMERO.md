@@ -8,11 +8,14 @@
 
 ## Qué es este proyecto (en 30 segundos)
 
-Una herramienta de **rescate forense de video Sony XAVC**. Recupera video de
-archivos parcialmente corruptos, sobrescritos, truncados, con índice destruido, y
-de **imágenes de disco crudas** (rescata clips de una tarjeta/disco donde los
-videos fueron borrados y parcialmente pisados). Es un fork de `untrunc` (C++),
-todo el trabajo propio está en **`src/rsv.cpp`**.
+Una herramienta de **rescate forense de video** — Sony XAVC, MPEG-TS/AVCHD y
+MP4/MOV genérico (iPhone, GoPro, DJI, Canon). Recupera video de archivos
+parcialmente corruptos, sobrescritos, truncados, con índice destruido, y de
+**imágenes de disco crudas** (rescata clips de una tarjeta/disco donde los videos
+fueron borrados y parcialmente pisados). Es un fork de `untrunc` (C++); el trabajo
+propio vive en **`src/rsv.cpp`** (Sony), `src/rsv_ts.cpp` (MPEG-TS),
+`src/mp4carve.cpp` + `src/profile.cpp` (genérico y perfiles de cámara),
+`src/extract.cpp` + `src/mp4meta.cpp` (extractor con nombres) y la GUI en `gui/`.
 
 Filosofía: **freeze beats glitch, and honesty beats both** — mejor congelar un
 frame que mostrar basura; mejor decir la verdad (informe honesto de daños, silencio
@@ -20,17 +23,22 @@ en vez de ruido) que fingir magia.
 
 ---
 
-## Estado actual (2026-07-07)
+## Estado actual (2026-08-08)
 
-- **Motor**: 19 commits, funciona de punta a punta para Sony HEVC. Auditado
-  (auditoría multi-agente) y endurecido. Validado sobre un **pendrive real** (rescató
-  un censo de 13 grabaciones / ~57 min de un exFAT de 28.9GB).
-- **GUI**: en la subcarpeta `gui/` de este mismo repo, con "Mapa del daño" visual.
+- **Motor** (`git log` para la cifra exacta de commits): las tres familias completas.
+  - **v0.1 Sony**: de punta a punta, auditado multi-agente, validado sobre un
+    **pendrive real** (13 grabaciones / ~57 min de un exFAT de 28.9GB) y con audio
+    verificado por oído. Auto-emparejamiento de referencia por modo (`-refs`) hecho.
+  - **v0.2 completa**: MPEG-TS/AVCHD (`-ts-*`, audio AAC **y AC-3**), ISO-BMFF
+    genérico con tolerancia (`-tolerant` / `-tolerant-deep`), carving genérico
+    (`-mp4-scan` / `-mp4-carve`), y **perfiles de cámara** (`-profile-save/-index/
+    -match/-repair` + `-fingerprint`): reparar sin tener referencia propia.
+  - **v0.3b en curso**: rescate del MEDIO dañado. Clonador (`clonar.ps1`) y
+    **extractor con nombres reales** (`-extract`) hechos y verificados sobre un disco
+    real; faltan el plan por valor y el clonador en C++.
+- **GUI**: los cuatro modos, detección automática de formato y biblioteca de
+  perfiles. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
 - **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs).
-- **En qué estábamos justo antes de esta pausa**: recuperación de **audio**. Se
-  diagnosticó a fondo (ver BITACORA.md §6) y la conclusión es que el motor YA
-  recupera audio bien cuando la referencia coincide con el modo del clip. El
-  siguiente paso concreto es **auto-emparejamiento de referencia por modo**.
 
 ---
 
@@ -60,14 +68,17 @@ daño); quedan el plan por valor y el clonador en C++).
 ## Cómo compilar (Windows, ya está todo instalado en esta máquina)
 
 **Motor** (produce `untrunc-60.exe`, estático):
-```bash
-MSYSTEM=MINGW64 bash -lc "cd /c/work/untrunc-master && make untrunc-60 -j8"
+```powershell
+.\build.ps1
 ```
-Necesita el árbol FFmpeg 6.0 en `ffmpeg-6.0/` (el makefile lo baja/configura, solo
-decoders). Toolchain en `C:\msys64` (g++ y make, no están en PATH — por eso el
-`MSYSTEM=MINGW64 bash -lc`).
+No uses `make` a mano: el objetivo es `untrunc-60` SIN `.exe` y gcc de mingw resuelve
+el temporal con la API de Windows — dos trampas que hacen pasar por "compilado" un
+binario viejo (BITACORA trampas 27-28). El script las evita.
 
-**GUI** (Qt 6.11): ver PROYECTO.md §8. Cerrar la GUI antes de copiar el exe a `dist/`.
+**GUI** (Qt 6.11):
+```powershell
+gui\build.ps1 -Deploy    # compila y deja todo montado en dist\
+```
 
 **Verificar que no rompiste nada**:
 ```
@@ -80,19 +91,37 @@ testbed\run-harness.ps1 -Exe <ruta a untrunc-60.exe>   # 7 pacientes, debe salir
 ## Cómo usar la herramienta
 
 ```
+# Sony XAVC / RSV
 untrunc -n -rsv-ben   <ref.mp4> <archivo_dañado>   # reparar un archivo
 untrunc    -rsv-scan  <imagen>                      # censar grabaciones en un disco/imagen
 untrunc -n -rsv-carve <ref.mp4> <imagen>            # reconstruir cada grabación de la imagen
+untrunc -n -rsv-carve -refs a.mp4,b.mp4 <ref> <img> # varias referencias: una por modo de grabación
 untrunc -n -rsv-carve -carve-only 2,3 <ref> <img>   # solo esas grabaciones del censo
 
-untrunc    -mp4-scan <imagen>                       # censar MP4/MOV de cualquier cámara
+# MPEG-TS / AVCHD (.ts, .m2ts, .mts) — audio AAC y AC-3
+untrunc -n -ts-repair <ref.mp4> <file.ts>           # TS -> MP4 reproducible
+untrunc    -ts-scan   <imagen>                      # censar grabaciones TS en una imagen
+untrunc -n -ts-carve  <ref.mp4> <imagen>            # reconstruir cada grabación TS
+
+# MP4/MOV genérico (iPhone, GoPro, DJI, Canon)
+untrunc -n -s -tolerant <ref.mp4> <dañado>          # reparar con tolerancia a daño interno
+untrunc    -mp4-scan  <imagen>                      # censar MP4/MOV de cualquier cámara
+untrunc -n -s -tolerant -mp4-carve <ref> <imagen>   # extraer y reconstruir cada MP4
+
+# Perfiles de cámara (reparar SIN tener referencia propia)
+untrunc -n -profile-save <sano.mp4> [MB]            # crear un perfil (se verifica solo)
+untrunc    -profile-index <dir>                     # censo de la biblioteca
+untrunc -n -profile-repair <dir> <dañado>           # elegir perfil Y camino automáticamente
+untrunc    -fingerprint <fichero>                   # qué se puede saber de un fichero (sin moov incluso)
+
+# Extractor (censo -> biblioteca con nombres reales)
 untrunc -extract -dst <dir> [-dst-more <d2,d3>] <imagen>
-      # convierte el censo en una biblioteca con nombres reales (fecha, cámara,
-      # resolución) y el daño medido en el nombre. '-dry-run' enseña los nombres
-      # sin escribir nada. Emite <imagen>.extract.csv con el informe por vídeo.
+      # nombres con fecha/cámara/resolución y el daño medido; '-dry-run' solo enseña.
+      # OJO: consume el censo de -mp4-scan (<imagen>.mp4map.json), no el .clipmap.json.
 ```
 `ref.mp4` = un clip SANO de la misma cámara y **mismo modo de grabación** (esto
-último importa para el audio — ver BITACORA.md §6).
+último importa para el audio — ver BITACORA.md §6). Si no tienes ninguno, usa la
+biblioteca de perfiles (`-profile-repair`).
 
 ---
 
@@ -100,8 +129,11 @@ untrunc -extract -dst <dir> [-dst-more <d2,d3>] <imagen>
 
 1. Lee este archivo, luego `PROYECTO.md`, luego `BITACORA.md`. Con eso tienes TODO
    el contexto (no hay memoria externa que te falte).
-2. El siguiente trabajo concreto es el **auto-emparejamiento de referencia por modo**
-   (PROYECTO.md §9 paso 1, diagnóstico en BITACORA.md §6-7).
+2. El trabajo abierto son las piezas **C** (plan de recuperación por valor) y **E**
+   (clonador en C++) de `DISENO-v0.3-RESCATE-MEDIO.md` §4, más los pendientes que
+   dependen de Juan (validar H.264 con un clip XAVC S real; alojar la biblioteca de
+   perfiles). El auto-emparejamiento (`-refs`) y todo v0.2 YA están hechos — no los
+   rehagas.
 3. Antes de tocar `src/rsv.cpp`, lee las **trampas técnicas** en BITACORA.md §3 —
    son bugs no obvios que ya se pisaron una vez.
 4. Ciclo de trabajo del proyecto (respétalo): implementar → compilar → correr el

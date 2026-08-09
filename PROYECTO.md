@@ -1,6 +1,6 @@
 # Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
-> Documento vivo. Última actualización: 2026-07-07.
+> Documento vivo. Última actualización: 2026-08-08.
 > Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto privado: github.com/AndrewCis/sony-video-rescue.
 > Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
 >
@@ -37,8 +37,8 @@ El código llega hasta aquí en **tres fases**, medidas sobre `src/rsv.cpp`:
 3. **Este proyecto** (jul–ago 2026) — **+1.744**. Tolerancia al contenido *dañado*: POC,
    validación por decodificador, freeze de la línea de tiempo, rescate de audio, carving.
 
-En el repositorio completo (~19.500 líneas): untrunc **48 %**, Juan+ChatGPT **5 %**,
-este proyecto **47 %**. Detalle y fuentes de los números en `BITACORA.md` §1.
+En el repositorio completo (~24.500 líneas, medido 2026-08-08): untrunc **~38 %**, Juan+ChatGPT **~4 %**,
+este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos de v0.3b: extractor, mp4meta y clonador). Detalle y fuentes en `BITACORA.md` §1.
 
 **Diferenciadores frente a lo que existe:**
 - untrunc clásico: solo truncamiento; corrupción a mitad de archivo lo rompe.
@@ -57,7 +57,7 @@ este proyecto **47 %**. Detalle y fuentes de los números en `BITACORA.md` §1.
 | **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ✅ ~95% (tolerancia genérica, huecos de línea de tiempo, validación por decodificador, carving genérico y perfiles de cámara — todo verificado en banco; queda validar H.264 con un XAVC S real) |
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
 | **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
-| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta biblioteca de perfiles y exponer lo nuevo en la GUI) |
+| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia— y exponer `-extract` en la GUI) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
 caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona
@@ -113,7 +113,7 @@ referencia. Todo lo siguiente es nuevo:
 
 ---
 
-## 4. Los tres modos
+## 4. Los cuatro modos
 
 | Modo | Comando | Qué hace | Cuándo usarlo |
 |---|---|---|---|
@@ -162,16 +162,20 @@ empareja con la referencia de su mismo modo de grabación por tamaño de GOP —
 **clave para recuperar audio en tarjetas multi-modo**), `-selftest` (autotest
 adversarial de los parsers de bits HEVC).
 
-La GUI (`UntruncGui.exe`) envuelve los tres modos con un selector, validaciones
-por modo, log en vivo, y el panel **"Mapa del daño"** que pinta cada informe
-como barra de línea de tiempo con colores y tooltips.
+La GUI (`UntruncGui.exe`) envuelve los cuatro modos (reparar / escanear / rescatar
+imagen / crear perfil) con selector de motor (automático/Sony/TS/genérico, con
+detección de formato al elegir el fichero), reparación por biblioteca de perfiles,
+tolerancia opcional, log en vivo, y el panel **"Mapa del daño"** que pinta cada
+informe como barra de línea de tiempo con colores y tooltips.
 
 ---
 
 ## 5. Arquitectura / Pipeline
 
-Todo el trabajo propio vive en **`src/rsv.cpp`** (~2.100 líneas). El resto es el
-untrunc heredado (parser de átomos MP4, tracks, escritura).
+El corazón vive en **`src/rsv.cpp`** (~3.100 líneas); módulos propios además:
+`rsv_ts.cpp` (MPEG-TS), `mp4carve.cpp` (carving genérico), `profile.cpp` (perfiles),
+`mp4meta.cpp` + `extract.cpp` (extractor) — otras ~3.100 líneas — y la GUI en `gui/`.
+El resto es el untrunc heredado (parser de átomos MP4, tracks, escritura).
 
 ### Tubería de una reparación (`repairRsvBen`)
 ```
@@ -264,7 +268,7 @@ untrunc heredado (parser de átomos MP4, tracks, escritura).
   no desaparece del clip — se mide por cobertura de bytes, se estima con el ritmo local
   y se congela **la misma cantidad en todas las pistas**, que es lo que conserva el sync.
 - [x] **Validación por decodificador** (`-tolerant-deep`): decodifica GOP a GOP con
-  `AV_EF_EXPLODE`; por defecto solo los GOPs que tocan el daño, con `-deep` todos.
+  `AV_EF_EXPLODE`; por defecto solo los GOPs que tocan el daño, con `-tolerant-deep` todos.
 - [x] **Carving genérico** (`-mp4-scan` / `-mp4-carve`): encuentra MP4/MOV dentro de una
   imagen cruda por balizas `ftyp`/`mdat`/`moov`, incluso sin cabecera.
 - [x] **Perfiles de cámara** (`-profile-save`): un perfil **no puede ser un JSON de
@@ -421,10 +425,11 @@ de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
    `untrunc -n -rsv-carve -carve-only 1 -refs <C2490> -dst <out> <C7418> <flashE.img>`.
 2. **Validar H.264** — Juan graba un clip corto en XAVC S; se monta el banco AVC
    y se cierra la paridad (v0.2 al 80%→100% de ese punto). *10 min de Juan.*
-3. **Publicar en GitHub** — protege el trabajo fuera del disco local y planta la
-   bandera del proyecto open-source. *~10 min, necesita cuenta de Juan.*
-4. **Salto multi-marca** (v0.2, bloque grande) — segunda estrategia de
-   navegación para cámaras sin balizas rtmd. Empezar por MPEG-TS ("el regalo").
+3. ✅ **Publicar en GitHub** — hecho: repo privado `AndrewCis/sony-video-rescue`.
+4. ✅ **Salto multi-marca** — hecho en v0.2 entero: MPEG-TS (`-ts-*`, audio AAC y
+   AC-3), genérico (`-tolerant`, `-mp4-scan/-carve`) y perfiles de cámara
+   (`-profile-repair`). El trabajo abierto real hoy: piezas C y E de
+   `DISENO-v0.3-RESCATE-MEDIO.md` §4, y la biblioteca comunitaria de perfiles.
 
 ### Verificaciones VLC pendientes de Juan
 - Los 2 clips del Nivel A sintético: `testbed/carving/image2-frag.bin_..._clip0/1.MP4`.

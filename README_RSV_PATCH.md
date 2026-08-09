@@ -1,8 +1,10 @@
 # Sony RSV / overwrite-tolerant recovery — patch notes
 
 This fork extends untrunc with a recovery engine for Sony XAVC material
-(RSV recording-in-progress files, finalized MP4s, and raw disk images),
-centered on `src/rsv.cpp`. It repairs files damaged by truncation, lost
+(RSV recording-in-progress files, finalized MP4s, and raw disk images) —
+plus MPEG-TS/AVCHD (`src/rsv_ts.cpp`), generic ISO-BMFF with damage tolerance
+(`-tolerant`, `src/mp4carve.cpp`), camera profiles (`src/profile.cpp`) and a
+name-aware extractor (`src/extract.cpp`). The Sony engine lives in `src/rsv.cpp`. It repairs files damaged by truncation, lost
 indexes, and — the hard case — **partial overwrites**: regions of the file
 replaced by zeros, text, or other video.
 
@@ -43,10 +45,11 @@ timecode.
 
 The guiding principle: **freeze beats glitch, and honesty beats both.**
 
-- **Timeline preservation**: every lost video span is covered by extending
-  the last valid frame (per-sample stts), so total duration and A/V sync
-  are always preserved. Lost audio gets silence pointed at a zero run of
-  the file itself (no encoder needed).
+- **Timeline preservation**: every lost video span after the first valid
+  frame is covered by extending the last valid frame (per-sample stts), so
+  total duration and A/V sync are preserved; damage at the head of the file
+  simply makes the stream start later. Lost audio gets silence pointed at a
+  zero run of the file itself (no encoder needed).
 - **rtmd timecode continuity**: Sony rtmd packets carry an SMPTE timecode
   (byte 13 = HH, 14 = MM, 15 = SS, u16be@16 = frame field mod fps). Blocks
   that contradict the expected sequence are foreign data and get skipped;
