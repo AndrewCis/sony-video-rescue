@@ -538,6 +538,34 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     honesta mira la **fecha del fichero** y, si hace falta, los `*.report.json` de cada
     paciente, que sí son de la corrida en curso.
 
+62. **La marca de la cámara NO basta para elegir referencia: hace falta la firma del MODO.**
+    Lo cazó Juan por el ojo — un clip reparado salía **todo gris**. La cámara estaba bien
+    identificada (GoPro, firmware `HD7.01.01.90.00` idéntico) pero la referencia era de
+    1080p y el clip roto era el **proxy LRV de 848×480** que la GoPro graba en paralelo a
+    cada toma. Mismo fabricante, mismo firmware, misma hora de grabación, resolución
+    distinta: el `avcC` copiado de la referencia configuraba el decodificador a 1920×1080
+    para datos de 480p → `top block unavailable for requested intra mode` y pantalla gris.
+    Con la referencia de 480p: **cero errores de decodificación**.
+
+    El discriminador es **KB por fotograma**, y es barato, agnóstico del códec y —esto es
+    lo importante— **medible en los DOS lados sin necesidad de `moov`**: bytes del fichero
+    dividido por número de AUD. Medido:
+
+    | | KB/fotograma |
+    |---|---|
+    | GoPro 1920×1080 | 93 |
+    | el clip roto | **7,4** |
+    | GoPro 848×480 (proxy) | **5,5** |
+
+    Es exactamente lo que `gop_bytes` hace para Sony (espaciado de balizas rtmd),
+    generalizado. Debe entrar en `probeFingerprint()` y en el emparejador: habría elegido
+    la referencia correcta sola. Ojo, además, con que **cualquier biblioteca de GoPro o DJI
+    contiene las dos versiones de cada toma** — con la misma marca, el mismo firmware y la
+    misma hora. Sin firma de modo, el emparejador se equivoca la mitad de las veces.
+
+    Contraprueba hecha sobre los otros seis clips reparados: su KB/fotograma coincide con
+    el de su referencia en todos. El fallo era solo de ese.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)
