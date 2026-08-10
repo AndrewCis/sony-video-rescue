@@ -566,6 +566,34 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     Contraprueba hecha sobre los otros seis clips reparados: su KB/fotograma coincide con
     el de su referencia en todos. El fallo era solo de ese.
 
+63. **`mdat` son cuatro letras ASCII y aparecen por azar. La geometría del disco las
+    delata.** Cinco de los dieciséis "vídeos rotos" del rescate no eran ficheros: eran la
+    palabra `mdat` salida por casualidad dentro de los datos de otra grabación, con un
+    campo de tamaño que resultó plausible. Fallaban los cinco **exactamente igual** (el
+    recorrido consume ~192 KB como PCM y se para) y ninguna referencia los arreglaba,
+    porque no había nada que arreglar. Se perdieron horas antes de verlo.
+
+    El discriminador no está en el formato, está en el **disco**: un sector son 512 bytes.
+
+    | | offset en la imagen | alineado a |
+    |---|---|---|
+    | c967, c971 (reales) | 516.887.674.880 / 532.276.576.256 | 64 KB |
+    | c876, c877 (reales) | 407.310.434.304 / 409.163.792.384 | 64 KB / 1 MB |
+    | **los 5 fantasmas** | 12.069.836.450, 521.199.996.385… | **ni a 512** |
+
+    Un `ftyp` no necesita esta comprobación (trae la suya y ES el comienzo del fichero);
+    un candidato arrancado en `mdat` sí. **Se MARCA, no se descarta**: la regla no es
+    universal — un fichero suelto que hubiera perdido también el `ftyp` tendría su `mdat`
+    en un offset cualquiera y sería legítimo. Tirarlo sería destruir evidencia por una
+    heurística; marcarlo basta para que nadie pierda el tiempo. `-extract` los aparta en
+    `sospechosos/` en vez de `para-reparar/`.
+
+64. **Cuidado con el razonamiento circular al validar un carving.** Se estuvo a punto de
+    dar por bueno un candidato porque "el `mdat` declara exactamente el tamaño del
+    fichero". No prueba nada: el extractor **usó ese tamaño declarado** para decidir dónde
+    cortar. La coincidencia era inevitable. Una comprobación solo vale si su resultado
+    podía haber salido distinto.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

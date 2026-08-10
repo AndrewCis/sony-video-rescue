@@ -287,7 +287,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		// Cada destino puede tener su propio 'para-reparar/', porque los rotos van al
 		// destino que tenga hueco igual que los sanos.
 		vector<string> scan = dests;
-		for (const string& d : dests) scan.push_back(d + "/para-reparar");
+		for (const string& d : dests) { scan.push_back(d + "/para-reparar"); scan.push_back(d + "/sospechosos"); }
 		for (const string& d : scan) {
 			std::error_code ec;
 			if (!fs::exists(fs::path(d), ec)) continue;
@@ -390,7 +390,10 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		}
 		string dir = dests[dest_i];
 		if (v.needs_repair) {
-			dir += "/para-reparar";
+			// Los sospechosos van APARTE de los reparables. Mezclarlos hace perder el
+			// tiempo: en el caso real, 5 de los 16 "rotos" no eran ficheros sino la
+			// palabra 'mdat' salida por azar, y se intentaron reparar durante horas.
+			dir += (c.note.find("SOSPECHOSO") != string::npos) ? "/sospechosos" : "/para-reparar";
 			if (!opts.dry_run) { std::error_code ec; fs::create_directories(fs::path(dir), ec); }
 		}
 		string out_path = dir + "/" + name;

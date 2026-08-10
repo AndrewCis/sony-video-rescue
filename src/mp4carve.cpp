@@ -211,9 +211,33 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 	// video adjunto, una miniatura, o pura coincidencia).
 	vector<Mp4Candidate> clips;
 	off_t covered_until = -1;
+	int rejected_unaligned = 0;
 	for (const auto& b : beacons) {
 		if (b.off < covered_until) continue;
 		if (b.type != "ftyp" && b.type != "mdat") continue;
+		// Un candidato que arranca en un 'mdat' es el caso peligroso: 'mdat' son cuatro
+		// letras ASCII y aparecen por azar dentro de los datos de cualquier fichero, con
+		// un campo de tamano que a veces sale plausible. El filtro que los separa no esta
+		// en el formato sino en la GEOMETRIA DEL DISCO: un sector son 512 bytes, asi que
+		// nada real empieza en un offset que no sea multiplo de 512 — y el mdat de un
+		// fichero real cuelga de un comienzo de fichero alineado a cluster, con delante
+		// un ftyp/moov de tamano tambien redondeado.
+		//
+		// Medido en el rescate real: los 5 candidatos "sin cabecera" NO estaban alineados
+		// ni a 512 (12.069.836.450, 17.097.171.477, 521.199.996.385...) mientras que TODOS
+		// los reales caian en 64 KB o 1 MB. Eran fantasmas, y costaron horas de
+		// reparaciones imposibles antes de que la alineacion lo delatara.
+		//
+		// No se aplica a los 'ftyp': ese ya trae su propia validacion (marca legible,
+		// tamano de 12-1024 bytes) y ademas ES el comienzo del fichero.
+		//
+		// Y NO se descarta, se MARCA. La regla no es universal: un fichero suelto que
+		// hubiera perdido tambien el 'ftyp' tendria su mdat en un offset cualquiera y
+		// seria legitimo. Tirarlo seria destruir evidencia por una heuristica; marcarlo
+		// evita que nadie pierda horas reparando algo que no existe, que es todo lo que
+		// hacia falta.
+		const bool unaligned_mdat = (b.type == "mdat" && (b.off % 512) != 0);
+		if (unaligned_mdat) rejected_unaligned++;
 		Mp4Candidate c;
 		c.off = b.off;
 		c.rooted_at_mdat = (b.type == "mdat");
@@ -226,7 +250,8 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// todos los ficheros posteriores (hallazgo confirmado de la auditoria).
 		const bool claimed = (c.truncated || c.open_ended) && c.claim_from >= 0;
 		covered_until = claimed ? c.claim_from + 16 : c.end;
-		if (c.rooted_at_mdat)      c.note = "sin cabecera: solo datos, necesita referencia";
+		if (unaligned_mdat)        c.note = "SOSPECHOSO: 'mdat' sin alinear a sector, probablemente azar y no un fichero";
+		else if (c.rooted_at_mdat) c.note = "sin cabecera: solo datos, necesita referencia";
 		else if (!c.has_moov)      c.note = "sin moov: necesita reconstruccion con referencia";
 		else if (c.gap_bytes > 0)  c.note = "cabecera danada, resincronizado en el mdat";
 		else if (c.truncated)      c.note = "moov presente pero el fichero se corta";
@@ -248,6 +273,10 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 
 	logg(I, "found ", clips.size(), " generic MP4 candidate(s) (", ftyps.size(),
 		" 'ftyp' + ", beacons.size() - ftyps.size(), " mdat/moov beacons)\n");
+	if (rejected_unaligned)
+		logg(W, rejected_unaligned, " candidato(s) marcados SOSPECHOSOS: su 'mdat' no esta "
+			"alineado a sector (512 B), asi que casi seguro es la palabra 'mdat' aparecida por "
+			"azar dentro de otros datos y no un fichero. No pierdas tiempo reparandolos.\n");
 	for (size_t i = 0; i < clips.size(); i++) {
 		const auto& c = clips[i];
 		logg(I, "  [", i, "] off=", c.off, " size=", (c.end - c.off) / (1024 * 1024), " MB brand='",
