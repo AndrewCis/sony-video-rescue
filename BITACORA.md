@@ -489,6 +489,55 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     AC-3 va ENTERO al mdat — 1536 muestras/frame, entrada `ac-3`+`dac3` — a diferencia
     del ADTS, al que se le quita la cabecera.)
 
+### Trampas al reparar clips sin índice (2026-08-10, de los 16 rotos del rescate real)
+
+57. **Un fichero que perdió el `moov` es un BLOB, no un fichero: va por `-rsv-carve`, no
+    por `-rsv-ben`.** Parece un detalle de invocación y es la diferencia entre rescatar
+    casi todo y no rescatar casi nada. Medido sobre el mismo clip Sony de 193 MB:
+    `-rsv-ben` → **111** fotogramas de 1770; `-rsv-carve` → **1740**. `repairRsvBen`
+    espera una estructura que se pueda seguir; el carving busca las balizas rtmd y
+    reconstruye desde ellas, que es justo lo que queda cuando el índice murió.
+
+58. **Cuando el GOP real dura más que un bloque `rtmd`, el recorrido lo parte en dos y la
+    mitad impar se tiraba entera.** El motor deriva `frames_per_gop` de
+    `first_rtmd_count * video_samples_per_rtmd` (30 × 1 = 30) mientras la referencia dice
+    por espaciado de keyframes que el GOP son 60 — **y lo imprime dos líneas antes**. Los
+    bloques impares arrancan a mitad de GOP y ahí saltaban DOS controles, ambos legítimos
+    en su sitio:
+    - el POC aprendido POR POSICIÓN (`POC 16 != expected 0`). Solo tiene sentido exigirlo
+      donde de verdad empieza un keyframe.
+    - la validación por decodificador (`decoder output count 28 < input 30`, con
+      **`corrupt=0`**). Un bloque que empieza a mitad de GOP referencia imágenes del
+      bloque anterior, así que validado EN AISLAMIENTO el decodificador no puede sacar sus
+      primeros fotogramas; en el fichero final sí estarán, porque delante va el bloque
+      anterior. **El pesimismo era del método de validación, no del dato** — y el
+      `corrupt=0` lo decía.
+    Arreglado con `poc_chunk_ratio` + `gop_starts_at_keyframe`: con ratio 1 (todo lo
+    anterior) no cambia nada. Verificado con el arnés **byte-idéntico**
+    (912/832/686/847/846/357/912). Sobre los tres clips Sony reales: 13,5 → 187,5 MB,
+    18,5 → 312,3 MB, y el tercero pasó de 37 fotogramas congelados a **0**.
+
+59. **No todas las cámaras escriben AUD, y el buscador de fotogramas depende de ellos.**
+    Los clips Canon EOS 70D sin cabecera no dan un solo fotograma con NINGUNA referencia.
+    Comprobado sobre los bytes: en 8 MB de uno de ellos hay **0 AUD** (ni `00 00 00 02 09`
+    ni Annex-B `00 00 00 01 09`), 0,3 % de ceros y los 256 valores de byte presentes — es
+    vídeo comprimido, pero sin marcadores de unidad de acceso. Para esa familia habría que
+    segmentar recorriendo NALs por longitud en vez de buscar AUD. **Es la limitación
+    conocida más gorda del camino genérico**, y explica 4 de los 16 clips no recuperados.
+
+60. **La cadena de firmware identifica la cámara cuando no hay metadatos.** Un clip sin
+    fecha ni modelo traía `GPRO` y `HD7.01.01.90.00` en los primeros 48 bytes; los 20
+    clips `mp41` sanos de la biblioteca traían **exactamente el mismo** firmware. Con esa
+    referencia pasó de 0 paquetes a 1655. Leer los primeros 256 bytes de cada fichero y
+    buscar firmas de fabricante es barato y a veces es la única pista que queda.
+
+61. **Comprobar el resultado de un arnés por el fichero resumen es un error si el arnés
+    sigue corriendo.** `summary.md` se escribe AL FINAL; leerlo a mitad devuelve el de la
+    corrida anterior, con los mismos números de siempre — o sea, exactamente el resultado
+    que uno espera ver. Se dio por bueno un arnés que no había terminado. La comprobación
+    honesta mira la **fecha del fichero** y, si hace falta, los `*.report.json` de cada
+    paciente, que sí son de la corrida en curso.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

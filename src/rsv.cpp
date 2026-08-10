@@ -489,8 +489,15 @@ bool audioLooksLikePcmS16be(const uchar* data, size_t len) {
 	return mean_delta < 1.15 * mean_abs;
 }
 
+// `allowed_shortfall`: cuantos fotogramas de MENOS puede sacar el decodificador sin que
+// se considere dano. Por defecto 1 (latencia normal del reordenado). Hace falta subirlo
+// cuando el bloque que se valida NO empieza en keyframe: sus primeros fotogramas
+// referencian imagenes que estan en el bloque anterior, asi que validado EN AISLAMIENTO
+// el decodificador no puede sacarlos — pero en el fichero final si estaran, porque
+// delante va el bloque anterior. El pesimismo es del metodo de validacion, no del dato.
 HevcDecoderValidationResult validateHevcGopWithDecoder(AVCodecContext* ctx, AVFrame* frame,
-		const uchar* gop_data, off_t video_start, const vector<off_t>& frame_offsets, const vector<uint>& frame_sizes) {
+		const uchar* gop_data, off_t video_start, const vector<off_t>& frame_offsets,
+		const vector<uint>& frame_sizes, int allowed_shortfall = 1) {
 	HevcDecoderValidationResult r;
 	r.available = ctx && frame && gop_data && !frame_offsets.empty() && frame_offsets.size() == frame_sizes.size();
 	if (!r.available) return r;
@@ -560,7 +567,7 @@ HevcDecoderValidationResult validateHevcGopWithDecoder(AVCodecContext* ctx, AVFr
 		r.reason = "decoder produced no frames";
 		return r;
 	}
-	if (r.decoded_frames + 1 < (int)frame_offsets.size()) {
+	if (r.decoded_frames + allowed_shortfall < (int)frame_offsets.size()) {
 		r.ok = false;
 		r.first_bad_sample = r.decoded_frames;
 		r.reason = string("decoder output count ") + to_string(r.decoded_frames) + " < input " + to_string(frame_offsets.size());
@@ -1441,6 +1448,10 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 	// - frames_per_gop: count of video frames in first GOP (fallback: 12)
 	int rtmd_packet_size = 19456;
 	int frames_per_gop = 12;
+	// Espaciado de keyframes de la REFERENCIA: la longitud del GOP de verdad. Se guarda
+	// aparte porque 'frames_per_gop' se sobreescribe luego con el tamano del bloque rtmd,
+	// que puede ser MENOR (ver poc_chunk_ratio).
+	int ref_keyframe_gop = 0;
 
 	// AUD (Access Unit Delimiter) patterns with length prefix
 	// H.264: NAL type 9 (0x09), typically 2-byte payload: 00 00 00 02 09 XX
@@ -1501,6 +1512,7 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 				int med = gaps[gaps.size() / 2];
 				if (med >= 2 && med <= 300) {
 					frames_per_gop = med;
+					ref_keyframe_gop = med;
 					logg(I, "GOP de la referencia por espaciado de keyframes: ", med, " frames\n");
 				}
 			}
@@ -1693,6 +1705,20 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		} else {
 			logg(W, "could not count the first rtmd block cleanly, using fallback GOP size: ", frames_per_gop, "\n");
 		}
+	}
+
+	// Cuantos bloques rtmd caben en un GOP real. Normalmente 1, y entonces todo lo de
+	// abajo se comporta como siempre. Pero hay modos de grabacion donde el bloque rtmd
+	// es de 30 paquetes y el keyframe va cada 60 fotogramas: ahi el recorrido trocea
+	// cada GOP en dos y solo el primer trozo empieza en keyframe. Saberlo es lo que
+	// evita descartar el segundo trozo por tener un POC que NO deberia ser 0.
+	int poc_chunk_ratio = 1;
+	if (ref_keyframe_gop > 0 && frames_per_gop > 0 && ref_keyframe_gop > frames_per_gop
+	    && ref_keyframe_gop % frames_per_gop == 0) {
+		poc_chunk_ratio = ref_keyframe_gop / frames_per_gop;
+		logg(I, "el GOP real (", ref_keyframe_gop, " frames) son ", poc_chunk_ratio,
+			" bloques rtmd de ", frames_per_gop, ": solo 1 de cada ", poc_chunk_ratio,
+			" empieza en keyframe\n");
 	}
 
 	// Calculate audio chunk size based on the reference sample ratios when available.
@@ -1985,6 +2011,8 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		if (video_samples_per_rtmd > 0 && rtmd_count > 0) {
 			expected_frames_this_gop = rtmd_count * video_samples_per_rtmd;
 		}
+		// Con poc_chunk_ratio == 1 (el caso normal) esto es siempre true y nada cambia.
+		const bool gop_starts_at_keyframe = (poc_chunk_ratio <= 1) || (gop_count % poc_chunk_ratio == 0);
 		int audio_samples_this_gop = audio_samples_per_chunk;
 		if (audio_samples_per_video_sample > 0) {
 			audio_samples_this_gop = expected_frames_this_gop * audio_samples_per_video_sample;
@@ -2276,7 +2304,16 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 						if (abs_centered >= 4 * max(1, expected_frames_this_gop)) {
 							suspicious = true;
 							why = string("POC ") + to_string(centered) + " out of GOP range";
-						} else if (learned_clean_gops >= 3 && i < learned_poc_by_pos.size()) {
+						} else if (learned_clean_gops >= 3 && i < learned_poc_by_pos.size()
+						           && gop_starts_at_keyframe) {
+							// El POC aprendido POR POSICION solo se exige en los bloques que de
+							// verdad empiezan en keyframe. Cuando el GOP real dura mas que un
+							// bloque rtmd (ver poc_chunk_ratio, mas arriba), los bloques de en
+							// medio arrancan a mitad de GOP y es CORRECTO que su primer
+							// fotograma no tenga POC 0. Sin esta condicion se descartaba el
+							// bloque entero por "POC 16 != expected 0": medido sobre un clip
+							// real de 1770 fotogramas, se perdian 870 — exactamente los
+							// bloques impares, uno de cada dos.
 							int expected_poc = dominantHistogramValue(learned_poc_by_pos[i]);
 							if (expected_poc >= 0 && a.poc_lsb != expected_poc) {
 								suspicious = true;
@@ -2358,7 +2395,12 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		bool drop_gop_for_decoder = false;
 		if (hevc_validation_ctx && hevc_validation_frame && frames_in_gop > 0) {
 			decoder_validation_attempts++;
-			auto dec = validateHevcGopWithDecoder(hevc_validation_ctx, hevc_validation_frame, buffer.data(), video_start, frame_offsets, frame_sizes);
+			// Un bloque que arranca a mitad de GOP no puede decodificar sus primeros
+			// fotogramas por si solo: sus referencias estan en el bloque anterior. Se le
+			// concede holgura (acotada, y solo si NINGUN fotograma salio corrupto: un
+			// fotograma corrupto ya aborta la validacion antes de llegar a esta cuenta).
+			int shortfall = gop_starts_at_keyframe ? 1 : max(2, frames_in_gop / 4);
+			auto dec = validateHevcGopWithDecoder(hevc_validation_ctx, hevc_validation_frame, buffer.data(), video_start, frame_offsets, frame_sizes, shortfall);
 			if (dec.available && !dec.ok) {
 				if (decoder_validation_attempts >= 3 && decoder_validation_successes == 0) {
 					logg(W, "HEVC decoder validation rejected the first ", decoder_validation_attempts,
