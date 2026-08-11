@@ -629,7 +629,35 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     minutos que nadie espera, así que la comprobación acabaría desactivada — y una
     comprobación desactivada no comprueba nada.
 
-70. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
+70. **La alineación se aplica AL `ftyp` con más razón que al `mdat`, no con menos.** Se
+    razonó al revés: "el `ftyp` ya trae su propia validación y además es el comienzo del
+    fichero, así que no hace falta". Es justo al contrario — **porque** es el byte 0 de un
+    fichero, tiene que caer donde el sistema de archivos da sitio, o sea en un límite de
+    clúster. Lo destapó el clip c888 del rescate: `ftyp` perfecto, marca legible, y un
+    offset que no era múltiplo ni de 4. No reparaba con ninguna referencia, y la razón es
+    que el fichero no empezaba ahí.
+
+    Dato que lo confirma y que además descarta la explicación fácil: sus 48 primeros bytes
+    son **idénticos** a los del clip anterior (misma cámara, `mdat` de tamaño prealojado
+    fijo), pero de doce ventanas comparadas a lo largo de los dos ficheros, **once
+    difieren**. No es una copia: es una cabecera que aparece donde no empieza nada.
+
+71. **Cuando la huella no distingue, hay que PROBAR — y decirlo cuando no sirve.** Con los
+    `.MOV` sin AUD no hay peso por fotograma, y si además la marca es genérica (`qt  `,
+    que escriben Canon, Apple y cualquier editor) los candidatos empatan todos. Devolver
+    ese empate ordenado es fingir una decisión. La prueba que no se puede falsear es
+    intentar la reparación en seco y contar fotogramas: separó 3705 de 1 sin ambigüedad, y
+    encontró referencias mejores que las elegidas a mano (3705 frente a 323). Dos detalles
+    que importan: **escalar** si la primera tanda no saca nada (para un clip la buena era
+    la primera, para otro no aparecía hasta la sexta) y **admitir la derrota en voz alta**
+    cuando ninguna sirve, en vez de reparar con la menos mala.
+
+72. **No copies el ejecutable a `%TEMP%` para congelarlo.** Un `.exe` de 100 MB recién
+    creado ahí es carne de antivirus: desapareció entre que un script lo usó con éxito y
+    que arrancó el arnés, y los siete pacientes salieron con `exit: 1` y **0 segundos**.
+    El arnés hizo bien su trabajo — lo roto era el montaje. Va en `.harness-bin/`.
+
+73. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
     vez por paciente, así que entre paciente y paciente el `.exe` NO está bloqueado: un
     `build.ps1` cuela, se enlaza, y a partir de ahí los pacientes que quedan corren con
     otro binario. El informe sale entero y con buena pinta, y mezcla dos versiones. La

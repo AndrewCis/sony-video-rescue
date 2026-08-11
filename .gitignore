@@ -46,3 +46,4 @@ analisis-*.txt
 estado-videos.csv
 censo-datos.log
 clonar*.log
+.harness-bin/

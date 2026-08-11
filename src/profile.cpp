@@ -66,6 +66,36 @@ string codecFamily(const string& name) {
 	return name;
 }
 
+// Marcas de ftyp que NO identifican nada porque las usa medio mundo. 'qt  ' entra aqui,
+// y costo verlo: es QuickTime, y lo escriben Canon, Apple y cualquier cosa que pase por
+// un editor. Tratarla como distintiva hacia que 440 candidatos empataran a 15 puntos y la
+// eleccion automatica devolviera cinco cualesquiera con cara de haber decidido algo.
+bool isGenericBrand(const string& b) {
+	return b.empty() || b == "isom" || b == "mp42" || b == "mp41" || b == "iso2" ||
+	       b == "avc1" || b == "qt  " || b == "M4V " || b == "3gp4";
+}
+
+// Indice del censo escrito en el nombre por '-extract' ("..._c0876_...") o -1.
+//
+// Vale como senal de verdad: los ficheros contiguos EN EL DISCO son casi siempre de la
+// misma camara y la misma sesion, porque se grabaron seguidos. Es la pista que se uso a
+// mano para elegir la referencia de los dieciseis clips rotos del rescate real, y es
+// gratis — ya esta en el nombre.
+int censusIndexFromName(const string& path) {
+	const string name = myBasename(path);
+	size_t p = name.rfind("_c");
+	while (p != string::npos) {
+		if (p + 6 <= name.size()) {
+			bool digits = true;
+			for (int k = 2; k < 6; k++) if (!isdigit((unsigned char)name[p + k])) { digits = false; break; }
+			if (digits) { try { return stoi(name.substr(p + 2, 4)); } catch (...) { return -1; } }
+		}
+		if (p == 0) break;
+		p = name.rfind("_c", p - 1);
+	}
+	return -1;
+}
+
 bool isAudioCodec(const string& n) {
 	return n == "mp4a" || n == "twos" || n == "sowt" || n == "lpcm" || n == "in24" ||
 	       n == "in32" || n == "raw " || n == "ac-3" || n == "ec-3" || n == "alac" ||
@@ -429,8 +459,7 @@ int matchProfile(const vector<ProfileEntry>& lib, const MediaFingerprint& target
 	if (!target.maker.empty()) signals++;
 	// una marca de ftyp DISTINTIVA cuenta como senal; 'isom'/'mp42' los usa medio mundo
 	// y no distinguen nada
-	if (!target.brand.empty() && target.brand != "isom" && target.brand != "mp42" &&
-	    target.brand != "iso2" && target.brand != "avc1") signals++;
+	if (!target.brand.empty() && !isGenericBrand(target.brand)) signals++;
 	if (signals == 0) {
 		int only = -1, usable = 0;
 		for (size_t i = 0; i < lib.size(); i++) if (lib[i].usable) { only = (int)i; usable++; }
@@ -489,8 +518,7 @@ int matchProfile(const vector<ProfileEntry>& lib, const MediaFingerprint& target
 
 		// marca del ftyp: floja en general, decisiva cuando es propietaria ('XAVC')
 		if (!target.brand.empty() && !e.fp.brand.empty() && target.brand == e.fp.brand) {
-			bool distinctive = target.brand != "isom" && target.brand != "mp42" &&
-			                   target.brand != "iso2" && target.brand != "avc1";
+			bool distinctive = !isGenericBrand(target.brand);
 			score += distinctive ? 15 : 3;
 			det += distinctive ? ss("marca '", target.brand, "'+15 ") : "marca+3 ";
 		}
@@ -738,6 +766,38 @@ void printRepairCheck(const RepairCheck& c) {
 	}
 }
 
+// Intenta la reparacion EN SECO (sin escribir) con una referencia y devuelve cuantos
+// fotogramas de video salen. -1 si ni siquiera pudo intentarlo.
+//
+// Es la unica prueba que no se puede falsear: da igual lo que digan las marcas y las
+// huellas, si la referencia no vale no salen fotogramas. Es cara —lee el fichero roto
+// entero— asi que solo se usa cuando la huella no ha sabido decidir.
+static int trialRepairFrames(const string& ref, const string& broken) {
+	const bool old_dw = g_dont_write, old_sm = g_search_mdat, old_check = g_check_result;
+	int frames = -1;
+	try {
+		g_dont_write = true;
+		g_search_mdat = true;
+		g_check_result = false;   // sin autocomprobacion: no hay fichero que comprobar
+		Mp4 m;
+		g_mp4 = &m;
+		mute();
+		m.parseOk(ref);
+		m.repair(broken);
+		unmute();
+		frames = 0;
+		for (Track& t : m.tracks_)
+			if (t.handler_type_ == "vide") frames = max(frames, (int)t.getNumSamples());
+	} catch (...) {
+		unmute();
+	}
+	g_mp4 = nullptr;
+	g_dont_write = old_dw;
+	g_search_mdat = old_sm;
+	g_check_result = old_check;
+	return frames;
+}
+
 // --- Eleccion automatica de referencia ----------------------------------------------
 vector<RefCandidate> rankReferences(const string& dir, const string& broken, int max_measure) {
 	vector<RefCandidate> out;
@@ -756,8 +816,9 @@ vector<RefCandidate> rankReferences(const string& dir, const string& broken, int
 	}
 
 	// Paso 1: criba con 64 KB por fichero. Barato incluso con mil candidatos.
-	struct Cand { string path; string brand, maker; off_t bytes; };
+	struct Cand { string path; string brand, maker; off_t bytes; int idx = -1; };
 	vector<Cand> pass1;
+	const int broken_idx = censusIndexFromName(broken);
 	for (const auto& de : fs::directory_iterator(fs::u8path(dir), ec)) {
 		if (ec) break;
 		if (!de.is_regular_file()) continue;
@@ -771,6 +832,7 @@ vector<RefCandidate> rankReferences(const string& dir, const string& broken, int
 		c.bytes = (off_t)de.file_size();
 		if (c.bytes < 1024 * 1024) continue;         // un perfil util pesa MB, no KB
 		readHeaderSignals(p, &c.brand, &c.maker);    // una sola apertura por fichero
+		c.idx = censusIndexFromName(p);
 		// criba dura: fabricante distinto NO sirve de referencia
 		if (!t.maker.empty() && !c.maker.empty() && t.maker != c.maker) continue;
 		pass1.push_back(c);
@@ -781,8 +843,7 @@ vector<RefCandidate> rankReferences(const string& dir, const string& broken, int
 	// Se prefieren los que comparten marca de ftyp DISTINTIVA, y luego los mas grandes:
 	// una referencia corta ensena menos patrones (medido: 12 MB -> 391 frames,
 	// 48 MB -> 408, que es el resultado de la referencia completa de 108 MB).
-	const bool t_brand_distinctive = !t.brand.empty() && t.brand != "isom" &&
-		t.brand != "mp42" && t.brand != "iso2" && t.brand != "avc1";
+	const bool t_brand_distinctive = !t.brand.empty() && !isGenericBrand(t.brand);
 	// El orden decide QUE se mide, y medir cuesta. Primero los que coinciden en
 	// fabricante (un fichero sin firma sobrevive a la criba, pero no es una pista);
 	// luego los que comparten marca distintiva; a igualdad, los mas grandes, porque una
@@ -796,6 +857,13 @@ vector<RefCandidate> rankReferences(const string& dir, const string& broken, int
 		bool ba = t_brand_distinctive && a.brand == t.brand;
 		bool bb = t_brand_distinctive && b.brand == t.brand;
 		if (ba != bb) return ba;
+		// VECINDAD en el disco: cuando las senales del contenido no distinguen —y con los
+		// .MOV sin AUD no distinguen nada— esto es lo unico que queda, y es buena pista:
+		// los clips contiguos se grabaron seguidos, con la misma camara y el mismo modo.
+		if (broken_idx >= 0 && a.idx >= 0 && b.idx >= 0) {
+			int da = abs(a.idx - broken_idx), db = abs(b.idx - broken_idx);
+			if (da != db) return da < db;
+		}
 		return a.bytes > b.bytes;
 	});
 	if ((int)pass1.size() > max_measure) {
@@ -836,10 +904,21 @@ vector<RefCandidate> rankReferences(const string& dir, const string& broken, int
 				else if (ratio < 1.5) { score += 10; why += ss("modo rtmd x", ratio, " "); }
 			}
 		}
-		if (score <= 0) continue;
+		// Vecindad: pequena, porque es circunstancial (dos clips seguidos PUEDEN ser de
+		// camaras distintas), pero decisiva cuando no hay nada mas.
+		int cand_idx = censusIndexFromName(c.path);
+		if (broken_idx >= 0 && cand_idx >= 0) {
+			int d = abs(cand_idx - broken_idx);
+			if (d <= 3)       { score += 12; why += ss("vecino d=", d, " "); }
+			else if (d <= 12) { score += 5;  why += ss("cerca d=", d, " "); }
+		}
+		// Se conservan aunque no puntuen: con los .MOV sin AUD ninguna senal del
+		// contenido sirve, y devolver "no hay candidatos" seria peor que dejar que la
+		// prueba de reparacion decida. Un 0 aqui no dice "no vale", dice "no se sabe".
 		r.score = score;
 		r.why = why;
 		out.push_back(r);
+		if (score <= 0) continue;
 		// Con cinco candidatos comparables al mejor ya hay de sobra: se repara con el
 		// primero y quedan cuatro de repuesto si la autoverificacion protesta. Seguir
 		// midiendo es leer gigas para ordenar una cola que nadie va a usar.
@@ -860,5 +939,52 @@ vector<RefCandidate> rankReferences(const string& dir, const string& broken, int
 	sort(out.begin(), out.end(),
 	     [](const RefCandidate& a, const RefCandidate& b) { return a.score > b.score; });
 	if (out.size() > 8) out.resize(8);
+
+	// --- Paso 3: si la huella no ha sabido decidir, PROBAR ---------------------------
+	//
+	// Hay familias enteras donde la huella se queda muda: los .MOV sin AUD no dan peso
+	// por fotograma, y si ademas la marca del ftyp es generica ('qt  ') todos los
+	// candidatos empatan. Devolver ese empate como si fuera una eleccion es fingir. Lo
+	// que si funciona es intentar la reparacion en seco con cada uno y contar los
+	// fotogramas que salen: es exactamente lo que se hizo a mano en el rescate real, y
+	// separo 323 fotogramas (referencia buena) de 30 (referencia mala) sin ambiguedad.
+	//
+	// Cuesta leer el fichero roto una vez por candidato, asi que solo se hace cuando hace
+	// falta y con los cuatro primeros.
+	bool tied = out.size() > 1 && (out[0].score - out.back().score) < 1.0;
+	bool weak = out.empty() || out[0].score < 30;
+	if ((tied || weak) && out.size() > 1) {
+		logg(I, "la huella no distingue (", (weak ? "senales debiles" : "empate"),
+			"): se prueba la reparacion en seco\n");
+		// Se prueba de cuatro en cuatro y se ESCALA si ninguna saca fotogramas. Rendirse
+		// a los cuatro seria dejarse material: en el caso real, la referencia que funciono
+		// para un clip estaba en la posicion 1 y para otro no aparecio hasta la 6. Cada
+		// tanda cuesta leer el fichero roto, asi que tampoco se prueban las cuarenta.
+		const size_t LOTE = 4, MAX_PRUEBAS = 12;
+		size_t probados = 0;
+		bool alguno = false;
+		while (probados < out.size() && probados < MAX_PRUEBAS) {
+			size_t hasta = min(probados + LOTE, min(out.size(), MAX_PRUEBAS));
+			for (size_t i = probados; i < hasta; i++) {
+				int frames = trialRepairFrames(out[i].path, broken);
+				out[i].score += frames > 1 ? 100.0 + frames : 0.0;
+				out[i].why += ss("prueba ", (frames >= 0 ? to_string(frames) : string("fallo")), " fotogramas ");
+				logg(I, "  ", myBasename(out[i].path), " -> ",
+					(frames >= 0 ? ss(frames, " fotogramas") : string("no pudo")), "\n");
+				if (frames > 1) alguno = true;
+			}
+			probados = hasta;
+			if (alguno) break;
+			if (probados < min(out.size(), MAX_PRUEBAS))
+				logg(I, "  ninguna saco fotogramas; se amplia la busqueda\n");
+		}
+		sort(out.begin(), out.end(),
+		     [](const RefCandidate& a, const RefCandidate& b) { return a.score > b.score; });
+		if (out[0].score < 100) {
+			logg(W, "NINGUN candidato saco fotogramas. O el fichero no es video, o su camara "
+			        "no escribe marcadores de fotograma (los .MOV de Canon no) y este motor "
+			        "todavia no sabe trocearla.\n");
+		}
+	}
 	return out;
 }

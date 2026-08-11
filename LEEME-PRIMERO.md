@@ -90,10 +90,14 @@ untrunc-60.exe -selftest                       # autotest de los parsers (0 cras
 testbed\run-harness.ps1 -Exe <ruta a untrunc-60.exe>   # 7 pacientes, debe salir igual
 testbed\generic\check-censo.ps1                # censo contra la verdad conocida (fantasmas)
 ```
-⚠️ **Copia el .exe a otro sitio antes de lanzar el arnés y pásale esa copia.** El arnés
-tarda ~12 min y llama al ejecutable una vez por paciente; si recompilas mientras corre, el
-enlazado cuela en un hueco entre pacientes y el resultado mezcla dos binarios. Pasó, y el
-informe parecía perfecto.
+⚠️ **Copia el .exe a `.harness-bin\` antes de lanzar el arnés y pásale esa copia.** Dos
+razones, las dos pisadas de verdad el mismo día:
+- El arnés tarda ~12 min y llama al ejecutable una vez por paciente, así que entre
+  pacientes el `.exe` NO está bloqueado: si recompilas, el enlazado cuela y el informe
+  mezcla dos binarios sin avisar.
+- **No lo copies a `%TEMP%`**: un `.exe` de 100 MB recién creado ahí se lo puede llevar el
+  antivirus a mitad de corrida. Pasó — los siete pacientes salieron con `exit: 1` y 0
+  segundos. El arnés hizo bien su trabajo; el montaje era el roto.
 
 ---
 

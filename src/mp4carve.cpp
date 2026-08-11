@@ -229,8 +229,12 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// los reales caian en 64 KB o 1 MB. Eran fantasmas, y costaron horas de
 		// reparaciones imposibles antes de que la alineacion lo delatara.
 		//
-		// No se aplica a los 'ftyp': ese ya trae su propia validacion (marca legible,
-		// tamano de 12-1024 bytes) y ademas ES el comienzo del fichero.
+		// Se aplica TAMBIEN a los 'ftyp', y ahi el argumento es MAS fuerte, no menos: un
+		// 'ftyp' es el byte 0 de un fichero, y un fichero empieza donde el sistema le dio
+		// sitio, o sea en un limite de cluster. Al reves de lo que se penso al principio.
+		// Lo destapo el clip c888 del rescate: 'ftyp' valido, marca legible, y un offset
+		// que no era multiplo ni de 4. No reparaba con ninguna referencia porque el
+		// fichero no empezaba ahi.
 		//
 		// LIMITE HONESTO, y esta medido en el banco: la senal no es concluyente. Un
 		// fichero REAL que perdiera ftyp y moov deja su mdat en
@@ -245,7 +249,7 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// nada) y el aviso dice las dos posibilidades. La confirmacion es barata y la da
 		// la reparacion: un fantasma sale con CERO paquetes de video con cualquier
 		// referencia. Ese fue exactamente el sintoma en el caso real.
-		const bool unaligned_mdat = (b.type == "mdat" && (b.off % 512) != 0);
+		const bool unaligned_mdat = ((b.off % 512) != 0);
 		if (unaligned_mdat) rejected_unaligned++;
 		Mp4Candidate c;
 		c.off = b.off;
@@ -264,7 +268,9 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// 'mdat' plantado por azar reclamaba 8 MB y hacia desaparecer del censo el clip
 		// real siguiente. Un candidato del que se duda no puede decidir por los demas.
 		if (!unaligned_mdat) covered_until = claimed ? c.claim_from + 16 : c.end;
-		if (unaligned_mdat)        c.note = "SOSPECHOSO: 'mdat' sin alinear a sector; puede ser azar dentro de otros datos, o un fichero que perdio ftyp y moov";
+		if (unaligned_mdat)        c.note = c.rooted_at_mdat
+			? "SOSPECHOSO: 'mdat' sin alinear a sector; puede ser azar dentro de otros datos, o un fichero que perdio ftyp y moov"
+			: "SOSPECHOSO: 'ftyp' sin alinear a sector; un fichero real empieza en un limite de cluster, asi que este no empieza aqui";
 		else if (c.rooted_at_mdat) c.note = "sin cabecera: solo datos, necesita referencia";
 		else if (!c.has_moov)      c.note = "sin moov: necesita reconstruccion con referencia";
 		else if (c.gap_bytes > 0)  c.note = "cabecera danada, resincronizado en el mdat";

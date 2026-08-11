@@ -185,11 +185,23 @@ Se apaga con `-no-check`.
 
 El requisito más duro de la herramienta es tener una referencia sana de la misma cámara y
 el mismo modo. En un rescate la biblioteca recuperada **es** el almacén de referencias,
-pero tiene mil ficheros. Embudo de dos pasos:
+pero tiene mil ficheros. Embudo de tres pasos, del más barato al más caro:
 
-1. 64 KB por candidato → marca del `ftyp` + firma de fabricante. Criba masiva.
+1. 64 KB por candidato → marca del `ftyp` + firma de fabricante + **vecindad en el disco**
+   (la etiqueta `cNNNN` del nombre: los clips contiguos se grabaron seguidos). Criba masiva.
 2. **peso por fotograma** sobre los supervivientes. Es el que separa modos, y es criba
-   dura: más de 2,5× de diferencia se descarta.
+   dura: más de 2,5× de diferencia se descarta. Aquí muere el caso del proxy de baja
+   resolución.
+3. **Si la huella no sabe decidir, se prueba.** Hay familias enteras donde se queda muda:
+   los `.MOV` sin AUD no dan peso por fotograma y su marca (`qt  `) no distingue nada, así
+   que todos los candidatos empatan. Devolver ese empate como si fuera una elección sería
+   fingir. Se intenta la reparación **en seco** con cada candidato y se cuentan los
+   fotogramas — la única prueba que no se puede falsear. Escala de cuatro en cuatro si
+   ninguno saca nada, y si al final ninguno sirve **lo dice**.
+
+Medido sobre los cuatro clips que quedaban del rescate: el paso 3 encontró referencias
+mejores que las halladas a mano (3705 fotogramas frente a 323) y recuperó dos clips 4K que
+estaban a cero.
 
 ```
 untrunc -ref-auto    <dir_de_sanos> <roto>   # solo enseña la lista ordenada
