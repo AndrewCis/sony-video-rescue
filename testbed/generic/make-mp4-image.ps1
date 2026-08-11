@@ -102,11 +102,29 @@ try {
         $in = [IO.File]::OpenRead($c.path)
         try { $in.CopyTo($out, 1MB) } finally { $in.Close() }
 
-        $truth += [pscustomobject]@{ name = $c.name; off = $start; bytes = ($out.Position - $start) }
+        $truth += [pscustomobject]@{ name = $c.name; off = $start; bytes = ($out.Position - $start); phantom = $false }
         Write-Host ("  {0,-14} off={1,-12} {2,8:N1} MB" -f $c.name, $start, (($out.Position - $start) / 1MB))
 
         # relleno entre clips (datos ajenos: fotos, otros ficheros...)
-        $rnd.NextBytes($fill); $out.Write($fill, 0, $fill.Length)
+        $rnd.NextBytes($fill)
+
+        # FANTASMA: dentro del relleno se planta la palabra 'mdat' con un campo de tamano
+        # plausible, en un offset que NO esta alineado a sector. Es lo que pasa de verdad:
+        # 'mdat' son cuatro letras ASCII y salen por azar dentro de los datos de cualquier
+        # fichero. En el rescate real, 5 de los 16 "videos rotos" eran justo esto y
+        # costaron horas de reparaciones imposibles. El censo debe marcarlos SOSPECHOSOS.
+        $ph = 1000003                      # primo: no cae en multiplo de 512
+        if ($fill.Length -gt $ph + 16) {
+            $sz = 8 * 1MB
+            $fill[$ph]   = [byte](($sz -shr 24) -band 0xFF)
+            $fill[$ph+1] = [byte](($sz -shr 16) -band 0xFF)
+            $fill[$ph+2] = [byte](($sz -shr 8)  -band 0xFF)
+            $fill[$ph+3] = [byte]($sz -band 0xFF)
+            $fill[$ph+4] = 0x6d; $fill[$ph+5] = 0x64; $fill[$ph+6] = 0x61; $fill[$ph+7] = 0x74
+            $truth += [pscustomobject]@{ name = ("fantasma_" + $c.name); off = ($out.Position + $ph); bytes = 0; phantom = $true }
+            Write-Host ("  {0,-14} off={1,-12} (mdat por azar, sin alinear)" -f "FANTASMA", ($out.Position + $ph))
+        }
+        $out.Write($fill, 0, $fill.Length)
     }
 } finally { $out.Close() }
 

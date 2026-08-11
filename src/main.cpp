@@ -88,6 +88,8 @@ void usage() {
 	     << "  -map-origin <bytes> where the image starts on the disk (default: the map's lowest offset)\n"
 	     << "  -carve-only <i,j>   only these census indices\n"
 	     << "  -dry-run            show the names it would write, touch nothing\n"
+	     << "-verify <image> -dst <dir> [-dst-more <d2,d3>] - check an extracted library against the census\n"
+	     << "                   BY SIZE, not by presence: a failed write leaves a half file with the right name (v0.3c)\n"
 	     << "-refs <f1,f2,..> - with '-rsv-carve': extra reference clips; each clip is matched to the reference of its recording mode\n"
 	     << "-m <offset> - match/analyze file offset\n"
 	     << "untrunc <ok.mp4> <ok.mp4> - report wrong values\n"
@@ -103,6 +105,9 @@ void usage() {
 	     << "-profile-match <dir> <broken> - show which profile of the library fits the broken file, and why\n"
 	     << "-profile-repair <dir> <broken> - pick the best profile automatically and repair with it\n"
 	     << "-fingerprint <file> - what can be told about a file (works without a moov: sniffs the data)\n"
+	     << "-no-check - skip the post-repair self check (frames recovered vs frames present, and a decode sample)\n"
+	     << "-ref-auto <dir_of_healthy> <broken> - rank the healthy files as candidate references (v0.3c)\n"
+	     << "-repair-auto <dir_of_healthy> <broken> - as '-ref-auto' but repairs with the winner and self-checks\n"
 	     << "-u <mdat-file> <moov-file> - unite fragments\n"
 	     << "\n"
 	     << "logging options:\n"
@@ -152,6 +157,8 @@ int main(int argc, char *argv[]) {
 	bool mp4_scan = false;
 	bool mp4_carve = false;
 	bool do_extract = false;
+	bool do_verify = false;
+	bool ref_auto = false, repair_auto = false;
 	bool shorten = false;
 	bool force_shorten = false;
 	bool profile_save = false;
@@ -246,11 +253,15 @@ int main(int argc, char *argv[]) {
 			else if (a == "mp4-scan") mp4_scan = true;
 			else if (a == "mp4-carve") mp4_carve = true;
 			else if (a == "extract") do_extract = true;
+			else if (a == "verify") do_verify = true;
+			else if (a == "ref-auto") ref_auto = true;
+			else if (a == "repair-auto") repair_auto = true;
 			else if (a == "dst-more") arg_dst_more = kExpectArg;
 			else if (a == "reserve") arg_reserve = kExpectArg;
 			else if (a == "damage-map") arg_damage_map = kExpectArg;
 			else if (a == "map-origin") arg_map_origin = kExpectArg;
 			else if (a == "dry-run") dry_run = true;
+			else if (a == "no-check") g_check_result = false;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
 			else if (a == "range") arg_range = kExpectArg;
 			else if (a == "dst") arg_dst = kExpectArg;
@@ -301,18 +312,71 @@ int main(int argc, char *argv[]) {
 		if (ts_demux) {rsvTsDemux(ok); return 0;}
 		if (ts_scan) {tsScanImage(ok); return 0;}
 		if (mp4_scan) {mp4ScanImage(ok); return 0;}
+		// Los destinos se leen igual para '-extract' y para '-verify'.
+		auto destinos = [&]() {
+			vector<string> d;
+			if (g_dst_path.size()) d.push_back(g_dst_path);
+			for (size_t p = 0; p < dst_more.size(); ) {
+				size_t q = dst_more.find(',', p);
+				if (q == string::npos) q = dst_more.size();
+				string one = dst_more.substr(p, q - p);
+				if (one.size()) d.push_back(one);
+				p = q + 1;
+			}
+			return d;
+		};
+		if (do_verify) return verifyLibrary(ok, destinos());
+		if (ref_auto || repair_auto) {
+			chkC();   // <directorio_de_sanos> <fichero_roto>
+			auto cands = rankReferences(ok, corrupt);
+			if (cands.empty()) {
+				logg(E, "no se encontro ninguna referencia compatible en ", ok, "\n");
+				return 1;
+			}
+			cout << '\n';
+			logg(I, "referencias ordenadas:\n");
+			for (size_t i = 0; i < cands.size(); i++)
+				logg(I, "  ", (i ? "  " : "->"), " ", (int)cands[i].score, " pts  ",
+					myBasename(cands[i].path), "   ", cands[i].why, "\n");
+			if (ref_auto) return 0;
+
+			// Se repara con la primera. Si la autoverificacion protesta, la segunda ya
+			// esta impresa arriba: el usuario no tiene que volver a buscar.
+			cout << '\n';
+			logg(I, "reparando con: ", myBasename(cands[0].path), "\n");
+			if (cands.size() > 1)
+				logg(I, "si el resultado no convence, la siguiente candidata es: ",
+					myBasename(cands[1].path), "\n");
+			ok = cands[0].path;
+
+			MediaFingerprint t = probeFingerprint(corrupt);
+			if (t.container == "mpeg-ts") {
+				logg(I, "camino: MPEG-TS\n");
+				ts_repair = true;             // sigue por el despacho de abajo
+			} else if (t.container == "sony-rsv" || t.brand == "XAVC") {
+				// Un fichero sin indice es un BLOB, no un fichero. Por '-rsv-ben' daba 111
+				// fotogramas de 1770 y por carving 1740 (BITACORA trampa 57), asi que se
+				// entra por el MISMO despacho de '-rsv-carve' en vez de duplicarlo aqui:
+				// duplicarlo significaria perderse el agrupado de continuaciones y el
+				// emparejado por modo, que es justo lo que hace bien ese camino.
+				logg(I, "camino: Sony XAVC por carving (el fichero perdio el indice)\n");
+				rsv_carve = true;
+			} else {
+				logg(I, "camino: ISO-BMFF generico\n");
+				g_search_mdat = true;
+				Mp4 mp4a;
+				g_mp4 = &mp4a;
+				mp4a.parseOk(ok);
+				mp4a.repair(corrupt);
+				return 0;
+			}
+			// para MPEG-TS y Sony se cae en su despacho de mas abajo con 'ok' ya cambiado
+		}
 		if (do_extract) {
 			// v0.3 pieza D: el censo ya existe (o se hace con '-mp4-scan'); esto lo
 			// convierte en ficheros con nombre real.
 			ExtractOpts o;
-			if (g_dst_path.size()) o.dests.push_back(g_dst_path);
-			for (size_t p = 0; p < dst_more.size(); ) {
-				size_t q = dst_more.find(',', p);
-				if (q == string::npos) q = dst_more.size();
-				string d = dst_more.substr(p, q - p);
-				if (d.size()) o.dests.push_back(d);
-				p = q + 1;
-			}
+			o.dests = destinos();
 			o.reserve_bytes = reserve_gb * (1LL << 30);
 			o.damage_map = damage_map;
 			o.map_origin = map_origin;

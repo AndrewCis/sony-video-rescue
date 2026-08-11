@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "mp4.h"
+#include "profile.h"
 #include "atom.h"
 #include "track.h"
 
@@ -1180,6 +1181,12 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 
 	for (auto& track : tracks_) track.fixTimes();
 	saveVideo(out_name);
+	// El programa se comprueba a si mismo. El fichero roto solo vale como referencia de
+	// "cuantos habia" si se demuxeo entero; en carving es un trozo de una imagen.
+	if (g_check_result) {
+		const bool whole_file = (range_start == 0 && range_end <= 0);
+		printRepairCheck(verifyRepairOutput(out_name, whole_file ? filename : string()));
+	}
 
 	// El ES temporal ya cumplio (saveVideo lo leyo entero para escribir el mdat de la
 	// salida). Para poder borrarlo en Windows basta con cerrar el FileRead que lo tiene

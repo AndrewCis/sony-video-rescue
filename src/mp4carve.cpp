@@ -5,6 +5,7 @@
 
 #include "file.h"
 #include "mp4.h"
+#include "profile.h"
 #include "rsv.h"
 #include "track.h"
 
@@ -231,11 +232,19 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// No se aplica a los 'ftyp': ese ya trae su propia validacion (marca legible,
 		// tamano de 12-1024 bytes) y ademas ES el comienzo del fichero.
 		//
-		// Y NO se descarta, se MARCA. La regla no es universal: un fichero suelto que
-		// hubiera perdido tambien el 'ftyp' tendria su mdat en un offset cualquiera y
-		// seria legitimo. Tirarlo seria destruir evidencia por una heuristica; marcarlo
-		// evita que nadie pierda horas reparando algo que no existe, que es todo lo que
-		// hacia falta.
+		// LIMITE HONESTO, y esta medido en el banco: la senal no es concluyente. Un
+		// fichero REAL que perdiera ftyp y moov deja su mdat en
+		// comienzo_de_cluster + tamano_del_indice, que casi nunca cae en multiplo de 512.
+		// Asi que "sin alinear" incluye tanto a los fantasmas como a esos.
+		//
+		// Se probo una segunda senal —"¿hay marcadores de fotograma ahi dentro?"— y NO
+		// FUNCIONA: un 'mdat' aparecido por azar vive DENTRO de otro video, asi que a su
+		// alrededor siempre hay fotogramas. Queda descartada.
+		//
+		// Por eso esto MARCA y no descarta, no avanza la cobertura (no puede ocultar
+		// nada) y el aviso dice las dos posibilidades. La confirmacion es barata y la da
+		// la reparacion: un fantasma sale con CERO paquetes de video con cualquier
+		// referencia. Ese fue exactamente el sintoma en el caso real.
 		const bool unaligned_mdat = (b.type == "mdat" && (b.off % 512) != 0);
 		if (unaligned_mdat) rejected_unaligned++;
 		Mp4Candidate c;
@@ -249,8 +258,13 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// imagen entera, un solo mdat con tamano obsoleto haria desaparecer del censo
 		// todos los ficheros posteriores (hallazgo confirmado de la auditoria).
 		const bool claimed = (c.truncated || c.open_ended) && c.claim_from >= 0;
-		covered_until = claimed ? c.claim_from + 16 : c.end;
-		if (unaligned_mdat)        c.note = "SOSPECHOSO: 'mdat' sin alinear a sector, probablemente azar y no un fichero";
+		// Un SOSPECHOSO no tapa nada. Marcarlo en vez de descartarlo conserva la
+		// evidencia, pero si ademas avanzara la cobertura ocultaria los ficheros que
+		// vienen detras — y eso es peor que el problema original. Medido en el banco: un
+		// 'mdat' plantado por azar reclamaba 8 MB y hacia desaparecer del censo el clip
+		// real siguiente. Un candidato del que se duda no puede decidir por los demas.
+		if (!unaligned_mdat) covered_until = claimed ? c.claim_from + 16 : c.end;
+		if (unaligned_mdat)        c.note = "SOSPECHOSO: 'mdat' sin alinear a sector; puede ser azar dentro de otros datos, o un fichero que perdio ftyp y moov";
 		else if (c.rooted_at_mdat) c.note = "sin cabecera: solo datos, necesita referencia";
 		else if (!c.has_moov)      c.note = "sin moov: necesita reconstruccion con referencia";
 		else if (c.gap_bytes > 0)  c.note = "cabecera danada, resincronizado en el mdat";
@@ -273,10 +287,13 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 
 	logg(I, "found ", clips.size(), " generic MP4 candidate(s) (", ftyps.size(),
 		" 'ftyp' + ", beacons.size() - ftyps.size(), " mdat/moov beacons)\n");
-	if (rejected_unaligned)
-		logg(W, rejected_unaligned, " candidato(s) marcados SOSPECHOSOS: su 'mdat' no esta "
-			"alineado a sector (512 B), asi que casi seguro es la palabra 'mdat' aparecida por "
-			"azar dentro de otros datos y no un fichero. No pierdas tiempo reparandolos.\n");
+	if (rejected_unaligned) {
+		logg(W, rejected_unaligned, " candidato(s) marcados SOSPECHOSOS: su 'mdat' no cae en un "
+			"multiplo de 512 (un sector), asi que o es la palabra 'mdat' aparecida por azar dentro "
+			"de otros datos, o un fichero que perdio ftyp Y moov.\n");
+		logg(I, "  como salir de dudas, barato: reparalos con '-repair-auto'. Si es un fantasma "
+		        "saldra con CERO paquetes de video con cualquier referencia.\n");
+	}
 	for (size_t i = 0; i < clips.size(); i++) {
 		const auto& c = clips[i];
 		logg(I, "  [", i, "] off=", c.off, " size=", (c.end - c.off) / (1024 * 1024), " MB brand='",
@@ -386,6 +403,12 @@ void Mp4::writeProfileJson(const string& path, const string& source, off_t profi
 	off_t gop_bytes = 0;
 	try { gop_bytes = measureFileGopBytes(source); } catch (...) {}
 	out << "  \"gop_bytes\": " << gop_bytes << ",\n";
+	// Firma del MODO general y firma de fabricante: son las dos senales que sobreviven en
+	// un fichero sin indice, asi que son justo las que el emparejador necesita. Ver
+	// BITACORA trampa 62: sin 'bytes_per_frame' se elige el proxy de baja resolucion de
+	// la misma camara y el resultado abre... en gris.
+	out << "  \"bytes_per_frame\": " << measureBytesPerFrame(source) << ",\n";
+	out << "  \"maker\": \"" << jsonEscape(sniffMaker(source)) << "\",\n";
 	out << "  \"ftyp\": \"" << ftyp_ << "\",\n";
 	out << "  \"tracks\": [\n";
 	for (size_t i = 0; i < tracks_.size(); i++) {

@@ -439,6 +439,35 @@ grabado el 2022-03-30 22:06:38, **decodifica sin un solo error**.
 6. **El recorte progresivo de la imagen** dentro de D, si alguna vez hace falta de verdad
    (ver Pieza D: se descartó a favor del reparto entre discos, que es reversible).
 
+---
+
+## 9. v0.3c — lo que el rescate real enseñó, ya dentro del programa (2026-08-10)
+
+Un patrón lo explica todo: **cada cosa que salió mal tenía la información en el log y nadie
+la usaba.** El GOP lo decía. El `corrupt=0` lo decía. Los errores del decodificador lo
+decían. El usuario tuvo que abrir VLC y decir "sale gris". Por eso esta tanda no añade
+capacidades de rescate: añade que el programa **se comprueba a sí mismo**.
+
+| lo que fallo en el rescate | lo que ahora hace el programa |
+|---|---|
+| un clip salio al 6 % y el numero paso desapercibido una hora | tras cada reparacion compara **fotogramas que habia** (tamaño ÷ peso por fotograma) con los que salieron, y avisa |
+| un clip abrio y era una pantalla gris | decodifica una **muestra de 400 fotogramas** y canta los errores |
+| elegir la referencia a mano entre 1015 videos, y aun asi mal | `-ref-auto` / `-repair-auto`: criba por fabricante y **peso por fotograma**. 2 s sobre 559 videos |
+| 3 de 1015 ficheros truncados contados como buenos | `-verify`: compara **por tamaño** contra el censo, no por presencia |
+| 5 "videos rotos" que no eran ficheros | el censo los marca SOSPECHOSOS y `-extract` los aparta en `sospechosos/` |
+
+**La firma que faltaba.** `gop_bytes` (espaciado de balizas rtmd) solo existe para Sony.
+Su equivalente general es **KB por fotograma** = bytes ÷ marcadores de unidad de acceso, y
+tiene la propiedad que lo hace valioso: **se mide en los dos lados sin `moov`**. En un
+fichero sin índice no hay resolución, ni fps, ni códec declarado — pero esto sí. Es lo que
+separa la versión buena de una toma de su proxy de baja resolución, que van juntos en
+cualquier biblioteca de GoPro o DJI, con la misma marca, el mismo firmware y la misma hora.
+
+**Lo que este bloque NO resuelve, y hay que decirlo:** la segmentación de fotogramas sin
+AUD (los `.MOV` de Canon). Es un buscador nuevo, no un ajuste. Sigue siendo el hueco más
+grande del camino genérico, y ahora al menos el programa lo detecta y lo dice en vez de
+devolver un fichero vacío en silencio.
+
 **Y una decisión de alcance que hay que tomar conscientemente:** esto convierte el
 proyecto de "reparador de archivos de vídeo" en "herramienta de rescate de medios". Es un
 crecimiento coherente —un reparador que no sabe leer el medio dañado tiene un hueco justo

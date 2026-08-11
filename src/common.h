@@ -37,7 +37,11 @@ extern bool g_interactive, g_muted, g_ignore_unknown, g_stretch_video,
     g_skip_nal_filler_data,
     g_off_as_hex,
     g_fast_assert,
-    g_ignore_out_of_bound_chunks, g_skip_existing, g_no_ctts, g_is_gui;
+    g_ignore_out_of_bound_chunks, g_skip_existing, g_no_ctts, g_is_gui,
+    // Comprobar el resultado tras reparar (¿salio todo? ¿se ve?). Encendido por defecto:
+    // cuesta segundos y es lo que separa "el programa dice que fue bien" de "el usuario
+    // descubre en VLC que salio gris".
+    g_check_result;
 extern int64_t g_range_start, g_range_end;
 extern std::string g_dst_path;
 

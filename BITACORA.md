@@ -594,6 +594,47 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     cortar. La coincidencia era inevitable. Una comprobación solo vale si su resultado
     podía haber salido distinto.
 
+65. **Un candidato del que se duda no puede decidir por los demás.** Al marcar los
+    sospechosos en vez de descartarlos, seguían avanzando `covered_until` — así que un
+    `mdat` plantado por azar que reclamaba 8 MB **hacía desaparecer del censo el clip real
+    siguiente**. Lo cazó el banco sintético a los cinco minutos de escribir la regla.
+    Marcar en vez de descartar solo es más seguro si además el marcado no tapa nada.
+
+66. **La alineación a sector NO distingue un fantasma de un fichero descabezado, y el
+    banco lo demostró.** Un fichero real que pierde `ftyp` Y `moov` deja su `mdat` en
+    `comienzo_de_cluster + tamaño_del_índice`, que casi nunca es múltiplo de 512. Se probó
+    una segunda señal —"¿hay marcadores de fotograma ahí dentro?"— y **no funciona**: un
+    `mdat` aparecido por azar vive DENTRO de otro vídeo, así que a su alrededor siempre hay
+    fotogramas. La conclusión honesta: la señal avisa, no sentencia. Lo que sí sale de
+    dudas en segundos es intentar la reparación — un fantasma da **cero** paquetes de vídeo
+    con cualquier referencia. El banco lo deja escrito como LÍMITE, no como fallo.
+
+### La tanda de autoverificación (v0.3c, 2026-08-10)
+
+67. **`FileRead` lee 15 MB al construirse, y otros 15 en cada posicionamiento**
+    (`file.cpp:58`). Usarlo para leer la cabecera de 559 candidatos son **8,4 GB** en vez
+    de 35 MB. La elección automática de referencia tardaba **307 segundos**; con un `FILE*`
+    crudo que lee exactamente lo que se pide, **2 segundos**. Mismo resultado. Antes de
+    optimizar por corazonadas conviene mirar qué lee de verdad la capa de abajo: se
+    perdieron tres intentos afinando el número de candidatos y el tamaño de ventana, que
+    no eran el problema.
+
+68. **Un umbral de parada fijo no dispara cuando el dato viene degradado.** La búsqueda de
+    referencia paraba "con 5 candidatos de 55 puntos o más"; en el caso real los buenos
+    sacaban 47, porque el fichero roto estaba dañado y su peso por fotograma salía
+    inflado. No paraba nunca. Umbral **relativo al mejor visto** (85 %), no absoluto.
+
+69. **Decodificar para comprobar no exige decodificarlo todo.** Una muestra de 400
+    fotogramas distingue "sale gris" de "sale bien" en dos segundos; el fichero entero son
+    minutos que nadie espera, así que la comprobación acabaría desactivada — y una
+    comprobación desactivada no comprueba nada.
+
+70. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
+    vez por paciente, así que entre paciente y paciente el `.exe` NO está bloqueado: un
+    `build.ps1` cuela, se enlaza, y a partir de ahí los pacientes que quedan corren con
+    otro binario. El informe sale entero y con buena pinta, y mezcla dos versiones. La
+    costumbre correcta: **copiar el `.exe` a otro sitio y pasarle esa copia al arnés**.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)

@@ -36,6 +36,10 @@ en vez de ruido) que fingir magia.
   - **v0.3b en curso**: rescate del MEDIO dañado. Clonador (`clonar.ps1`) y
     **extractor con nombres reales** (`-extract`) hechos y verificados sobre un disco
     real; faltan el plan por valor y el clonador en C++.
+  - **v0.3c**: el programa **se comprueba a sí mismo**. Autoverificación tras cada
+    reparación, `-verify` de la biblioteca, `-ref-auto`/`-repair-auto` para elegir la
+    referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
+    fallos reales del rescate: ver BITACORA §3 trampas 57-69.
 - **GUI**: los cuatro modos, detección automática de formato y biblioteca de
   perfiles. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
 - **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs).
@@ -84,7 +88,12 @@ gui\build.ps1 -Deploy    # compila y deja todo montado en dist\
 ```
 untrunc-60.exe -selftest                       # autotest de los parsers (0 crashes)
 testbed\run-harness.ps1 -Exe <ruta a untrunc-60.exe>   # 7 pacientes, debe salir igual
+testbed\generic\check-censo.ps1                # censo contra la verdad conocida (fantasmas)
 ```
+⚠️ **Copia el .exe a otro sitio antes de lanzar el arnés y pásale esa copia.** El arnés
+tarda ~12 min y llama al ejecutable una vez por paciente; si recompilas mientras corre, el
+enlazado cuela en un hueco entre pacientes y el resultado mezcla dos binarios. Pasó, y el
+informe parecía perfecto.
 
 ---
 
@@ -118,10 +127,22 @@ untrunc    -fingerprint <fichero>                   # qué se puede saber de un 
 untrunc -extract -dst <dir> [-dst-more <d2,d3>] <imagen>
       # nombres con fecha/cámara/resolución y el daño medido; '-dry-run' solo enseña.
       # OJO: consume el censo de -mp4-scan (<imagen>.mp4map.json), no el .clipmap.json.
+untrunc -verify  -dst <dir> [-dst-more <d2,d3>] <imagen>
+      # ¿está todo? Compara POR TAMAÑO contra el censo, no por presencia.
+
+# Elegir la referencia sin ayuda (v0.3c)
+untrunc -ref-auto    <dir_de_sanos> <dañado>        # lista ordenada de referencias
+untrunc -repair-auto <dir_de_sanos> <dañado>        # repara con la mejor y se autocomprueba
 ```
 `ref.mp4` = un clip SANO de la misma cámara y **mismo modo de grabación** (esto
-último importa para el audio — ver BITACORA.md §6). Si no tienes ninguno, usa la
-biblioteca de perfiles (`-profile-repair`).
+último importa para el audio — ver BITACORA.md §6). Si no tienes ninguno, usa
+`-repair-auto` apuntando a tu biblioteca recuperada, o la biblioteca de perfiles
+(`-profile-repair`).
+
+**Desde v0.3c toda reparación se autocomprueba** y lo dice en una línea: cuántos
+fotogramas había y cuántos salieron, más una muestra decodificada para cazar el caso peor —
+un fichero que abre y se ve **gris** (referencia de la misma cámara pero otra resolución).
+Se apaga con `-no-check`.
 
 ---
 

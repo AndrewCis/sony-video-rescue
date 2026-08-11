@@ -57,7 +57,8 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 | **v0.2 — ISO-BMFF genérico** | Paridad H.264, perfiles de cámara, multi-marca | ✅ ~95% (tolerancia genérica, huecos de línea de tiempo, validación por decodificador, carving genérico y perfiles de cámara — todo verificado en banco; queda validar H.264 con un XAVC S real) |
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
 | **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
-| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia— y exponer `-extract` en la GUI) |
+| **v0.3c — El programa se comprueba solo** | Autoverificación tras reparar, `-verify`, elección automática de referencia, firma de MODO | ✅ **Completa** (cada pieza nace de un fallo real del rescate; arnés byte-idéntico + banco de censo propio) |
+| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia— y exponer `-extract`/`-repair-auto` en la GUI) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
 caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona
@@ -152,6 +153,61 @@ untrunc -extract -dst P:\videos -dst-more C:\videos \
 - Emite `<imagen>.extract.csv` con todo lo anterior por clip (esto es, de hecho, el
   **informe de daño** de la pieza B).
 - `-dry-run` enseña los nombres sin escribir un solo byte.
+
+### Autoverificación: el programa se comprueba a sí mismo (v0.3c)
+
+Nace de un patrón: **todo lo que salió mal en el rescate real tenía la información en el
+log y nadie la usaba.** Un clip se recuperó al 6 % y el número pasó desapercibido una hora;
+otro salió con el decodificador quejándose en cada fotograma y hizo falta abrirlo en VLC
+para descubrir que era una pantalla gris.
+
+Ahora, después de **cada** reparación (los tres caminos: Sony, MPEG-TS y genérico):
+
+```
+comprobacion: 459 fotogramas de ~454 que habia; decodificados 400+ (muestra), errores 0
+el resultado abre y decodifica limpio
+```
+
+y cuando algo no cuadra, lo dice y propone qué hacer:
+
+```
+comprobacion: 111 fotogramas de ~1865 que habia; decodificados 111, errores 0
+AVISO: solo se recuperaron 111 de ~1865 fotogramas que habia
+  que probar: otra referencia (mira '-fingerprint' de las dos: el peso por fotograma debe
+  parecerse), o '-rsv-carve' si el fichero perdio el indice
+```
+
+Dos preguntas independientes: **¿salió todo?** (tamaño ÷ peso por fotograma del roto, frente
+a lo que declara el resultado) y **¿se ve?** (se decodifica una muestra de 400 fotogramas).
+Se apaga con `-no-check`.
+
+### Elegir la referencia sin ayuda — `-ref-auto` / `-repair-auto`
+
+El requisito más duro de la herramienta es tener una referencia sana de la misma cámara y
+el mismo modo. En un rescate la biblioteca recuperada **es** el almacén de referencias,
+pero tiene mil ficheros. Embudo de dos pasos:
+
+1. 64 KB por candidato → marca del `ftyp` + firma de fabricante. Criba masiva.
+2. **peso por fotograma** sobre los supervivientes. Es el que separa modos, y es criba
+   dura: más de 2,5× de diferencia se descarta.
+
+```
+untrunc -ref-auto    <dir_de_sanos> <roto>   # solo enseña la lista ordenada
+untrunc -repair-auto <dir_de_sanos> <roto>   # repara con la primera y se autocomprueba
+```
+
+Medido sobre 559 vídeos reales: **2 segundos**, y elige las ocho referencias correctas
+descartando las de la misma cámara y firmware pero otra resolución (el caso del gris).
+
+### `-verify`: comprobar una biblioteca extraída
+
+```
+untrunc -verify -dst <dir> [-dst-more <d2,d3>] <imagen>
+```
+
+Compara **por tamaño** cada fichero con el censo. No por presencia: un fallo de escritura
+deja el fichero a medias con su nombre correcto, y contar ficheros decía "1015 de 1015"
+cuando eran 1012 buenos y 3 truncados.
 
 Flags auxiliares: `-rsv-nofill` (desactiva la preservación de línea de tiempo,
 para comparaciones A/B), `-vv` (log detallado), `-dst <dir>` (carpeta de salida),

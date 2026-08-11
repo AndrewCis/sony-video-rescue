@@ -1,5 +1,6 @@
 #include "rsv.h"
 #include "mp4.h"
+#include "profile.h"
 #include "common.h"
 #include "avc1/nal.h"
 #include "avc1/nal-slice.h"
@@ -2763,6 +2764,13 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 	// empty MP4 (all tracks pruned) only confuses players and users.
 	if (total_video_frames > 0 || total_audio_chunks > 0) {
 		saveVideo(filename_fixed);
+		// El programa se comprueba a si mismo. Solo se le pasa el fichero roto para
+		// estimar "cuantos habia" cuando se reparo ENTERO: en modo carving el rango es un
+		// trozo de una imagen y el tamano total no dice nada de este clip.
+		if (g_check_result) {
+			const bool whole_file = (range_start == 0 && range_end <= 0);
+			printRepairCheck(verifyRepairOutput(filename_fixed, whole_file ? filename : string()));
+		}
 	} else {
 		logg(W, "NOTHING RECOVERABLE in the input (0 video frames, 0 audio chunks); no output file written, damage report only\n");
 	}

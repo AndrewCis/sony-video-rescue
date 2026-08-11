@@ -32,4 +32,14 @@ struct ExtractOpts {
 // Devuelve 0 si termino, 1 si se quedo sin espacio antes de acabar.
 int extractLibrary(const std::string& image, const ExtractOpts& opts);
 
+// Comprueba una biblioteca ya extraida contra el censo, POR TAMANO.
+//
+// Por que por tamano y no por presencia: un fallo de escritura deja el fichero a medias,
+// con su nombre correcto y su etiqueta 'cNNNN' correcta. Contando ficheros salian
+// "1015 de 1015" cuando eran 1012 buenos, uno a un tercio y dos de 0 bytes. La unica
+// comprobacion que no miente es comparar cada tamano con el que dice el censo.
+//
+// Devuelve 0 si todo cuadra, 1 si falta o esta truncado algo.
+int verifyLibrary(const std::string& image, const std::vector<std::string>& dirs);
+
 #endif // EXTRACT_H

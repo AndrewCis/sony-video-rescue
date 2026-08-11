@@ -1,6 +1,7 @@
 #include "profile.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +9,7 @@
 
 #include "file.h"
 #include "mp4.h"
+#include "mp4meta.h"
 #include "rsv.h"
 #include "rsv_ts.h"
 #include "track.h"
@@ -70,7 +72,127 @@ bool isAudioCodec(const string& n) {
 	       n == "samr" || n == "aac";
 }
 
+// Cuenta marcadores de unidad de acceso (AUD) en un bloque. Se aceptan los cuatro
+// sabores vistos de verdad: AVCC (longitud delante) y Annex-B (start code), para H.264 y
+// para HEVC. Un AUD marca el principio de un fotograma, asi que contarlos da fotogramas
+// sin necesidad de entender el flujo ni de tener indice.
+size_t countAudMarkers(const uchar* p, size_t len) {
+	size_t n = 0;
+	for (size_t i = 0; i + 5 <= len; i++) {
+		if (p[i] || p[i + 1] || p[i + 2]) continue;      // los tres primeros son cero
+		const uchar a = p[i + 3], b = p[i + 4];
+		if (a == 0x02 && b == 0x09) n++;                 // H.264 AVCC: longitud 2, NAL tipo 9
+		else if (a == 0x01 && b == 0x09) n++;            // H.264 Annex-B
+		else if (a == 0x03 && b == 0x46) n++;            // HEVC AVCC: longitud 3, NAL tipo 35
+		else if (a == 0x01 && b == 0x46) n++;            // HEVC Annex-B
+	}
+	return n;
+}
+
 }  // namespace
+
+off_t measureBytesPerFrameRange(const string& filename, off_t beg, off_t end) {
+	const size_t WINDOW = 4 * 1024 * 1024;
+	const size_t MIN_MARKERS = 12;
+	if (end - beg < 1024 * 1024) return 0;
+	FILE* f = my_open(filename.c_str(), "rb");
+	if (!f) return 0;
+	vector<uchar> buf(WINDOW);
+	off_t result = 0;
+	const double puntos[] = {0.25, 0.5, 0.75};
+	for (double frac : puntos) {
+		off_t start = beg + (off_t)((end - beg) * frac);
+		if (end - start < 1024 * 1024) continue;
+		if (fseeko(f, start, SEEK_SET) != 0) break;
+		size_t cap = to_size_t(min<off_t>((off_t)WINDOW, end - start));
+		size_t got = fread(buf.data(), 1, cap, f);
+		if (got < 1024 * 1024) continue;
+		size_t n = countAudMarkers(buf.data(), got);
+		if (n >= MIN_MARKERS) { result = (off_t)(got / n); break; }
+	}
+	fclose(f);
+	return result;
+}
+
+off_t measureBytesPerFrame(const string& filename) {
+	// 4 MB por ventana, no 16: incluso el video mas pesado visto en el caso real (256 KB
+	// por fotograma, 4K de reflex) deja 16 marcadores ahi. Con 16 MB, una eleccion
+	// automatica de referencia sobre 120 candidatos tardaba 5 minutos leyendo 5,8 GB.
+	const size_t WINDOW = 4 * 1024 * 1024;
+	const size_t MIN_MARKERS = 12;   // menos que esto es ruido, no una medida
+
+	// FILE* crudo y no FileRead, por lo mismo que readHeaderSignals: FileRead lee 15 MB
+	// al construirse y otros 15 en cada posicionamiento, asi que una ventana de 4 MB
+	// costaba 30. Aqui se lee exactamente lo que se pide.
+	FILE* f = my_open(filename.c_str(), "rb");
+	if (!f) return 0;
+	off_t size = 0;
+	if (fseeko(f, 0, SEEK_END) == 0) size = ftello(f);
+	if (size < 256 * 1024) { fclose(f); return 0; }
+
+	// Se muestrea a un cuarto, a la mitad y a tres cuartos, NUNCA solo al principio: ahi
+	// suele haber ftyp+moov (Canon mete 256 KB de indice delante) o el primer trozo de
+	// audio, y la cuenta saldria absurda.
+	const double puntos[] = {0.25, 0.5, 0.75};
+	vector<uchar> buf(WINDOW);
+	off_t result = 0;
+	for (double frac : puntos) {
+		off_t start = (off_t)(size * frac);
+		if (size - start < 1024 * 1024) continue;
+		if (fseeko(f, start, SEEK_SET) != 0) break;
+		size_t got = fread(buf.data(), 1, buf.size(), f);
+		if (got < 1024 * 1024) continue;
+		size_t n = countAudMarkers(buf.data(), got);
+		if (n >= MIN_MARKERS) { result = (off_t)(got / n); break; }
+	}
+	fclose(f);
+	return result;
+}
+
+string makerFromHeader(const string& head) {
+	// El orden importa: primero las mas especificas. 'Canon' aparece tambien dentro de
+	// ficheros de otras marcas que arrastran miniaturas o metadatos prestados.
+	static const struct { const char* sig; const char* name; } firmas[] = {
+		{"GoPro", "GoPro"}, {"GPRO", "GoPro"}, {"HERO", "GoPro"},
+		{"DJI", "DJI"}, {"Xiaomi", "Xiaomi"}, {"insta360", "Insta360"},
+		{"Canon", "Canon"}, {"NIKON", "Nikon"}, {"SONY", "Sony"}, {"Panasonic", "Panasonic"},
+		{"Apple", "Apple"}, {"samsung", "Samsung"}, {"Android", "Android"},
+		{nullptr, nullptr}
+	};
+	for (int i = 0; firmas[i].sig; i++)
+		if (head.find(firmas[i].sig) != string::npos) return firmas[i].name;
+	return "";
+}
+
+// Lee la cabecera una sola vez y devuelve marca del ftyp y fabricante. Importa: en un
+// directorio de mil clips en un disco mecanico, abrir cada fichero DOS veces (una para la
+// marca y otra para el fabricante) es el doble de posicionamientos de cabezal, y eso es
+// lo que se paga, no los bytes.
+bool readHeaderSignals(const string& path, string* brand, string* maker) {
+	// OJO: aqui NO se usa FileRead. Su constructor lee 15 MB de golpe (file.cpp:59), asi
+	// que "leer la cabecera" de 559 candidatos son 8,4 GB en vez de 35 MB — medido: 150 s
+	// de los 159 que tardaba la eleccion automatica de referencia se iban en esto.
+	FILE* f = my_open(path.c_str(), "rb");
+	if (!f) return false;
+	vector<uchar> head(64 * 1024);
+	size_t want = fread(head.data(), 1, head.size(), f);
+	fclose(f);
+	if (want < 64) return false;
+	string s((const char*)head.data(), want);
+	if (brand) {
+		brand->clear();
+		if (want >= 12 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p')
+			brand->assign((const char*)head.data() + 8, 4);
+	}
+	if (maker) *maker = makerFromHeader(s);
+	return true;
+}
+
+string sniffMaker(const string& filename) {
+	string maker;
+	readHeaderSignals(filename, nullptr, &maker);
+	return maker;
+}
 
 MediaFingerprint probeFingerprint(const string& filename) {
 	MediaFingerprint fp;
@@ -113,6 +235,10 @@ MediaFingerprint probeFingerprint(const string& filename) {
 	// y resolucion pero se grabaron en modos distintos: fue la causa raiz del audio
 	// destrozado (ver BITACORA §6).
 	try { fp.gop_bytes = measureFileGopBytes(filename); } catch (...) { fp.gop_bytes = 0; }
+	// Firma del modo GENERAL, y firma de fabricante. Se calculan siempre, con moov o sin
+	// el: son justo las dos senales que sobreviven cuando el indice se perdio.
+	fp.bytes_per_frame = measureBytesPerFrame(filename);
+	fp.maker = sniffMaker(filename);
 	if (fp.gop_bytes > 0 && fp.container.empty()) {
 		fp.container = "sony-rsv";
 		fp.how = "balizas rtmd (sin moov)";
@@ -186,6 +312,9 @@ void printFingerprint(const MediaFingerprint& fp, const string& label) {
 	logg(I, "  audio      : ", a, "\n");
 
 	if (fp.gop_bytes > 0) logg(I, "  modo (GOP) : ~", fp.gop_bytes / 1024, " KB por bloque\n");
+	if (fp.bytes_per_frame > 0)
+		logg(I, "  modo (peso): ~", fp.bytes_per_frame / 1024, " KB por fotograma\n");
+	if (!fp.maker.empty()) logg(I, "  fabricante : ", fp.maker, " (firma en la cabecera)\n");
 	logg(I, "  origen     : ", fp.how.empty() ? "(nada reconocible)" : fp.how, "\n");
 }
 
@@ -224,6 +353,8 @@ vector<ProfileEntry> loadProfileLibrary(const string& dir) {
 		e.fp.from_moov = true;
 		e.bytes = (off_t)jsonNum(doc, "profile_bytes");
 		e.fp.gop_bytes = (off_t)jsonNum(doc, "gop_bytes");
+		e.fp.bytes_per_frame = (off_t)jsonNum(doc, "bytes_per_frame");
+		e.fp.maker = jsonStr(doc, "maker");
 
 		// las pistas se listan una por linea; se recorre el array a mano
 		size_t pos = doc.find("\"tracks\"");
@@ -261,10 +392,13 @@ vector<ProfileEntry> loadProfileLibrary(const string& dir) {
 		if (e.media_path.empty()) e.problem = "falta el .MP4 hermano";
 		else {
 			e.usable = true;
+			// fichas antiguas sin estos campos: se miden sobre la marcha, que es barato y
+			// evita que una biblioteca vieja se quede sin las senales que mas discriminan
 			if (e.fp.gop_bytes <= 0) {
-				// fichas antiguas sin el campo: se mide sobre la marcha
 				try { e.fp.gop_bytes = measureFileGopBytes(e.media_path); } catch (...) {}
 			}
+			if (e.fp.bytes_per_frame <= 0) e.fp.bytes_per_frame = measureBytesPerFrame(e.media_path);
+			if (e.fp.maker.empty()) e.fp.maker = sniffMaker(e.media_path);
 		}
 		e.fp.how = "ficha del perfil";
 		out.push_back(e);
@@ -291,6 +425,8 @@ int matchProfile(const vector<ProfileEntry>& lib, const MediaFingerprint& target
 	if (target.width > 0) signals++;
 	if (!target.acodec.empty()) signals++;
 	if (target.gop_bytes > 0) signals++;
+	if (target.bytes_per_frame > 0) signals++;
+	if (!target.maker.empty()) signals++;
 	// una marca de ftyp DISTINTIVA cuenta como senal; 'isom'/'mp42' los usa medio mundo
 	// y no distinguen nada
 	if (!target.brand.empty() && target.brand != "isom" && target.brand != "mp42" &&
@@ -368,6 +504,32 @@ int matchProfile(const vector<ProfileEntry>& lib, const MediaFingerprint& target
 			else if (r < 1.5)  { score += 8;  det += ss("modo+8 (x", r, ") "); }
 			else               { det += ss("modo lejano (x", r, ") "); }
 		}
+
+		// PESO POR FOTOGRAMA: criba DURA, y esta es la leccion cara. Una referencia de la
+		// misma camara, el mismo firmware y la misma hora puede seguir siendo la
+		// equivocada: GoPro y DJI graban un proxy de baja resolucion junto a cada toma.
+		// Medido: 93 KB/f la version buena, 5,5 KB/f el proxy — un factor 17. Repararlo
+		// con la referencia equivocada da un fichero que ABRE y sale todo gris, que es
+		// peor que uno que no abre, porque parece que funciono.
+		if (target.bytes_per_frame > 0 && e.fp.bytes_per_frame > 0) {
+			double r = (double)target.bytes_per_frame / (double)e.fp.bytes_per_frame;
+			if (r < 1) r = 1 / r;
+			if (r > 2.5) {
+				det = ss("peso por fotograma x", r, " (¿proxy de baja resolucion?)");
+				scored.push_back({(int)i, -1, det});
+				continue;
+			}
+			if (r < 1.3)      { score += 25; det += ss("peso+25 (x", r, ") "); }
+			else if (r < 1.8) { score += 10; det += ss("peso+10 (x", r, ") "); }
+			else              { det += ss("peso flojo (x", r, ") "); }
+		}
+
+		// Fabricante por firma en la cabecera: no distingue modos, pero descarta camaras
+		// enteras cuando no hay nada mas.
+		if (!target.maker.empty() && !e.fp.maker.empty()) {
+			if (target.maker == e.fp.maker) { score += 12; det += ss("fabricante ", target.maker, "+12 "); }
+			else { det = ss("otro fabricante (", e.fp.maker, ")"); scored.push_back({(int)i, -1, det}); continue; }
+		}
 		scored.push_back({(int)i, score, det});
 	}
 
@@ -409,6 +571,8 @@ void indexProfileLibrary(const string& dir) {
 		if (e.fp.fps > 0) row += ss(" @", e.fp.fps, "fps");
 		row += ss("  audio ", e.fp.acodec.empty() ? "?" : e.fp.acodec);
 		if (e.fp.gop_bytes > 0) row += ss("  modo ~", e.fp.gop_bytes / 1024, "KB");
+		if (e.fp.bytes_per_frame > 0) row += ss("  ~", e.fp.bytes_per_frame / 1024, "KB/f");
+		if (!e.fp.maker.empty()) row += ss("  ", e.fp.maker);
 		row += ss("  (", e.bytes >> 20, " MB)");
 		logg(I, row, "\n");
 	}
@@ -437,8 +601,9 @@ void indexProfileLibrary(const string& dir) {
 // defectuoso de C2490 declaraba los 276 fotogramas correctos, con las duraciones
 // correctas, y aun asi 11 de ellos no decodificaban ("Error splitting the input into NAL
 // units"). Lo unico que lo detecta es decodificar de verdad.
-int decodeCountFrames(const string& path, int* errors) {
+int decodeCountFrames(const string& path, int* errors, int max_frames, double max_seconds) {
 	if (errors) *errors = 0;
+	const auto t0 = chrono::steady_clock::now();
 	AVFormatContext* fmt = nullptr;
 	if (avformat_open_input(&fmt, path.c_str(), nullptr, nullptr) < 0) return -1;
 	if (avformat_find_stream_info(fmt, nullptr) < 0) { avformat_close_input(&fmt); return -1; }
@@ -471,6 +636,11 @@ int decodeCountFrames(const string& path, int* errors) {
 				}
 			}
 			av_packet_unref(pkt);
+			// Basta una MUESTRA: para saber si un fichero sale gris no hace falta
+			// decodificar 4 GB. El corte por reloj es el importante — ver la cabecera.
+			if (max_frames > 0 && frames >= max_frames) break;
+			if (max_seconds > 0 &&
+			    chrono::duration<double>(chrono::steady_clock::now() - t0).count() > max_seconds) break;
 		}
 		avcodec_send_packet(ctx, nullptr);
 		while (avcodec_receive_frame(ctx, frm) >= 0) { frames++; av_frame_unref(frm); }
@@ -481,4 +651,214 @@ int decodeCountFrames(const string& path, int* errors) {
 	avformat_close_input(&fmt);
 	if (errors) *errors = errs;
 	return frames;
+}
+
+// --- Autoverificacion de una reparacion --------------------------------------------
+//
+// Dos preguntas, y las dos las puede contestar el programa solo:
+//
+//  1. "¿Salio todo?"  Se estima cuantos fotogramas HABIA en el fichero roto (tamano
+//     entre peso por fotograma) y se compara con los que declara el resultado. En el
+//     rescate real un clip Sony salio con 111 fotogramas de 1770 y el numero paso
+//     desapercibido durante una hora; esta comprobacion lo habria gritado.
+//
+//  2. "¿Se ve?"  Se decodifica una MUESTRA del resultado. Un fichero puede abrir, tener
+//     el numero correcto de fotogramas y ser una pantalla gris de punta a punta — paso
+//     con un clip GoPro reparado con la referencia de otra resolucion, y lo descubrio el
+//     usuario en VLC, no el programa. El decodificador ya lo estaba diciendo.
+RepairCheck verifyRepairOutput(const string& out_path, const string& damaged) {
+	RepairCheck c;
+
+	// 1. cuantos fotogramas habia
+	if (!damaged.empty()) {
+		off_t bpf = measureBytesPerFrame(damaged);
+		if (bpf > 0) {
+			try {
+				FileRead d(damaged);
+				c.expected_frames = d.length() / bpf;
+			} catch (...) {}
+		}
+	}
+
+	// 2. cuantos declara el resultado (lectura ligera del moov, sin libavformat)
+	try {
+		FileRead o(out_path);
+		MediaMeta m = readMediaMeta(o, 0, o.length());
+		c.frames_declared = m.video_samples;
+	} catch (...) {}
+
+	// 3. cuantos decodifican de verdad. Muestra corta y con tope de reloj: el fallo que
+	// esto caza —un fichero que abre y se ve gris— sale en TODOS los fotogramas, no en el
+	// numero 300. Con la referencia equivocada fueron 400 errores de 400.
+	mute();
+	int errs = 0;
+	int dec = decodeCountFrames(out_path, &errs, 60, 4.0);
+	unmute();
+	c.opened = dec >= 0;
+	c.frames_decoded = dec > 0 ? dec : 0;
+	c.decode_errors = errs;
+
+	// veredicto
+	if (!c.opened) {
+		c.verdict = "el resultado NO se puede abrir";
+		c.worrying = true;
+	} else if (c.frames_decoded == 0) {
+		c.verdict = "abre pero no decodifica ni un fotograma";
+		c.worrying = true;
+	} else if (c.decode_errors > c.frames_decoded / 10) {
+		c.verdict = ss("decodifica con errores (", c.decode_errors, " en ", c.frames_decoded,
+			" fotogramas): sospecha de referencia equivocada");
+		c.worrying = true;
+	} else if (c.expected_frames > 0 && c.frames_declared > 0 &&
+	           c.frames_declared < c.expected_frames * 3 / 4) {
+		c.verdict = ss("solo se recuperaron ", c.frames_declared, " de ~", c.expected_frames,
+			" fotogramas que habia");
+		c.worrying = true;
+	} else {
+		c.verdict = "el resultado abre y decodifica limpio";
+	}
+	return c;
+}
+
+void printRepairCheck(const RepairCheck& c) {
+	// La linea se compone entera: cada logg antepone su "Info: " (misma trampa que
+	// printFingerprint).
+	string s = "comprobacion: ";
+	if (c.expected_frames > 0) s += ss(c.frames_declared, " fotogramas de ~", c.expected_frames, " que habia; ");
+	else if (c.frames_declared > 0) s += ss(c.frames_declared, " fotogramas; ");
+	s += ss("decodificados ", c.frames_decoded, (c.frames_decoded >= 60 ? "+ (muestra)" : ""),
+		", errores ", c.decode_errors);
+	logg(I, s, "\n");
+	if (c.worrying) {
+		logg(W, "AVISO: ", c.verdict, "\n");
+		logg(W, "  que probar: otra referencia (mira '-fingerprint' de las dos: el peso por "
+		        "fotograma debe parecerse), o '-rsv-carve' si el fichero perdio el indice\n");
+	} else {
+		logg(I, c.verdict, "\n");
+	}
+}
+
+// --- Eleccion automatica de referencia ----------------------------------------------
+vector<RefCandidate> rankReferences(const string& dir, const string& broken, int max_measure) {
+	vector<RefCandidate> out;
+	error_code ec;
+	if (!fs::is_directory(fs::u8path(dir), ec)) {
+		logg(W, "no es un directorio: ", dir, "\n");
+		return out;
+	}
+
+	MediaFingerprint t = probeFingerprint(broken);
+	printFingerprint(t, ss("huella del fichero roto (", myBasename(broken), ")"));
+	if (t.bytes_per_frame <= 0 && t.gop_bytes <= 0 && t.maker.empty() && t.brand.empty()) {
+		logg(W, "del fichero roto no se pudo sacar NINGUNA senal: elegir referencia seria "
+		        "adivinar. Indicala a mano.\n");
+		return out;
+	}
+
+	// Paso 1: criba con 64 KB por fichero. Barato incluso con mil candidatos.
+	struct Cand { string path; string brand, maker; off_t bytes; };
+	vector<Cand> pass1;
+	for (const auto& de : fs::directory_iterator(fs::u8path(dir), ec)) {
+		if (ec) break;
+		if (!de.is_regular_file()) continue;
+		const string p = de.path().u8string();
+		string ext = de.path().extension().u8string();
+		for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
+		if (ext != ".mp4" && ext != ".mov" && ext != ".m4v") continue;
+		if (p == broken) continue;
+		Cand c;
+		c.path = p;
+		c.bytes = (off_t)de.file_size();
+		if (c.bytes < 1024 * 1024) continue;         // un perfil util pesa MB, no KB
+		readHeaderSignals(p, &c.brand, &c.maker);    // una sola apertura por fichero
+		// criba dura: fabricante distinto NO sirve de referencia
+		if (!t.maker.empty() && !c.maker.empty() && t.maker != c.maker) continue;
+		pass1.push_back(c);
+	}
+	logg(I, "candidatos tras la criba por fabricante/marca: ", pass1.size(), "\n");
+	if (pass1.empty()) return out;
+
+	// Se prefieren los que comparten marca de ftyp DISTINTIVA, y luego los mas grandes:
+	// una referencia corta ensena menos patrones (medido: 12 MB -> 391 frames,
+	// 48 MB -> 408, que es el resultado de la referencia completa de 108 MB).
+	const bool t_brand_distinctive = !t.brand.empty() && t.brand != "isom" &&
+		t.brand != "mp42" && t.brand != "iso2" && t.brand != "avc1";
+	// El orden decide QUE se mide, y medir cuesta. Primero los que coinciden en
+	// fabricante (un fichero sin firma sobrevive a la criba, pero no es una pista);
+	// luego los que comparten marca distintiva; a igualdad, los mas grandes, porque una
+	// referencia corta ensena menos patrones. Sin este orden, con 234 supervivientes se
+	// median 48 ficheros de varios GB sin firma antes de llegar a los 20 que si casaban:
+	// 176 segundos para acabar eligiendo lo mismo.
+	sort(pass1.begin(), pass1.end(), [&](const Cand& a, const Cand& b) {
+		bool ma = !t.maker.empty() && a.maker == t.maker;
+		bool mb = !t.maker.empty() && b.maker == t.maker;
+		if (ma != mb) return ma;
+		bool ba = t_brand_distinctive && a.brand == t.brand;
+		bool bb = t_brand_distinctive && b.brand == t.brand;
+		if (ba != bb) return ba;
+		return a.bytes > b.bytes;
+	});
+	if ((int)pass1.size() > max_measure) {
+		logg(I, "se miden los ", max_measure, " mejores (de ", pass1.size(), "): medir el peso "
+			"por fotograma cuesta lectura, y los descartados eran los menos parecidos\n");
+		pass1.resize(max_measure);
+	}
+
+	// Paso 2: peso por fotograma. Es el que distingue el modo de grabacion, y sin el se
+	// elige el proxy de baja resolucion de la misma camara (BITACORA trampa 62).
+	for (const Cand& c : pass1) {
+		RefCandidate r;
+		r.path = c.path;
+		double score = 0;
+		string why;
+		if (t_brand_distinctive && c.brand == t.brand) { score += 15; why += ss("marca ", c.brand, " "); }
+		if (!t.maker.empty() && c.maker == t.maker) { score += 12; why += ss(c.maker, " "); }
+
+		off_t bpf = measureBytesPerFrame(c.path);
+		if (t.bytes_per_frame > 0 && bpf > 0) {
+			double ratio = (double)t.bytes_per_frame / (double)bpf;
+			if (ratio < 1) ratio = 1 / ratio;
+			if (ratio > 2.5) continue;               // otro modo: no sirve, y engana
+			if (ratio < 1.3)      { score += 40; why += ss("peso x", ratio, " "); }
+			else if (ratio < 1.8) { score += 20; why += ss("peso x", ratio, " "); }
+			else                  { score += 5;  why += ss("peso x", ratio, " "); }
+		} else if (t.bytes_per_frame > 0 || bpf > 0) {
+			why += "peso solo medible en un lado ";
+		}
+
+		if (t.gop_bytes > 0) {
+			off_t g = 0;
+			try { g = measureFileGopBytes(c.path); } catch (...) {}
+			if (g > 0) {
+				double ratio = (double)t.gop_bytes / (double)g;
+				if (ratio < 1) ratio = 1 / ratio;
+				if (ratio < 1.15) { score += 25; why += ss("modo rtmd x", ratio, " "); }
+				else if (ratio < 1.5) { score += 10; why += ss("modo rtmd x", ratio, " "); }
+			}
+		}
+		if (score <= 0) continue;
+		r.score = score;
+		r.why = why;
+		out.push_back(r);
+		// Con cinco candidatos comparables al mejor ya hay de sobra: se repara con el
+		// primero y quedan cuatro de repuesto si la autoverificacion protesta. Seguir
+		// midiendo es leer gigas para ordenar una cola que nadie va a usar.
+		//
+		// El umbral es RELATIVO al mejor visto, no un numero fijo: con un fijo de 55 esto
+		// no disparaba nunca en el caso real (los buenos sacaban 47 porque el fichero
+		// roto estaba danado y su peso por fotograma salia inflado) y se median los 48.
+		double best = 0;
+		for (const auto& x : out) best = max(best, x.score);
+		int strong = 0;
+		for (const auto& x : out) if (x.score >= best * 0.85) strong++;
+		if (strong >= 5) {
+			logg(I, "cinco candidatos comparables al mejor: se deja de medir\n");
+			break;
+		}
+	}
+
+	sort(out.begin(), out.end(),
+	     [](const RefCandidate& a, const RefCandidate& b) { return a.score > b.score; });
+	if (out.size() > 8) out.resize(8);
+	return out;
 }

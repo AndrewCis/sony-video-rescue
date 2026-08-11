@@ -168,6 +168,14 @@ struct Verdict {
 Verdict judge(const CensusClip& c, off_t bad, off_t denom) {
 	bool structure_ok = c.has_moov && !c.truncated && !c.rooted_at_mdat && c.gap_bytes == 0;
 	Verdict v;
+	// El sospechoso se dice EN EL NOMBRE. Llamarlo "incompleto" como a los demas invita a
+	// intentar repararlo, que es justo lo que costo horas en el caso real.
+	if (c.note.find("SOSPECHOSO") != string::npos) {
+		v.word = "sospechoso";
+		v.tag = "_sospechoso";
+		v.needs_repair = true;
+		return v;
+	}
 	if (structure_ok && bad == 0) { v.word = "limpio"; return v; }
 	if (structure_ok)             { v.word = "con huecos"; v.tag = "_huecos-" + pctText(bad, denom); return v; }
 	v.needs_repair = true;
@@ -324,7 +332,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	size_t dest_i = 0;
 	int done = 0, skipped = 0, failed = 0, no_space = 0;
 	off_t written = 0;
-	int clean = 0, holes = 0, broken = 0, rescued_by_payload = 0;
+	int clean = 0, holes = 0, broken = 0, suspect = 0, rescued_by_payload = 0;
 
 	for (const auto& c : clips) {
 		if (!opts.only.empty() && !opts.only.count(c.index)) continue;
@@ -354,6 +362,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		Verdict v = judge(c, bad_pay, denom);
 		if (v.word == "limpio") clean++;
 		else if (v.word == "con huecos") holes++;
+		else if (v.word == "sospechoso") suspect++;
 		else broken++;
 		if (bad_raw > 0 && bad_pay == 0) rescued_by_payload++;
 
@@ -434,6 +443,12 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	logg(I, "  limpios       : ", clean, "\n");
 	logg(I, "  con huecos    : ", holes, "\n");
 	logg(I, "  para reparar  : ", broken, "\n");
+	if (suspect) {
+		logg(W, "  SOSPECHOSOS   : ", suspect, "  (en sospechosos/: su 'mdat' no cae en un sector, "
+			"asi que puede que no sean ficheros)\n");
+		logg(I, "                  para salir de dudas: '-repair-auto <dir_de_sanos> <fichero>'. "
+		        "Un fantasma da CERO paquetes de video con cualquier referencia.\n");
+	}
 	if (rescued_by_payload)
 		logg(I, "  (", rescued_by_payload, " tenian bytes ilegibles SOLO en el relleno del "
 		        "mdat, fuera de toda muestra: cuentan como limpios)\n");
@@ -447,4 +462,78 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	}
 	logg(I, "  informe       : ", image, ".extract.csv\n");
 	return no_space > 0 ? 1 : 0;
+}
+
+// --- Comprobacion de una biblioteca ya extraida --------------------------------------
+int verifyLibrary(const string& image, const vector<string>& dirs) {
+	off_t image_bytes = 0;
+	vector<CensusClip> clips = readCensus(image + ".mp4map.json", &image_bytes);
+	if (clips.empty()) {
+		logg(E, "no se pudo leer el censo ", image, ".mp4map.json\n");
+		return 1;
+	}
+	if (dirs.empty()) { logg(E, "hace falta al menos un directorio: -dst <dir>\n"); return 1; }
+
+	// Indice de lo que hay en disco, por etiqueta cNNNN. Se recorre tambien
+	// para-reparar/ y sospechosos/, que son parte de la biblioteca.
+	map<string, pair<off_t, string>> found;
+	vector<string> scan = dirs;
+	for (const string& d : dirs) { scan.push_back(d + "/para-reparar"); scan.push_back(d + "/sospechosos"); }
+	for (const string& d : scan) {
+		std::error_code ec;
+		if (!fs::exists(fs::path(d), ec)) continue;
+		for (const auto& e : fs::directory_iterator(fs::path(d), ec)) {
+			if (ec) break;
+			if (!e.is_regular_file()) continue;
+			string name = e.path().filename().string();
+			size_t p = name.find("_c");
+			while (p != string::npos) {
+				if (p + 6 <= name.size() && isdigit((unsigned char)name[p + 2])) {
+					found[name.substr(p + 1, 5)] = {(off_t)e.file_size(), name};
+					break;
+				}
+				p = name.find("_c", p + 1);
+			}
+		}
+	}
+
+	int ok = 0, truncated = 0, missing = 0, oversize = 0;
+	off_t lost_bytes = 0;
+	vector<string> problems;
+	for (const auto& c : clips) {
+		string tag = idxTag(c.index);
+		auto it = found.find(tag);
+		if (it == found.end()) {
+			missing++;
+			lost_bytes += c.bytes;
+			if (problems.size() < 40) problems.push_back(ss("  FALTA      c", c.index, "  ", c.bytes / (1024 * 1024), " MB"));
+			continue;
+		}
+		off_t have = it->second.first;
+		if (have == c.bytes) { ok++; continue; }
+		if (have < c.bytes) {
+			truncated++;
+			lost_bytes += c.bytes - have;
+			if (problems.size() < 40)
+				problems.push_back(ss("  TRUNCADO   c", c.index, "  ", have / (1024 * 1024), " de ",
+					c.bytes / (1024 * 1024), " MB  (", it->second.second, ")"));
+		} else {
+			// mas grande que el censo: no es un fallo de extraccion sino un fichero
+			// REPARADO puesto en la carpeta, o un homonimo. Se dice, no se cuenta como error.
+			oversize++;
+		}
+	}
+
+	logg(I, "\n=== comprobacion de la biblioteca ===\n");
+	logg(I, "  censo         : ", clips.size(), " clips\n");
+	logg(I, "  tamano exacto : ", ok, "\n");
+	if (truncated) logg(W, "  TRUNCADOS     : ", truncated, "\n");
+	if (missing)   logg(W, "  FALTAN        : ", missing, "\n");
+	if (oversize)  logg(I, "  mas grandes   : ", oversize, "  (probablemente reparados, no es un fallo)\n");
+	if (lost_bytes) logg(W, "  bytes sin extraer: ", lost_bytes / (1024 * 1024), " MB\n");
+	for (const string& p : problems) logg(W, p, "\n");
+	if (problems.size() >= 40) logg(W, "  (lista recortada a 40)\n");
+	if (!truncated && !missing) logg(I, "  todo cuadra: cada fichero pesa exactamente lo que dice el censo\n");
+	else logg(W, "  relanza '-extract' con los mismos destinos: lo bueno se salta solo y rehace lo demas\n");
+	return (truncated || missing) ? 1 : 0;
 }

@@ -31,6 +31,7 @@ extern "C" {
 }
 
 #include "mp4.h"
+#include "profile.h"
 #include "atom.h"
 #include "file.h"
 #include "rsv.h"
@@ -2422,5 +2423,7 @@ void Mp4::repair(const string& filename) {
 	}
 
 	saveVideo(filename_fixed);
+	// El programa se comprueba a si mismo: ¿salio todo, y se ve? Ver profile.h.
+	if (g_check_result) printRepairCheck(verifyRepairOutput(filename_fixed, filename));
 }
 
