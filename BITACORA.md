@@ -657,7 +657,23 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     que arrancó el arnés, y los siete pacientes salieron con `exit: 1` y **0 segundos**.
     El arnés hizo bien su trabajo — lo roto era el montaje. Va en `.harness-bin/`.
 
-73. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
+73. **Los ficheros ACOMPAÑANTES llevan la misma etiqueta que el vídeo y tapan al vídeo.**
+    Junto a cada clip quedan `.clipmap.json` (de `-rsv-scan`), `.report.json` (de la
+    reparación) y demás, todos con el mismo nombre más un sufijo — y por tanto con la misma
+    etiqueta `cNNNN`. El índice de `-verify` y el de reanudación de `-extract` los cogían
+    como si fueran el vídeo: un `.json` de 0 bytes tapaba a su MP4 de 192 MB y la
+    comprobación lo declaraba **TRUNCADO**.
+
+    Lo destapó la **primera corrida sobre la biblioteca real**. Con el banco sintético no
+    podía salir, porque ahí no hay acompañantes. Es el argumento a favor de guardar un caso
+    real como material de regresión: `casos/rescate-2026-08/` son 5 MB (censo + mapa del
+    clonado) que valen por mil ficheros inventados.
+
+    Arreglo doble: filtrar extensiones de acompañante, y ante dos ficheros con la misma
+    etiqueta quedarse con **el mayor** — el pequeño siempre es un acompañante o un resto a
+    medias, nunca el vídeo bueno.
+
+74. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
     vez por paciente, así que entre paciente y paciente el `.exe` NO está bloqueado: un
     `build.ps1` cuela, se enlaza, y a partir de ahí los pacientes que quedan corren con
     otro binario. El informe sale entero y con buena pinta, y mezcla dos versiones. La

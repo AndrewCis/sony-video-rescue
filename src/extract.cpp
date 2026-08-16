@@ -205,6 +205,32 @@ off_t freeBytes(const string& dir) {
 	return (off_t)s.available;
 }
 
+// Un fichero de la biblioteca lleva su indice del censo en el nombre ("..._c0876_...").
+// Devuelve "cNNNN" o vacio.
+//
+// OJO con los ACOMPANANTES: junto a cada video quedan ficheros auxiliares con el MISMO
+// nombre mas un sufijo — '.clipmap.json' de '-rsv-scan', '.report.json' de la
+// reparacion... y llevan la misma etiqueta. Sin filtrarlos, un .json de 0 bytes tapa a su
+// MP4 de 192 MB y la comprobacion lo declara TRUNCADO. Lo destapo la primera corrida
+// sobre la biblioteca real; con el banco sintetico no podia salir, porque ahi no hay
+// acompanantes.
+string libraryTag(const fs::path& p) {
+	string ext = p.extension().string();
+	for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
+	if (ext == ".json" || ext == ".csv" || ext == ".txt" || ext == ".log" ||
+	    ext == ".xml" || ext == ".md" || ext == ".bak") return "";
+	const string name = p.filename().string();
+	size_t q = name.find("_c");
+	while (q != string::npos) {
+		if (q + 6 <= name.size() && isdigit((unsigned char)name[q + 2]) &&
+		    isdigit((unsigned char)name[q + 3]) && isdigit((unsigned char)name[q + 4]) &&
+		    isdigit((unsigned char)name[q + 5]))
+			return name.substr(q + 1, 5);
+		q = name.find("_c", q + 1);
+	}
+	return "";
+}
+
 string csvQuote(const string& s) {
 	string r = "\"";
 	for (char c : s) { if (c == '"') r += "\"\""; else r += c; }
@@ -302,15 +328,13 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 			for (const auto& e : fs::directory_iterator(fs::path(d), ec)) {
 				if (ec) break;
 				if (!e.is_regular_file()) continue;
-				string name = e.path().filename().string();
-				size_t p = name.find("_c");
-				while (p != string::npos) {
-					if (p + 6 <= name.size() && isdigit((unsigned char)name[p + 2])) {
-						already[name.substr(p + 1, 5)] = (off_t)e.file_size();
-						break;
-					}
-					p = name.find("_c", p + 1);
-				}
+				string tag = libraryTag(e.path());
+				if (tag.empty()) continue;
+				// Si dos ficheros comparten etiqueta, manda el MAYOR: el pequeno sera un
+				// acompanante o un resto a medias, nunca el video bueno.
+				off_t sz = (off_t)e.file_size();
+				auto it = already.find(tag);
+				if (it == already.end() || sz > it->second) already[tag] = sz;
 			}
 		}
 	}
@@ -485,15 +509,12 @@ int verifyLibrary(const string& image, const vector<string>& dirs) {
 		for (const auto& e : fs::directory_iterator(fs::path(d), ec)) {
 			if (ec) break;
 			if (!e.is_regular_file()) continue;
-			string name = e.path().filename().string();
-			size_t p = name.find("_c");
-			while (p != string::npos) {
-				if (p + 6 <= name.size() && isdigit((unsigned char)name[p + 2])) {
-					found[name.substr(p + 1, 5)] = {(off_t)e.file_size(), name};
-					break;
-				}
-				p = name.find("_c", p + 1);
-			}
+			string tag = libraryTag(e.path());
+			if (tag.empty()) continue;
+			off_t sz = (off_t)e.file_size();
+			auto it = found.find(tag);
+			if (it == found.end() || sz > it->second.first)
+				found[tag] = {sz, e.path().filename().string()};
 		}
 	}
 
