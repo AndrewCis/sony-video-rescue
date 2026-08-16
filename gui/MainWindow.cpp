@@ -116,6 +116,7 @@ void MainWindow::setupUiState()
     ui->comboMode->addItem("Buscar la mejor referencia y reparar");
     ui->comboMode->addItem("Plan: qué merece la pena releer del disco");
     ui->comboMode->addItem("¿Este vídeo está bien?");
+    ui->comboMode->addItem("Rescatar un vídeo sin índice leyendo sus fotogramas");
 
     // El usuario no tiene por que saber si su camara graba XAVC, MPEG-TS o MP4 normal:
     // 'Automático' lo averigua con '-fingerprint'. El desplegable existe para poder
@@ -331,6 +332,18 @@ void MainWindow::modeChanged(int index)
             "ordenando por cuánto VÍDEO desbloquea cada zona y no por bytes pendientes. "
             "No escribe nada: solo calcula y te da los comandos.");
         break;
+    case ModeAvcRebuild:
+        ui->labelDamaged->setText("Vídeo H.264 sin índice (.mov, .mp4)");
+        ui->labelReference->setText("Clip SANO de la misma cámara y modo");
+        ui->labelOutput->setText("Dónde dejar el resultado");
+        ui->btnStart->setText("Rescatar leyendo los fotogramas");
+        ui->labelActionDescription->setText(
+            "Para vídeos donde reparar normal no saca casi nada. En vez de adivinar dónde "
+            "empieza cada fotograma con las estadísticas de la referencia, los BUSCA dentro "
+            "del propio archivo. Medido sobre un clip real: de 2,2 MB a 1.767 MB.\n\n"
+            "OJO: solo recupera el VÍDEO, no el audio. Y la referencia tiene que ser H.264 "
+            "de la misma cámara y resolución: con otra saldría gris.");
+        break;
     case ModeCheck:
         ui->labelDamaged->setText("Vídeo que quieres comprobar");
         ui->btnStart->setText("Comprobar");
@@ -517,6 +530,10 @@ void MainWindow::browseDamaged()
         title = "Seleccionar el vídeo que quieres comprobar";
         filter = "Vídeos (*.mp4 *.MP4 *.mov *.MOV *.ts *.TS *.m2ts *.M2TS);;Todos los archivos (*.*)";
         break;
+    case ModeAvcRebuild:
+        title = "Seleccionar el vídeo H.264 sin índice";
+        filter = "Vídeos (*.mov *.MOV *.mp4 *.MP4);;Todos los archivos (*.*)";
+        break;
     default:
         title = "Seleccionar imagen o blob";
         filter = "Imágenes de disco (*.bin *.img *.dd *.raw);;Todos los archivos (*.*)";
@@ -671,6 +688,12 @@ QStringList MainWindow::buildArguments() const
         args << (ui->checkFullCheck->isChecked() ? "-check-full" : "-check");
         args << ui->editDamagedPath->text();
         break;
+    case ModeAvcRebuild:
+        args << "-avc-rebuild";
+        args << "-dst" << ui->editOutputPath->text();
+        args << ui->editReferencePath->text();   // el clip SANO de la misma camara
+        args << ui->editDamagedPath->text();
+        break;
     }
 
     return args;
@@ -772,8 +795,10 @@ void MainWindow::startRepair()
     const QString outputDir = ui->editOutputPath->text().trimmed();
     const Mode mode = currentMode();
 
-    const bool needsRef = (mode == ModeRepair || mode == ModeCarve || mode == ModeRefAuto);
+    const bool needsRef = (mode == ModeRepair || mode == ModeCarve || mode == ModeRefAuto
+                           || mode == ModeAvcRebuild);
     const bool needsOut = (mode == ModeRepair || mode == ModeCarve || mode == ModeRefAuto
+                           || mode == ModeAvcRebuild
                            || mode == ModeExtract || mode == ModeVerify);
 
     if (damaged.isEmpty()) {

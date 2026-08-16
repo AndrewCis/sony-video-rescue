@@ -576,6 +576,70 @@
 8 | 3 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -check C:/roto.MP4
 8 | 3 | 1 | 1 | 1 | 0 => untrunc.exe -n -check C:/roto.MP4
 8 | 3 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -check C:/roto.MP4
+9 | 0 | 0 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 0 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 1 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 2 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 0 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 0 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 1 | 0 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+9 | 3 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
 
 # --- casillas nuevas ---
 modo 4 ensayo=0 => untrunc.exe -n -extract -dst C:/salida -damage-map C:/ref.MP4 C:/roto.MP4
@@ -593,4 +657,5 @@ modo 5 | motor -- | ref vh | salida vh | tol -- | ensayo -h | completa -h
 modo 6 | motor -- | ref vh | salida vh | tol -- | ensayo -h | completa -h
 modo 7 | motor -- | ref vh | salida -h | tol -- | ensayo -h | completa -h
 modo 8 | motor -- | ref -- | salida -h | tol -- | ensayo -h | completa vh
+modo 9 | motor -- | ref vh | salida vh | tol -- | ensayo -h | completa -h
 # fin

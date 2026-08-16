@@ -12,7 +12,7 @@ COMPILAR Y DESPLEGAR (lo hace todo un script):
 USAR:
 
   1. Abre dist\UntruncGui.exe.
-  2. Elige el Modo (nueve; los cinco ultimos entraron en v0.4):
+  2. Elige el Modo (diez; los seis ultimos entraron en v0.4):
        - Reparar un video danado
        - Escanear imagen o disco (censo, sin referencia)
        - Rescatar imagen completa (todos los clips)
@@ -22,8 +22,14 @@ USAR:
        - Buscar la mejor referencia y reparar           -> -repair-auto
        - Plan: que merece la pena releer del disco      -> -recovery-plan
        - ¿Este video esta bien?                         -> -check / -check-full
+       - Rescatar un video sin indice leyendo sus fotogramas -> -avc-rebuild
 
-     Los tres primeros de esos cinco trabajan sobre una imagen YA ESCANEADA: necesitan
+     "Rescatar un video sin indice" es para los casos donde reparar normal no saca casi
+     nada: en vez de adivinar donde empieza cada fotograma con las estadisticas de la
+     referencia, los BUSCA dentro del propio archivo. Medido sobre un clip real, de
+     2,2 MB a 1.767 MB. Solo recupera el VIDEO, no el audio.
+
+     Los tres primeros de los modos de imagen trabajan sobre una imagen YA ESCANEADA: necesitan
      el censo GENERICO (<imagen>.mp4map.json), que se hace una vez con el modo Escanear.
      Si falta, la GUI lo dice y te lleva a escanear, en vez de dejar que el motor falle
      con un mensaje que no ayuda. Ojo: el censo de la familia Sony (.clipmap.json) NO

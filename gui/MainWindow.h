@@ -33,7 +33,10 @@ public:
         ModeVerify = 5,   // -verify: ¿salio todo? por TAMANO, no por presencia
         ModeRefAuto = 6,  // -repair-auto: elegir la referencia sola entre una carpeta
         ModePlan = 7,     // -recovery-plan: que releer de un disco moribundo, y en que orden
-        ModeCheck = 8     // -check / -check-full: ¿este clip esta bien?
+        ModeCheck = 8,    // -check / -check-full: ¿este clip esta bien?
+        ModeAvcRebuild = 9 // -avc-rebuild: reconstruir un H.264 leyendo su indice del propio
+                           // fichero. Va al final por lo mismo que los demas: mover un
+                           // indice romperia la comparacion del banco sin pantalla.
     };
 
     // Familia de formato. 'Auto' se resuelve con '-fingerprint' sobre el propio
