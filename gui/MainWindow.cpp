@@ -48,6 +48,12 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->checkTolerant, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
     connect(ui->checkTolerantDeep, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
     connect(ui->checkVerbose, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
+    // Sin estas dos, las casillas se marcan y la vista previa NO cambia: el comando sigue
+    // diciendo lo de antes mientras la casilla dice otra cosa. Lo cazo el banco sin
+    // pantalla nada mas anadirlas — es justo la familia de fallo de la deuda 2, la
+    // interfaz enseñando una cosa y el motor recibiendo otra.
+    connect(ui->checkDryRun, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
+    connect(ui->checkFullCheck, &QCheckBox::toggled, this, &MainWindow::optionsChanged);
 
     connect(process, &QProcess::readyReadStandardOutput, this, &MainWindow::handleProcessOutput);
     connect(process, &QProcess::readyReadStandardError, this, &MainWindow::handleProcessOutput);
@@ -92,10 +98,18 @@ void MainWindow::setupUiState()
     setWindowTitle("Untrunc GUI — rescate de vídeo dañado");
     resize(1200, 820);
 
+    // El orden coincide con el enum Mode, y los cuatro primeros NO se mueven (ver la nota
+    // del enum en MainWindow.h). Nombres en lenguaje de persona, no de flag: quien abre
+    // esto no tiene por que saber que es un 'moov'.
     ui->comboMode->addItem("Reparar un vídeo dañado");
     ui->comboMode->addItem("Escanear imagen o disco (censo, sin referencia)");
     ui->comboMode->addItem("Rescatar imagen completa (todos los clips)");
     ui->comboMode->addItem("Crear un perfil de cámara (desde un vídeo sano)");
+    ui->comboMode->addItem("Sacar los vídeos con su nombre y su fecha");
+    ui->comboMode->addItem("Comprobar que salió todo");
+    ui->comboMode->addItem("Buscar la mejor referencia y reparar");
+    ui->comboMode->addItem("Plan: qué merece la pena releer del disco");
+    ui->comboMode->addItem("¿Este vídeo está bien?");
 
     // El usuario no tiene por que saber si su camara graba XAVC, MPEG-TS o MP4 normal:
     // 'Automático' lo averigua con '-fingerprint'. El desplegable existe para poder
@@ -111,6 +125,11 @@ void MainWindow::setupUiState()
 
     ui->checkTolerant->setChecked(true);
     ui->checkTolerantDeep->setChecked(false);
+    // El ensayo va MARCADO por defecto: '-extract' puede escribir cientos de GB en discos
+    // ajenos, y la primera vez que alguien pulsa ese boton conviene que solo le enseñe el
+    // plan. Desmarcarlo es un gesto consciente; escribir 500 GB sin querer, no se deshace.
+    ui->checkDryRun->setChecked(true);
+    ui->checkFullCheck->setChecked(false);
     ui->checkVerbose->setChecked(false);
     ui->progressRepair->setValue(0);
     ui->labelStatus->setText("Listo");
@@ -182,31 +201,55 @@ void MainWindow::modeChanged(int index)
 {
     const Mode mode = static_cast<Mode>(index);
 
-    const bool needsReference = (mode != ModeScan);
+    // Los modos nuevos reutilizan los tres campos de ruta con otro significado, asi que
+    // aqui se decide cual de ellos aplica en cada uno. La regla, dicha una sola vez:
+    //   'reference' es el SEGUNDO camino (mapa del clonado, o carpeta de videos sanos)
+    //   'output'    solo aparece donde de verdad se escribe algo
     const bool isRepair = (mode == ModeRepair);
     const bool isProfile = (mode == ModeProfile);
+    const bool isCheck = (mode == ModeCheck);
+    const bool isPlan = (mode == ModePlan);
+    // Ni el censo, ni comprobar un clip, ni crear un perfil necesitan un segundo camino.
+    const bool needsReference = (mode != ModeScan && mode != ModeProfile && !isCheck);
+    // Donde NO se escribe nada: censo, plan y comprobar. Ahi un destino solo confunde.
+    const bool needsOutput = (mode != ModeScan && !isPlan && !isCheck);
 
     ui->labelRefSource->setVisible(isRepair);
     ui->comboRefSource->setVisible(isRepair);
-    ui->labelReference->setEnabled(needsReference && !isProfile);
-    ui->editReferencePath->setEnabled(needsReference && !isProfile);
-    ui->btnBrowseReference->setEnabled(needsReference && !isProfile);
-    ui->labelReference->setVisible(!isProfile);
-    ui->editReferencePath->setVisible(!isProfile);
-    ui->btnBrowseReference->setVisible(!isProfile);
+    ui->labelReference->setEnabled(needsReference);
+    ui->editReferencePath->setEnabled(needsReference);
+    ui->btnBrowseReference->setEnabled(needsReference);
+    ui->labelReference->setVisible(needsReference);
+    ui->editReferencePath->setVisible(needsReference);
+    ui->btnBrowseReference->setVisible(needsReference);
 
-    // El motor solo se elige donde hay varias familias que distinguir. Con biblioteca de
-    // perfiles tampoco: '-profile-repair' ya despacha el camino segun la huella.
+    ui->labelOutput->setVisible(needsOutput);
+    ui->editOutputPath->setVisible(needsOutput);
+    ui->btnBrowseOutput->setVisible(needsOutput);
+
+    // Las dos casillas nuevas solo donde significan algo. Enseñar una opcion que no aplica
+    // es peor que no tenerla: invita a marcarla y a creer que hizo efecto.
+    ui->checkDryRun->setVisible(mode == ModeExtract);
+    ui->checkFullCheck->setVisible(isCheck);
+
+    // DEUDA 2, ARREGLADA. 'engineMatters' no incluia ModeScan, asi que en Escanear el
+    // desplegable quedaba DESACTIVADO pero conservaba —y obedecia— el valor que el usuario
+    // hubiera dejado en otro modo: si venias de Reparar con 'Sony XAVC', el censo corria una
+    // sola familia y no habia forma de cambiarlo ni aviso de que estuviera pasando. Ahora se
+    // deja tocar, que es lo unico que no puede ser: desactivado y mandando.
     const bool engineMatters = (mode == ModeCarve)
+        || (mode == ModeScan)
         || (isRepair && currentRefSource() == RefFile);
-    ui->labelEngine->setVisible(!isProfile);
-    ui->comboEngine->setVisible(!isProfile);
+    const bool engineShown = (mode == ModeRepair || mode == ModeScan || mode == ModeCarve);
+    ui->labelEngine->setVisible(engineShown);
+    ui->comboEngine->setVisible(engineShown);
     ui->labelEngine->setEnabled(engineMatters);
     ui->comboEngine->setEnabled(engineMatters);
     ui->labelDetected->setVisible(isRepair);
 
-    ui->checkTolerant->setVisible(!isProfile);
-    ui->checkTolerantDeep->setVisible(!isProfile);
+    const bool tolApplies = (mode == ModeRepair || mode == ModeCarve);
+    ui->checkTolerant->setVisible(tolApplies);
+    ui->checkTolerantDeep->setVisible(tolApplies);
     // el estado activado/desactivado lo decide optionsChanged(), que sabe si el motor
     // efectivo es el generico (el unico donde la tolerancia existe)
 
@@ -239,6 +282,57 @@ void MainWindow::modeChanged(int index)
             "Crea un perfil reutilizable de esta cámara y modo: un MP4 corto que sirve de "
             "referencia para reparar otros vídeos suyos. Se comprueba al crearlo y se dice "
             "si reproduce el resultado del fichero completo.");
+        break;
+
+    case ModeExtract:
+        ui->labelDamaged->setText("Imagen de disco ya escaneada (.img, .dd…)");
+        ui->labelReference->setText("Mapa del clonado (opcional: mide el daño real)");
+        ui->labelOutput->setText("Dónde dejar los vídeos");
+        ui->btnStart->setText("Sacar los vídeos");
+        ui->labelActionDescription->setText(
+            "Convierte una imagen ya escaneada en una biblioteca con nombres de verdad: "
+            "fecha, cámara y resolución de cada clip, leídas de dentro del propio vídeo. "
+            "Necesita el censo hecho antes (modo Escanear). Marca «ensayo» para ver qué "
+            "escribiría sin escribir nada — pero ojo, el ensayo sí deja un CSV con el plan.");
+        break;
+    case ModeVerify:
+        ui->labelDamaged->setText("Imagen de disco (para encontrar su censo)");
+        ui->labelReference->setText("Mapa del clonado (opcional)");
+        ui->labelOutput->setText("Carpeta con los vídeos ya extraídos");
+        ui->btnStart->setText("Comprobar que está todo");
+        ui->labelActionDescription->setText(
+            "Compara lo extraído contra el censo POR TAMAÑO, no por presencia: una escritura "
+            "que falla a medias deja un fichero con el nombre correcto y la mitad de los "
+            "bytes, y contar ficheros diría que está todo bien.");
+        break;
+    case ModeRefAuto:
+        ui->labelDamaged->setText("Vídeo dañado");
+        ui->labelReference->setText("Carpeta con vídeos SANOS donde buscar la referencia");
+        ui->labelOutput->setText("Dónde dejar el resultado");
+        ui->btnStart->setText("Buscar referencia y reparar");
+        ui->labelActionDescription->setText(
+            "Prueba los vídeos sanos de esa carpeta como referencia, se queda con el que más "
+            "fotogramas recupera, repara con él y se autocomprueba. Cuando la huella no "
+            "distingue, intenta la reparación en seco y cuenta: es la única prueba que no se "
+            "puede falsear. Si ninguno sirve, lo dice en vez de usar el menos malo.");
+        break;
+    case ModePlan:
+        ui->labelDamaged->setText("Imagen de disco ya escaneada");
+        ui->labelReference->setText("Mapa del clonado (opcional)");
+        ui->btnStart->setText("Calcular el plan");
+        ui->labelActionDescription->setText(
+            "Dice qué merece la pena volver a leer del disco moribundo y en qué orden, "
+            "ordenando por cuánto VÍDEO desbloquea cada zona y no por bytes pendientes. "
+            "No escribe nada: solo calcula y te da los comandos.");
+        break;
+    case ModeCheck:
+        ui->labelDamaged->setText("Vídeo que quieres comprobar");
+        ui->btnStart->setText("Comprobar");
+        ui->labelActionDescription->setText(
+            "Responde «¿este vídeo está bien?» sin tocarlo: si abre, cuántos fotogramas "
+            "tiene y si decodifica limpio. La comprobación rápida mira una muestra del "
+            "principio; marca la casilla para decodificarlo entero, que es lo único que ve "
+            "el daño que está EN MEDIO.");
         break;
     }
 
@@ -459,13 +553,19 @@ QStringList MainWindow::buildArguments() const
         break;
     }
     case ModeScan:
-        // El censo no necesita referencia y es barato, asi que se pasan las tres
-        // familias: el usuario no tiene por que saber de antemano que hay en la imagen.
-        // startRepair() encadena las tres llamadas; aqui se muestra la primera.
-        switch (effectiveEngine()) {
+        // DEUDA 1, ARREGLADA. Aqui decia 'effectiveEngine()' y eso hacia que la interfaz
+        // MINTIERA: sin deteccion, effectiveEngine() cae a EngineGeneric y la vista previa
+        // pintaba '-mp4-scan', mientras startRepair() con 'Automático' arranca la cola por
+        // '-rsv-scan'. Quien copiaba el comando se llevaba una familia sola, y ademas la
+        // equivocada. Ahora manda lo que el usuario eligio de verdad.
+        //
+        // Con 'Automático' se pasan las TRES familias, que es lo que promete el texto de la
+        // pantalla; buildScanRuns() las devuelve todas y la vista previa las enseña todas.
+        switch (currentEngine()) {
+        case EngineSony:    args << "-rsv-scan"; break;
         case EngineTs:      args << "-ts-scan"; break;
         case EngineGeneric: args << "-mp4-scan"; break;
-        default:            args << "-rsv-scan"; break;
+        default:            args << "-rsv-scan"; break;   // Auto: la primera de las tres
         }
         args << ui->editDamagedPath->text();
         break;
@@ -487,25 +587,112 @@ QStringList MainWindow::buildArguments() const
         args << "-profile-save";
         args << ui->editDamagedPath->text();
         break;
+
+    // --- v0.4 -----------------------------------------------------------------------
+    //
+    // Los modos nuevos REUTILIZAN los tres campos de ruta que ya existen, relabelados por
+    // modeChanged(). Se hizo asi a proposito y no por pereza: anadir filas nuevas cambia
+    // el diseno de la ventana, y quien programa esto no puede VERLA. Reutilizar lo que ya
+    // esta colocado deja el aspecto intacto y hace que todo el cambio sea verificable por
+    // el comando que genera, que si se puede comparar.
+    //
+    //   editDamagedPath  -> la imagen, la carpeta o el fichero sobre el que se actua
+    //   editReferencePath-> el segundo camino: mapa del clonado, o carpeta de sanos
+    //   editOutputPath   -> el destino, donde lo haya
+
+    case ModeExtract: {
+        args << "-extract";
+        // El ensayo va DELANTE del destino a proposito, para que se lea antes en la vista
+        // previa: es la diferencia entre "esto escribe cientos de GB" y "esto no".
+        if (ui->checkDryRun->isChecked()) args << "-dry-run";
+        args << "-dst" << ui->editOutputPath->text();
+        const QString mapa = ui->editReferencePath->text().trimmed();
+        if (!mapa.isEmpty()) args << "-damage-map" << mapa;
+        args << ui->editDamagedPath->text();
+        break;
+    }
+    case ModeVerify:
+        args << "-verify";
+        args << "-dst" << ui->editOutputPath->text();
+        args << ui->editDamagedPath->text();
+        break;
+    case ModeRefAuto:
+        // '-repair-auto' es '-ref-auto' + reparar con el ganador + autocomprobarse. Se
+        // expone el que hace el trabajo entero; el que solo lista queda para la consola.
+        args << "-repair-auto";
+        args << "-dst" << ui->editOutputPath->text();
+        args << ui->editReferencePath->text();   // la CARPETA de videos sanos
+        args << ui->editDamagedPath->text();
+        break;
+    case ModePlan: {
+        args << "-recovery-plan";
+        const QString mapa = ui->editReferencePath->text().trimmed();
+        if (!mapa.isEmpty()) args << "-damage-map" << mapa;
+        args << ui->editDamagedPath->text();
+        break;
+    }
+    case ModeCheck:
+        args << (ui->checkFullCheck->isChecked() ? "-check-full" : "-check");
+        args << ui->editDamagedPath->text();
+        break;
     }
 
     return args;
 }
 
+// Las llamadas del modo Escanear. Con 'Automático' son TRES —una por familia— porque el
+// censo es barato y el usuario no tiene por que saber de antemano que hay dentro de la
+// imagen. Existe como funcion propia para que la vista previa y la ejecucion salgan del
+// MISMO sitio: cuando eran dos caminos distintos, discrepaban (deuda 1).
+QList<QStringList> MainWindow::buildScanRuns() const
+{
+    QList<QStringList> runs;
+    const QString img = ui->editDamagedPath->text();
+    const bool verbose = ui->checkVerbose->isChecked();
+
+    auto one = [&](const QString& flag) {
+        QStringList a;
+        a << "-n";
+        if (verbose) a << "-vv";
+        a << flag << img;
+        return a;
+    };
+
+    switch (currentEngine()) {
+    case EngineSony:    runs << one("-rsv-scan"); break;
+    case EngineTs:      runs << one("-ts-scan"); break;
+    case EngineGeneric: runs << one("-mp4-scan"); break;
+    default:
+        runs << one("-rsv-scan") << one("-ts-scan") << one("-mp4-scan");
+        break;
+    }
+    return runs;
+}
+
 QString MainWindow::buildCommandPreview() const
 {
-    QStringList parts;
-    parts << "untrunc.exe";
+    auto oneLine = [](const QStringList &args) {
+        QStringList parts;
+        parts << "untrunc.exe";
+        for (const QString &arg : args) {
+            if (arg.contains(' '))
+                parts << QString("\"%1\"").arg(arg);
+            else
+                parts << arg;
+        }
+        return parts.join(' ');
+    };
 
-    const QStringList args = buildArguments();
-    for (const QString &arg : args) {
-        if (arg.contains(' '))
-            parts << QString("\"%1\"").arg(arg);
-        else
-            parts << arg;
+    // En Escanear con 'Automático' se ejecutan TRES comandos, asi que se enseñan los tres.
+    // Enseñar solo el primero era la mitad de la mentira: quien copiaba el comando y lo
+    // pegaba en una consola se llevaba una sola familia sin enterarse.
+    if (currentMode() == ModeScan) {
+        QStringList lines;
+        for (const QStringList &run : buildScanRuns()) lines << oneLine(run);
+        return lines.join('\n');
     }
 
-    return parts.join(' ');
+    return oneLine(buildArguments());
 }
 
 void MainWindow::setRunningState(bool running)
@@ -612,15 +799,13 @@ void MainWindow::startRepair()
     // otra: es barato, no necesita referencia, y evita que el usuario tenga que acertar
     // de antemano qué grabó la cámara que perdió esa tarjeta.
     pendingRuns_.clear();
-    if (mode == ModeScan && currentEngine() == EngineAuto) {
-        for (const char *flag : {"-rsv-scan", "-ts-scan", "-mp4-scan"}) {
-            QStringList a;
-            a << "-n";
-            if (ui->checkVerbose->isChecked()) a << "-vv";
-            a << flag << damaged;
-            pendingRuns_ << a;
-        }
-        appendLog("Censo con las tres familias: Sony, MPEG-TS y MP4 genérico.");
+    if (mode == ModeScan) {
+        // Sale de buildScanRuns(), el MISMO sitio del que sale la vista previa. Antes esta
+        // cola se construia aqui a mano y la vista previa por otro lado, y por eso podian
+        // decir cosas distintas — que es exactamente lo que pasaba.
+        pendingRuns_ = buildScanRuns();
+        if (pendingRuns_.size() > 1)
+            appendLog("Censo con las tres familias: Sony, MPEG-TS y MP4 genérico.");
     } else {
         pendingRuns_ << buildArguments();
     }

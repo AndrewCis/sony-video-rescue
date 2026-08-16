@@ -15,11 +15,23 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
+    // OJO AL ORDEN: los indices 0..3 NO se pueden mover. Son los que ya existian, y el
+    // banco de pruebas sin pantalla (gui/tests/preview_dump.cpp) compara el comando que
+    // genera cada combinacion contra una foto tomada ANTES de tocar nada. Los modos nuevos
+    // se anaden al final a proposito: asi cualquier cambio en 0..3 salta en la comparacion
+    // en vez de colarse.
     enum Mode {
         ModeRepair = 0,   // reparar un archivo dañado (el motor se elige solo)
         ModeScan = 1,     // censo de una imagen/disco crudo (las tres familias)
         ModeCarve = 2,    // reconstruir todos los clips de la imagen
-        ModeProfile = 3   // -profile-save: crear un perfil de camara reutilizable
+        ModeProfile = 3,  // -profile-save: crear un perfil de camara reutilizable
+        // --- v0.4: la cosecha de v0.3b/v0.3c y v0.4, que hasta ahora solo existia en la
+        //     linea de comandos. Para quien no fuera Juan, la herramienta seguia en v0.1.
+        ModeExtract = 4,  // -extract: censo -> biblioteca con nombres reales
+        ModeVerify = 5,   // -verify: ¿salio todo? por TAMANO, no por presencia
+        ModeRefAuto = 6,  // -repair-auto: elegir la referencia sola entre una carpeta
+        ModePlan = 7,     // -recovery-plan: que releer de un disco moribundo, y en que orden
+        ModeCheck = 8     // -check / -check-full: ¿este clip esta bien?
     };
 
     // Familia de formato. 'Auto' se resuelve con '-fingerprint' sobre el propio
@@ -65,6 +77,10 @@ private:
     QString buildCommandPreview() const;
     QString buildProgram() const;
     QStringList buildArguments() const;
+    // Las llamadas del modo Escanear (una por familia con 'Automático'). La vista previa y
+    // la ejecucion salen de aqui, de un solo sitio: cuando eran dos caminos distintos,
+    // discrepaban y la interfaz mentia.
+    QList<QStringList> buildScanRuns() const;
     void setRunningState(bool running);
     Mode currentMode() const;
 

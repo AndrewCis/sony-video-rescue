@@ -204,6 +204,20 @@
              </widget>
             </item>
             <item>
+             <widget class="QCheckBox" name="checkDryRun">
+              <property name="text">
+               <string>Solo enseñar el plan, sin escribir los vídeos (ensayo)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="checkFullCheck">
+              <property name="text">
+               <string>Comprobar el vídeo ENTERO (lento, pero ve el daño de en medio)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QCheckBox" name="checkVerbose">
               <property name="text">
                <string>Mostrar log detallado</string>
