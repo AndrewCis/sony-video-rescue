@@ -4,6 +4,8 @@
 #include <QMainWindow>
 #include <QProcess>
 
+#include "CheckReport.h"
+
 QT_BEGIN_NAMESPACE
 namespace Ui {
 class MainWindow;
@@ -85,6 +87,8 @@ private:
     Mode currentMode() const;
 
     void clearTimelines();
+    // Saca la autocomprobacion del log y la pone donde se ve (v0.4).
+    void showCheckSummary();
     void loadResults();
     bool addTimelineFromReport(const QString &jsonPath);
     bool addClipmapSummary(const QString &jsonPath);

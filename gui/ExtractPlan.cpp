@@ -36,6 +36,8 @@ const qint64 kMaxCsvBytes = 64LL * 1024 * 1024;
 // moribundo leida como si fuera un digito; vale mas 0 (regla: lo que no se pudo leer vale 0)
 // que un total de 900.000 GB en el boton de confirmar.
 const qint64 kAbsurdBytes = 1LL << 50;   // 1 PiB
+// El mismo tope, en MB, para la columna 'MB' (que se usa solo si no hay bytes que valgan).
+const double kAbsurdMb = (double)kAbsurdBytes / (1024.0 * 1024.0);
 
 // Troceo de UN registro empezando en *pos. Deja *pos detras del salto de linea y dice en
 // *terminated si el registro acabo en salto de linea de verdad o si se acabo el fichero a
@@ -182,8 +184,11 @@ QString humanSize(double mb) {
 	return QString::number(mb, 'f', mb >= 10.0 ? 0 : 1) + " MB";
 }
 
+// Escrito con un 'if' y no con un '?:' entre dos concatenaciones: si algun dia se compila con
+// QT_USE_QSTRINGBUILDER, los dos brazos de ese ternario tienen tipos distintos y no compila.
 QString destText(const QString& subdir) {
-	return subdir.isEmpty() ? QString("carpeta principal") : subdir + "/";
+	if (subdir.isEmpty()) return QString("carpeta principal");
+	return subdir + "/";
 }
 
 // Un cubo del resumen: un veredicto, cuantos y cuanto pesan.
@@ -259,9 +264,10 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 	// son UTF-8 valido (los hay, salen de metadatos de un fichero roto), Qt los sustituye por
 	// el caracter de reemplazo y sigue; ni lanza ni corta el fichero por ahi.
 	QString text = QString::fromUtf8(raw);
-	// Si alguien abrio el CSV con Excel y lo guardo, vuelve con marca de orden de bytes al
-	// principio. Sin quitarla, la primera columna se llama "﻿indice" y no la encuentra
-	// nadie: el sintoma seria "el informe no trae la columna veredicto" en un fichero correcto.
+	// Si alguien abrio el CSV con Excel y lo guardo, vuelve con marca de orden de bytes (U+FEFF)
+	// pegada al principio. Sin quitarla, la primera columna deja de llamarse "indice" y pasa a
+	// llamarse "<invisible>indice", que no casa con nada: el sintoma seria un "esto no parece un
+	// .extract.csv" sobre un fichero perfectamente correcto.
 	if (!text.isEmpty() && text.at(0).unicode() == 0xFEFF) text.remove(0, 1);
 
 	qsizetype pos = 0;
@@ -316,6 +322,10 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 		// la cifra del boton. 'bytes' es EL MISMO dato sin ese redondeo, asi que se prefiere; la
 		// columna MB solo se usa si no hay bytes que valgan.
 		r.mb      = r.bytes > 0 ? (double)r.bytes / (1024.0 * 1024.0) : toMbSafe(fieldAt(rec, c_mb));
+		// La columna MB es el ultimo recurso y puede venir tan absurda como los bytes. Sin este
+		// tope, UNA fila con basura en esa columna se lleva por delante la cifra del boton, que
+		// es justo el numero por el que el usuario decide si sigue.
+		if (r.mb > kAbsurdMb) r.mb = 0.0;
 		r.date    = fieldAt(rec, c_date).trimmed();
 		r.camera  = fieldAt(rec, c_camera).trimmed();
 		r.resolution = fieldAt(rec, c_res).trimmed();
@@ -332,10 +342,11 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 	}
 
 	if (p.rows.isEmpty()) {
-		p.error = dropped > 0
-			? "el informe no trae ninguna fila completa (" + QString::number(dropped) +
-			  " cortadas o sin veredicto): " + csv_path
-			: "el informe no trae ninguna fila: " + csv_path;
+		if (dropped > 0)
+			p.error = "el informe no trae ninguna fila completa (" + QString::number(dropped) +
+			          " cortadas o sin veredicto): " + csv_path;
+		else
+			p.error = "el informe no trae ninguna fila: " + csv_path;
 		return p;
 	}
 
@@ -419,7 +430,10 @@ QStringList ExtractPlan::summaryLines() const {
 		               " (" + humanSize(k.mb) + ")";
 		// El destino va en la misma linea a proposito: es la informacion que la consola da mal
 		// (ver destSubdir()) y la que decide donde va a buscar el usuario sus ficheros.
-		if (!k.mixed) line += "  ->  " + destText(k.dest);
+		if (!k.mixed) {
+			line += "  ->  ";
+			line += destText(k.dest);
+		}
 		// Se concatena en vez de usar QString::arg(): el veredicto sale de un fichero que puede
 		// traer cualquier cosa, y un "%1" dentro del texto haria que arg() sustituyera donde no
 		// debe.

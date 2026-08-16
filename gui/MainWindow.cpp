@@ -2,6 +2,12 @@
 #include "ui_mainwindow.h"
 #include "TimelineWidget.h"
 
+// Las tres piezas de logica pura de v0.4: convierten en datos lo que el motor escribe
+// (el log de la autocomprobacion, los tres censos y el CSV del extractor). Viven aparte y
+// sin un solo QWidget para poder probarse sin pantalla — ver gui/tests/.
+#include "CensusModel.h"
+#include "ExtractPlan.h"
+
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QFileDialog>
@@ -845,6 +851,39 @@ void MainWindow::startRepair()
         return;
     }
 
+    // Sacar los videos DE VERDAD (sin ensayo) es la accion mas peligrosa de toda la
+    // herramienta: escribe cientos de GB en discos que no son suyos, y eso no se deshace.
+    // No hace falta inventarse el aviso — el ensayo ya dejo el plan calculado por el propio
+    // motor en un CSV al lado de la imagen. Se lee de ahi y se enseña con la cifra dentro.
+    if (mode == ModeExtract && !ui->checkDryRun->isChecked()) {
+        const QString csv = damaged + ".extract.csv";
+        const ExtractPlan plan = readExtractPlan(csv);
+        if (!plan.ok()) {
+            QMessageBox::information(this, "Haz primero el ensayo",
+                "Antes de escribir nada conviene ver qué se va a escribir.\n\n"
+                "Marca «Solo enseñar el plan» y pulsa el botón: el motor calcula el plan "
+                "en un momento y lo deja al lado de la imagen. Luego desmárcalo y aquí te "
+                "enseño el resumen antes de tocar el disco."
+                + (plan.error.isEmpty() ? QString() : "\n\n(" + plan.error + ")"));
+            return;
+        }
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle("Confirmar la extracción");
+        box.setText(plan.confirmLabel());
+        box.setInformativeText(plan.summaryLines().join('\n') +
+            "\n\nDestino: " + outputDir +
+            "\n\nEsto escribe en disco y no se deshace.");
+        // El boton lleva la cifra dentro a proposito: un "Aceptar" pelado no informa de nada,
+        // y aqui la diferencia entre aceptar 8 clips y aceptar 538 GB es todo.
+        QAbstractButton *go = box.addButton(plan.confirmLabel(), QMessageBox::AcceptRole);
+        QAbstractButton *no = box.addButton("Cancelar", QMessageBox::RejectRole);
+        // 'Cancelar' es el boton por defecto: si alguien pulsa Intro sin leer, no escribe.
+        box.setEscapeButton(no);
+        box.exec();
+        if (box.clickedButton() != go) return;
+    }
+
     const QString program = buildProgram();
     if (!QFileInfo::exists(program)) {
         QMessageBox::critical(this, "untrunc.exe no encontrado",
@@ -934,6 +973,65 @@ void MainWindow::handleProcessOutput()
     }
 }
 
+// Saca la autocomprobacion del log y la pone donde se ve.
+//
+// El motor se comprueba a si mismo desde v0.3c y lo dice... en el log, entre docenas de
+// lineas. Ese es EXACTAMENTE el hilo comun de todo lo que salio mal en el rescate real: la
+// informacion estaba delante y nadie la miraba. Un clip se recupero al 6 % y el numero paso
+// desapercibido; otro salio gris y hubo que abrirlo en VLC para enterarse.
+//
+// Si no aparece ninguna comprobacion, se DICE. Callar seria peor: la frase la imprime
+// profile.cpp, y si algun dia cambia, esto dejaria de encontrarla y nadie se enteraria.
+void MainWindow::showCheckSummary()
+{
+    const Mode mode = currentMode();
+    // El censo y el plan no reparan nada, asi que ahi no hay nada que comprobar y anunciar
+    // su ausencia solo seria ruido.
+    if (mode == ModeScan || mode == ModePlan) return;
+
+    const QVector<CheckReport> reports = parseCheckReports(ui->txtLog->toPlainText());
+    if (reports.isEmpty()) {
+        if (mode == ModeRepair || mode == ModeCarve || mode == ModeRefAuto || mode == ModeCheck)
+            appendLog("AVISO: el motor no informó de ninguna comprobación. "
+                      "No se puede decir si el resultado está bien.");
+        return;
+    }
+
+    int malos = 0;
+    appendLog("---");
+    appendLog(reports.size() == 1 ? "COMPROBACIÓN DEL RESULTADO:"
+                                  : QString("COMPROBACIÓN DE %1 SALIDAS:").arg(reports.size()));
+    for (const CheckReport &r : reports) {
+        QString linea;
+        if (r.frames >= 0) {
+            linea += QString("%1 fotogramas").arg(r.frames);
+            // En carving NO hay denominador a proposito: el fichero roto es un trozo de una
+            // imagen y su tamano no dice nada de ese clip. No hay que inventarselo.
+            if (r.expected >= 0) linea += QString(" de ~%1 que había").arg(r.expected);
+        }
+        if (r.decoded >= 0) {
+            if (!linea.isEmpty()) linea += "; ";
+            linea += QString("decodificados %1%2, errores %3")
+                         .arg(r.decoded).arg(r.decoded_capped ? "+" : "").arg(r.errors);
+        }
+        switch (r.level()) {
+        case CheckReport::Good: linea = "  OK    " + linea; break;
+        case CheckReport::Warn: linea = "  OJO   " + linea; malos++; break;
+        case CheckReport::Bad:  linea = "  MAL   " + linea; malos++; break;
+        }
+        appendLog(linea);
+        if (!r.warning.isEmpty()) appendLog("        " + r.warning);
+        for (const QString &h : r.hints) appendLog("        " + h);
+    }
+
+    if (malos == 0) {
+        ui->labelStatus->setText(reports.size() == 1 ? "Completado y comprobado"
+                                                     : "Completado — las salidas se comprobaron bien");
+    } else {
+        ui->labelStatus->setText(QString("Completado, pero %1 salida(s) con avisos").arg(malos));
+    }
+}
+
 void MainWindow::handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
     if (exitStatus != QProcess::NormalExit || exitCode != 0)
@@ -955,6 +1053,7 @@ void MainWindow::handleProcessFinished(int exitCode, QProcess::ExitStatus exitSt
     } else {
         ui->labelStatus->setText("Finalizó con errores");
     }
+    showCheckSummary();
     loadResults();
     setRunningState(false);
 }
@@ -983,24 +1082,44 @@ void MainWindow::loadResults()
     // Los censos de las otras dos familias (el escaneo 'Automático' corre las tres).
     // Sin esto, la GUI solo enseñaba el mapa Sony y los resultados TS/MP4 genérico
     // quedaban invisibles aunque existieran (auditoria 08-08).
+    // DEUDA 2 (segunda mitad). Antes esto contaba el array y escupia una linea de log
+    // ("Censo mp4map: 8 grabación(es)"), mientras el censo Sony si pintaba su tabla clip a
+    // clip. O sea que quien escaneaba una imagen con material mixto veia el detalle de una
+    // familia y un numero de las otras dos.
+    //
+    // Ahora las tres pasan por CensusModel, que las normaliza a una tabla comun. Y se
+    // resume con lo que de verdad hay que mirar: cuantos SOSPECHOSOS y cuantos truncados,
+    // que es lo que decide si merece la pena seguir.
     if (currentMode() != ModeRepair) {
         for (const char *suffix : {".tsmap.json", ".mp4map.json"}) {
             const QString p = ui->editDamagedPath->text().trimmed() + suffix;
             if (!QFileInfo::exists(p))
                 continue;
-            QFile f(p);
-            if (!f.open(QIODevice::ReadOnly))
+            const Census c = readCensus(p);
+            if (!c.ok()) {
+                appendLog(QString("Censo %1: no se pudo leer%2")
+                              .arg(QFileInfo(p).fileName())
+                              .arg(c.error.isEmpty() ? QString() : " — " + c.error));
                 continue;
-            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-            if (!doc.isObject())
-                continue;
-            const QJsonObject o = doc.object();
-            const QJsonArray arr = o.contains("clips") ? o.value("clips").toArray()
-                                                       : o.value("recordings").toArray();
-            appendLog(QString("Censo %1: %2 grabación(es) — detalle en %3")
-                          .arg(QString(suffix).mid(1).replace(".json", ""))
-                          .arg(arr.size())
-                          .arg(QFileInfo(p).fileName()));
+            }
+            int sospechosos = 0, truncados = 0, sin_moov = 0;
+            qint64 bytes = 0;
+            for (const CensusRow &r : c.rows) {
+                if (r.suspicious) sospechosos++;
+                if (r.truncated) truncados++;
+                if (!r.has_moov) sin_moov++;
+                bytes += r.bytes;
+            }
+            appendLog(QString("Censo %1: %2 grabación(es), %3 GB")
+                          .arg(c.familyName()).arg(c.rows.size())
+                          .arg(bytes / (1024.0 * 1024 * 1024), 0, 'f', 1));
+            if (sospechosos || truncados || sin_moov) {
+                appendLog(QString("    %1 sospechoso(s) · %2 truncado(s) · %3 sin índice")
+                              .arg(sospechosos).arg(truncados).arg(sin_moov));
+                if (sospechosos)
+                    appendLog("    los sospechosos son candidatos a NO ser ficheros: "
+                              "un 'mdat' que aparece por azar dentro de otro vídeo");
+            }
             loaded++;
         }
     }
