@@ -34,6 +34,7 @@
 #include "mp4carve.h"
 #include "extract.h"
 #include "nalfind.h"
+#include "plan.h"
 #include "profile.h"
 
 using namespace std;
@@ -110,6 +111,13 @@ void usage() {
 	     << "        result against the file's own sample table. Diagnostic only (v0.4)\n"
 	     << "  -avc-at <offset>   start here instead of guessing\n"
 	     << "  -avc-chain <n>     NALs that must chain to accept a start when searching (default 3)\n"
+	     << "-check <file> [orig] - run the post-repair self check on ANY file: does it open, how many\n"
+	     << "        frames, does a sample decode clean. Answers 'is this clip ok?' without repairing it\n"
+	     << "-check-full <file> - as '-check' but decodes the WHOLE file. Slower (minutes on multi-GB),\n"
+	     << "        and the only way to see damage that sits in the MIDDLE: the short sample skips it\n"
+	     << "-recovery-plan <image> [-damage-map <f>] [-map-origin <n>] - what is worth re-reading from a\n"
+	     << "        dying disk, and in what order: crosses the census with the clone map and ranks by how\n"
+	     << "        much VIDEO each zone unlocks, not by raw pending bytes (v0.4, piece C)\n"
 	     << "-no-check - skip the post-repair self check (frames recovered vs frames present, and a decode sample)\n"
 	     << "-ref-auto <dir_of_healthy> <broken> - rank the healthy files as candidate references (v0.3c)\n"
 	     << "-repair-auto <dir_of_healthy> <broken> - as '-ref-auto' but repairs with the winner and self-checks\n"
@@ -173,6 +181,9 @@ int main(int argc, char *argv[]) {
 	bool profile_repair = false;
 	bool fingerprint = false;
 	bool avc_walk = false;
+	bool check_only = false;
+	bool check_full = false;
+	bool recovery_plan = false;
 	off_t avc_at = -1;
 	int avc_chain = 3;
 	off_t arg_offset = -1;
@@ -272,6 +283,9 @@ int main(int argc, char *argv[]) {
 			else if (a == "damage-map") arg_damage_map = kExpectArg;
 			else if (a == "map-origin") arg_map_origin = kExpectArg;
 			else if (a == "avc-walk") avc_walk = true;
+			else if (a == "check") check_only = true;
+			else if (a == "check-full") { check_only = true; check_full = true; }
+			else if (a == "recovery-plan") recovery_plan = true;
 			else if (a == "avc-at") arg_avc_at = kExpectArg;
 			else if (a == "avc-chain") arg_avc_chain = kExpectArg;
 			else if (a == "dry-run") dry_run = true;
@@ -411,6 +425,21 @@ int main(int argc, char *argv[]) {
 		// contrastar contra el indice del propio fichero cuando lo tenga. Es diagnostico:
 		// no toca nada del camino que produce el fichero que se lleva el usuario.
 		if (avc_walk) return avcWalkReport(ok, avc_at, avc_chain);
+		// v0.4 paso 12 (pieza C): que releer de un disco moribundo, y en que orden.
+		if (recovery_plan) {
+			PlanOptions po;
+			po.damage_map = damage_map;
+			po.map_origin = map_origin;
+			return recoveryPlan(ok, po);
+		}
+		// La misma autocomprobacion que corre despues de reparar, pero sobre un fichero
+		// CUALQUIERA. Hacia falta para poder responder "¿este clip esta bien?" sin
+		// repararlo primero: es la pregunta que abre cualquier tanda, y hasta ahora la
+		// unica forma de contestarla era reparar y mirar el informe.
+		if (check_only) {
+			printRepairCheck(verifyRepairOutput(ok, corrupt.empty() ? string() : corrupt, check_full));
+			return 0;
+		}
 		if (profile_index) {indexProfileLibrary(ok); return 0;}
 		if (profile_match || profile_repair) {
 			chkC();   // <dir_de_perfiles> <fichero_roto>

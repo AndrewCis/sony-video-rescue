@@ -3191,12 +3191,25 @@ RawVideoHint sniffRawVideoParams(const string& filename, off_t max_scan_bytes) {
 	map<pair<int, int>, int> votes;
 	int avc_hits = 0;
 	off_t pos = 0;
+	bool first_chunk = true;
 	while (pos < limit) {
 		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, limit - pos));
 		file.seek(pos);
 		file.readChar((char*)buf.data(), to_read);
 
-		for (size_t i = 4; i + 64 <= to_read; i++) {
+		// El solape existe para que un SPS a caballo entre dos trozos no se pierda, pero
+		// arrancando siempre en 4 los ultimos ~188 bytes de cada trozo se examinan DOS
+		// veces, y un mismo SPS en la costura vota dos veces. Eso no es cosmetico: derrota
+		// el umbral 'best >= 2' de abajo, que existe precisamente para exigir MAS DE UNA
+		// coincidencia — un unico SPS accidental bien delimitado en la costura bastaria
+		// para declarar el fichero HEVC con esa resolucion.
+		//
+		// A partir del segundo trozo se empieza justo detras de lo ya examinado: el primer
+		// byte nuevo es el siguiente al ultimo que miro la vuelta anterior.
+		const size_t start_i = first_chunk ? 4 : (OVERLAP - 63);
+		first_chunk = false;
+
+		for (size_t i = start_i; i + 64 <= to_read; i++) {
 			// La cabecera de un NAL son uno o dos bytes muy comunes: encontrarlos no
 			// significa nada por si solo. Solo cuenta si viene DELIMITADA como en un
 			// stream real — start code Annex-B, o prefijo de longitud de 4 bytes

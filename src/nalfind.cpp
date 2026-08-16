@@ -95,7 +95,8 @@ int avcLengthSizeFromConfig(const uchar* avcc, size_t len) {
 }
 
 AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
-                const SpsInfo* sps, int length_size, size_t max_units) {
+                const SpsInfo* sps, int length_size, size_t max_units, int size_ratio,
+                uint32_t* learned_io) {
 	AvcWalk w;
 	w.length_size = length_size;
 	w.used_sps = (sps != nullptr && sps->is_ok);
@@ -132,6 +133,26 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 		return w.used_sps && n.len >= MIN_SLICE_BYTES;
 	};
 
+	// Tope aprendido del propio fichero (ver la cabecera). Se calcula una sola vez, con las
+	// primeras unidades ya cerradas, y a partir de ahi no se vuelve a tocar: si se
+	// recalculara con lo que va entrando, una unidad monstruosa subiria el listón y dejaría
+	// pasar la siguiente.
+	const size_t APRENDER_CON = 12;
+	uint32_t max_nal = learned_io ? *learned_io : 0;
+	auto learnLimit = [&]() {
+		if (size_ratio <= 0 || max_nal || w.units.size() < APRENDER_CON) return;
+		vector<uint32_t> v;
+		v.reserve(w.units.size());
+		for (const AvcUnit& u : w.units) v.push_back(u.size);
+		sort(v.begin(), v.end());
+		const uint32_t median = v[v.size() / 2];
+		if (median == 0) return;
+		// Techo por si la mediana sale minuscula en un flujo raro: nunca por debajo de 1 MB,
+		// para no cortar un keyframe legitimo.
+		max_nal = max<uint32_t>((uint32_t)size_ratio * median, 1u * 1024 * 1024);
+		if (learned_io) *learned_io = max_nal;
+	};
+
 	auto closeAu = [&](size_t end_rel) {
 		if (!open) return;
 		AvcUnit u;
@@ -156,6 +177,17 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 			w.stop = (len - rel < (size_t)length_size + 1)
 			         ? "fin de los datos a mitad de cabecera"
 			         : "cabecera de NAL invalida o longitud fuera de rango";
+			break;
+		}
+
+		// El tope aprendido. Va ANTES de cualquier otra cosa: un NAL que no puede ser un
+		// fotograma de este fichero no debe abrir ni cerrar nada, solo cortar el recorrido
+		// para que el llamante se reenganche.
+		learnLimit();
+		if (max_nal && n.len > max_nal) {
+			w.bad_at_nal = nal_index;
+			w.stop = ss("NAL de ", n.len, " bytes: imposible en este fichero (tope aprendido ",
+			            max_nal, ")");
 			break;
 		}
 
@@ -244,7 +276,7 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 }
 
 off_t avcFindStart(const uchar* data, size_t len, off_t base,
-                   int length_size, int chain) {
+                   int length_size, int chain, uint32_t max_nal) {
 	if (!data || len == 0) return -1;
 	if (length_size < 1 || length_size > 4) return -1;
 	if (chain < 1) chain = 1;
@@ -255,6 +287,7 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 	for (size_t i = 0; i + min_room <= len; i++) {
 		RawNal first = readNal(data + i, len - i, length_size);
 		if (!first.ok) continue;
+		if (max_nal && first.len > max_nal) continue;
 		// El primero ademas tiene que poder ABRIR una unidad: reengancharse a mitad de
 		// imagen deja un fotograma cortado que decodifica basura, y basura que parece
 		// valida es peor que un hueco (freeze beats glitch).
@@ -266,6 +299,7 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 		for (int k = 0; k < chain; k++) {
 			RawNal n = readNal(data + at, len - at, length_size);
 			if (!n.ok) { ok = false; break; }
+			if (max_nal && n.len > max_nal) { ok = false; break; }
 			at += n.total;
 			linked++;
 			if (at >= len) break;   // se acabaron los datos: cuenta lo encadenado
@@ -386,6 +420,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain) {
 	int reengages = 0;
 	off_t skipped = 0;
 	const int MAX_REENGAGES = 10000;
+	uint32_t learned_max = 0;   // el tope se aprende una vez y sobrevive a las ventanas
 
 	while (at < total) {
 		size_t want = (size_t)min<off_t>((off_t)win, total - at);
@@ -396,7 +431,8 @@ int avcWalkReport(const string& path, off_t start_at, int chain) {
 			f.readChar((char*)buf.data(), want);
 		} catch (...) { stop = "no se pudo leer del fichero"; bad_at = at; break; }
 
-		AvcWalk w = avcWalk(buf.data(), want, at, sps.is_ok ? &sps : nullptr, length_size, 0);
+		AvcWalk w = avcWalk(buf.data(), want, at, sps.is_ok ? &sps : nullptr, length_size, 0,
+		                    20, &learned_max);
 
 		const bool at_eof = (at + (off_t)want >= total);
 		if (w.units.empty()) {
@@ -405,7 +441,16 @@ int avcWalkReport(const string& path, off_t start_at, int chain) {
 			// Aqui no hay video que recorrer. Puede ser el final, o puede ser un trozo de
 			// OTRA pista entrelazada en medio (audio PCM, timecode) o una region ilegible.
 			// Reengancharse es justamente lo que el motor no sabia hacer sin marcadores.
-			off_t found = avcFindStart(buf.data(), want, at, length_size, chain);
+			//
+			// La busqueda arranca en el byte SIGUIENTE, no en 'at': si el recorrido acaba
+			// de fracasar justo ahi, volver a proponer ese mismo offset es un bucle — y era
+			// un bucle real, no teorico: la busqueda devolvia el mismo comienzo falso y el
+			// recorrido se rendia con "no se pudo avanzar". Asi el avance esta garantizado.
+			const size_t from = 1;
+			off_t found = (want > from)
+			              ? avcFindStart(buf.data() + from, want - from, at + (off_t)from,
+			                             length_size, chain, learned_max)
+			              : -1;
 			if (found > at && reengages < MAX_REENGAGES) {
 				logg(V, "  reenganche: ", at, " -> ", found, " (", human(found - at), " saltados)\n");
 				skipped += found - at;

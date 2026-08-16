@@ -123,7 +123,15 @@ struct RepairCheck {
 
 // `damaged` sirve para estimar cuantos fotogramas HABIA (tamano / peso por fotograma);
 // puede ir vacio si no se sabe.
-RepairCheck verifyRepairOutput(const std::string& out_path, const std::string& damaged);
+//
+// `full` decodifica el fichero ENTERO en vez de la muestra corta. La muestra basta para el
+// fallo que motivo la autocomprobacion —un fichero que sale gris lo hace en TODOS los
+// fotogramas— pero NO para un fichero con regiones dañadas EN MEDIO: ahi los primeros 60
+// fotogramas salen limpios y el daño esta a la mitad. Medido sobre los clips '_huecos' del
+// rescate real: cuatro de cinco daban "abre y decodifica limpio" con la muestra corta.
+// Cuesta minutos en ficheros de varios GB, por eso no es el modo por defecto.
+RepairCheck verifyRepairOutput(const std::string& out_path, const std::string& damaged,
+                               bool full = false);
 void printRepairCheck(const RepairCheck& c);
 
 // --- Eleccion automatica de referencia (v0.3c) --------------------------------------

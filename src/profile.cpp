@@ -59,6 +59,32 @@ double jsonNum(const string& doc, const string& key, double def = 0, size_t from
 	try { return stod(doc.substr(p, end - p)); } catch (...) { return def; }
 }
 
+// jsonNum devuelve un double y las fichas las escribe CUALQUIERA: un '(int)' sobre un
+// double fuera de rango es comportamiento indefinido, y en la practica da el valor mas
+// negativo del tipo. Medido con una ficha hostil: width 1e30 -> -2147483648,
+// profile_bytes 1e30 -> -9223372036854775808 (impreso como "-8796093022208 MB").
+//
+// Y la consecuencia no es cosmetica: la criba dura de resolucion de matchProfile es
+// 'if (target.width > 0 && e.fp.width > 0)', asi que un width NEGATIVO se la salta — y esa
+// criba es justo la que evita el caso de la pantalla gris (trampa 62). O sea que una ficha
+// con un numero absurdo desactiva la proteccion en vez de descartarse.
+//
+// Se acota ademas con rangos de sentido comun: por debajo de eso, el valor no vale y es
+// mejor un 0 (que simplemente no puntua) que un numero que miente.
+int jsonInt(const string& doc, const string& key, int lo, int hi, size_t from = 0) {
+	const double v = jsonNum(doc, key, 0, from);
+	if (!(v == v)) return 0;                       // NaN
+	if (v < (double)lo || v > (double)hi) return 0;
+	return (int)v;
+}
+
+off_t jsonOff(const string& doc, const string& key, size_t from = 0) {
+	const double v = jsonNum(doc, key, 0, from);
+	if (!(v == v)) return 0;
+	if (v < 0 || v > 9.0e18) return 0;
+	return (off_t)v;
+}
+
 // El nombre del codec del contenedor -> familia comparable
 string codecFamily(const string& name) {
 	if (name == "hvc1" || name == "hev1" || name == "hevc") return "hevc";
@@ -271,6 +297,16 @@ MediaFingerprint probeFingerprint(const string& filename) {
 	} catch (...) {
 		// sin moov o ilegible: se sigue por los datos
 	}
+	// El unmute que faltaba. El mute() de arriba no tenia pareja en NINGUN camino —ni el
+	// normal ni el del catch—, asi que libav se quedaba mudo para el RESTO del proceso: una
+	// funcion de diagnostico apagaba los avisos del decodificador de todo lo que viniera
+	// despues. Se nota sobre todo en '-repair-auto', que llama a esto por cada candidato
+	// antes de reparar de verdad.
+	//
+	// Aviso para quien venga: mute() NO silencia el logg del proyecto (la macro solo mira
+	// g_log_mode, nunca g_muted), solo baja el nivel de libav y enciende una bandera que se
+	// consulta en tres sitios de mp4.cpp. Silencia menos de lo que su nombre promete.
+	unmute();
 	g_mp4 = nullptr;
 
 	// --- 2. firma del MODO de grabacion --------------------------------------
@@ -394,9 +430,9 @@ vector<ProfileEntry> loadProfileLibrary(const string& dir) {
 		e.fp.brand = jsonStr(doc, "ftyp");
 		e.fp.container = "iso-bmff";
 		e.fp.from_moov = true;
-		e.bytes = (off_t)jsonNum(doc, "profile_bytes");
-		e.fp.gop_bytes = (off_t)jsonNum(doc, "gop_bytes");
-		e.fp.bytes_per_frame = (off_t)jsonNum(doc, "bytes_per_frame");
+		e.bytes = jsonOff(doc, "profile_bytes");
+		e.fp.gop_bytes = jsonOff(doc, "gop_bytes");
+		e.fp.bytes_per_frame = jsonOff(doc, "bytes_per_frame");
 		e.fp.maker = jsonStr(doc, "maker");
 
 		// las pistas se listan una por linea; se recorre el array a mano
@@ -411,8 +447,8 @@ vector<ProfileEntry> loadProfileLibrary(const string& dir) {
 			const string handler = jsonStr(tr, "handler");
 			if (handler == "vide" && e.fp.vcodec.empty()) {
 				e.fp.vcodec = codecFamily(codec);
-				e.fp.width = (int)jsonNum(tr, "width");
-				e.fp.height = (int)jsonNum(tr, "height");
+				e.fp.width = jsonInt(tr, "width", 16, 16384);
+				e.fp.height = jsonInt(tr, "height", 16, 16384);
 				e.fp.fps = jsonNum(tr, "fps");
 				if (e.fp.fps <= 0) {   // fichas antiguas sin el campo
 					double ts = jsonNum(tr, "timescale"), cd = jsonNum(tr, "constant_duration");
@@ -420,7 +456,7 @@ vector<ProfileEntry> loadProfileLibrary(const string& dir) {
 				}
 			} else if ((handler == "soun" || isAudioCodec(codec)) && e.fp.acodec.empty()) {
 				e.fp.acodec = codec;
-				e.fp.sample_rate = (int)jsonNum(tr, "sample_rate");
+				e.fp.sample_rate = jsonInt(tr, "sample_rate", 1, 768000);
 			}
 			pos = end + 1;
 			if (doc.find('{', pos) == string::npos || doc.find(']', pos) < doc.find('{', pos)) break;
@@ -707,7 +743,7 @@ int decodeCountFrames(const string& path, int* errors, int max_frames, double ma
 //     el numero correcto de fotogramas y ser una pantalla gris de punta a punta — paso
 //     con un clip GoPro reparado con la referencia de otra resolucion, y lo descubrio el
 //     usuario en VLC, no el programa. El decodificador ya lo estaba diciendo.
-RepairCheck verifyRepairOutput(const string& out_path, const string& damaged) {
+RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bool full) {
 	RepairCheck c;
 
 	// 1. cuantos fotogramas habia
@@ -733,7 +769,10 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged) {
 	// numero 300. Con la referencia equivocada fueron 400 errores de 400.
 	mute();
 	int errs = 0;
-	int dec = decodeCountFrames(out_path, &errs, 60, 4.0);
+	// Con 'full' no hay tope: se decodifica el fichero entero. Es lo unico que ve el dano
+	// que esta EN MEDIO — la muestra corta se lo salta por construccion.
+	int dec = full ? decodeCountFrames(out_path, &errs, 0, 0)
+	               : decodeCountFrames(out_path, &errs, 60, 4.0);
 	unmute();
 	c.opened = dec >= 0;
 	c.frames_decoded = dec > 0 ? dec : 0;
@@ -747,8 +786,16 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged) {
 		c.verdict = "abre pero no decodifica ni un fotograma";
 		c.worrying = true;
 	} else if (c.decode_errors > c.frames_decoded / 10) {
-		c.verdict = ss("decodifica con errores (", c.decode_errors, " en ", c.frames_decoded,
-			" fotogramas): sospecha de referencia equivocada");
+		// El "sospecha de referencia equivocada" solo tiene sentido DESPUES de reparar.
+		// Cuando esto corre sobre un fichero suelto ('-check') no hay ninguna referencia de
+		// la que sospechar, y ese texto mandaba a buscar una causa que no existe. Lo que
+		// dice el dato ahi es otra cosa: cuantos fotogramas del fichero estan rotos.
+		if (damaged.empty())
+			c.verdict = ss("decodifica con errores: ", c.decode_errors, " fotogramas rotos de ",
+				c.frames_decoded, " leidos");
+		else
+			c.verdict = ss("decodifica con errores (", c.decode_errors, " en ", c.frames_decoded,
+				" fotogramas): sospecha de referencia equivocada");
 		c.worrying = true;
 	} else if (c.expected_frames > 0 && c.frames_declared > 0 &&
 	           c.frames_declared < c.expected_frames * 3 / 4) {

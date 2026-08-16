@@ -73,7 +73,20 @@ for ($i = 0; $i -lt $bytes.Length - 4; $i++) {
   if ($bytes[$i] -eq 0x46 -and $bytes[$i+1] -eq 0x49 -and $bytes[$i+2] -eq 0x4C -and $bytes[$i+3] -eq 0x45) { $n++ }
 }
 W ("  registros 'FILE' encontrados: {0}" -f $n)
-if ($n -gt 0) { W "  -> el indice de archivos SOBREVIVIO al menos en parte: se pueden sacar NOMBRES" }
-else { W "  -> no hay registros de archivo en este GB (el MFT esta mas adentro o se perdio)" }
+# OJO con este umbral: 'FILE' son CUATRO bytes, y en 1 GB una secuencia de 4 bytes concreta
+# aparece ~0,25 veces por puro azar... pero en 25 GB salieron 95, muy por encima del ruido, y
+# aun asi eran IRRELEVANTES. Un indice real son miles de registros SEGUIDOS, no coincidencias
+# sueltas repartidas. Con la regla vieja ('$n -gt 0' -> "SOBREVIVIO") esas 95 habrian cantado
+# un hallazgo que no existe y mandado a buscar nombres donde no los hay. Ver BITACORA
+# trampas 86 y 87.
+if ($n -ge 1000) {
+  W "  -> hay MUCHOS registros: puede que el indice sobreviva. Comprueba que esten SEGUIDOS antes de fiarte"
+} elseif ($n -gt 0) {
+  W ("  -> {0} coincidencias sueltas: NO es un indice. En 1 GB, 4 bytes concretos salen ~0,25 veces por azar," -f $n)
+  W "     y un indice real son miles de registros contiguos. No busques nombres por aqui"
+} else {
+  W "  -> no hay registros de archivo en este GB (el indice esta mas adentro, o el volumen no es NTFS:"
+  W "     exFAT no tiene MFT y guarda los nombres en entradas de directorio UTF-16 - trampa 84)"
+}
 
 $log -join "`r`n" | Out-File $out -Encoding utf8

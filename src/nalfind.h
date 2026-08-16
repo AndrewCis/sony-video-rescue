@@ -66,8 +66,32 @@ struct AvcWalk {
 // OTRA camara SliceInfo puede partir de mas o de menos, y eso es peor que no partir.
 //
 // 'max_units' = 0 significa sin tope.
+//
+// TOPE AUTO-CALIBRADO DE TAMANO. Lo destapo la verificacion cruzada contra ocho ficheros
+// SANOS de la biblioteca real: cuadraba en cinco y en tres no, y el fallo era siempre el
+// mismo — el recorrido iba bien decenas o centenares de muestras, entraba en un trozo de
+// OTRA pista entrelazada (audio, timecode), leia cuatro bytes cualesquiera como longitud y
+// se tragaba de golpe 4,6 MB / 17,6 MB / 67,4 MB. A partir de ahi todo lo demas se
+// desalinea.
+//
+// Un tope FIJO no sirve: 4,6 MB es absurdo en 1080p (mediana medida 129 KB) y perfectamente
+// normal en 4K (mediana 406 KB). Asi que el tope se aprende del propio fichero: tras las
+// primeras unidades se toma su mediana y se rechaza cualquier NAL que la supere por mas de
+// 'size_ratio' veces. Dentro de una misma grabacion los fotogramas se parecen entre si —esa
+// es toda la idea—, y 20x es deliberadamente generoso: un keyframe rara vez pasa de 5x un
+// fotograma normal.
+//
+// Rechazar no es rendirse: el recorrido para ahi y el llamante se reengancha con
+// avcFindStart, que es justo lo que hay que hacer al toparse con otra pista.
+// 'size_ratio' = 0 apaga el tope.
+//
+// 'learned_io' permite CONSERVAR el tope entre llamadas, que es lo que hace falta cuando se
+// recorre un fichero grande por ventanas: si cada ventana volviera a aprender de cero, sus
+// primeras unidades quedarian sin proteger — y una ventana que arranca justo encima de otra
+// pista no llega a aprender nada. Entra 0 = "todavia no se sabe"; sale con el tope aprendido.
 AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
-                const SpsInfo* sps, int length_size = 4, size_t max_units = 0);
+                const SpsInfo* sps, int length_size = 4, size_t max_units = 0,
+                int size_ratio = 20, uint32_t* learned_io = nullptr);
 
 // Busca hacia delante el proximo comienzo plausible de unidad de acceso, exigiendo una
 // cadena de 'chain' NALs encadenados por longitud. Devuelve el offset ABSOLUTO, o -1.
@@ -76,8 +100,14 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 // otra pista (audio PCM, timecode) sin tener ni indice ni marcadores. Medido: tras el
 // corte de un recorrido en un Canon real, exigiendo cadena de 3 aparece UN SOLO
 // candidato en 192.320 bytes de PCM+timecode+relleno, y es el sitio exacto.
+//
+// 'max_nal' (0 = sin tope) aplica el MISMO criterio de tamano que el recorrido. Sin el, la
+// busqueda y el recorrido discrepan: la busqueda acepta un comienzo que el recorrido va a
+// rechazar acto seguido, y el resultado es peor que no reengancharse — un comienzo falso
+// consume el sitio del bueno. Medido: en un .MOV sano la cadena de 3 aceptaba un comienzo
+// 30 KB antes del real, y ahi se paraba todo.
 off_t avcFindStart(const uchar* data, size_t len, off_t base,
-                   int length_size = 4, int chain = 3);
+                   int length_size = 4, int chain = 3, uint32_t max_nal = 0);
 
 // lengthSizeMinusOne + 1 leido de un 'avcC'. 0 si no se pudo. El camino clasico lo tiene
 // FIJO a 4 y nunca lee ese byte (avc-config.cpp salta de la version al numero de SPS),

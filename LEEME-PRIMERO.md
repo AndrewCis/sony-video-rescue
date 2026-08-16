@@ -40,6 +40,12 @@ en vez de ruido) que fingir magia.
     reparación, `-verify` de la biblioteca, `-ref-auto`/`-repair-auto` para elegir la
     referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
     fallos reales del rescate: ver BITACORA §3 trampas 57-69.
+  - **v0.4 bloque 2 ⚠️** (2026-08-16): el **segmentador H.264 sin AUD** (`-avc-walk`), que
+    recorre los fotogramas sin necesitar marcadores y acierta **muestra a muestra en 7 de 9
+    ficheros sanos** (los dos que falla exigen 214 reenganches; ver el límite en
+    `PLAN-v0.4.md`); el **plan por valor** (`-recovery-plan`), que reproduce el caso real;
+    `src/census.{h,cpp}`; y los diagnósticos `-check` / `-check-full`. Falta conectar el
+    segmentador a la reparación (paso 10).
   - **v0.4 bloque 1 ✅** (2026-08-16, commit `d95bb3b`): **once arreglos de corrección**
     salidos de dos revisiones multiagente adversariales, todos medidos. Cuatro mataban o
     falseaban una corrida entera, dos corrompían el fichero de salida, y tres los encontró
@@ -153,9 +159,23 @@ untrunc -extract -dst <dir> [-dst-more <d2,d3>] <imagen>
 untrunc -verify  -dst <dir> [-dst-more <d2,d3>] <imagen>
       # ¿está todo? Compara POR TAMAÑO contra el censo, no por presencia.
 
+# Qué merece la pena releer de un disco moribundo, y en qué orden (v0.4, pieza C)
+untrunc -recovery-plan [-damage-map <mapa>] <imagen>
+      # cruza el censo con el mapa del clonado y ordena las zonas por cuánto VÍDEO
+      # desbloquean, no por bytes pendientes. En el rescate real: de 6.491 MB pendientes,
+      # solo 1.157 caían dentro de un vídeo. Imprime también los comandos de relectura.
+
 # Elegir la referencia sin ayuda (v0.3c)
 untrunc -ref-auto    <dir_de_sanos> <dañado>        # lista ordenada de referencias
 untrunc -repair-auto <dir_de_sanos> <dañado>        # repara con la mejor y se autocomprueba
+
+# Diagnóstico (v0.4) — miden, no tocan nada
+untrunc -check      <fichero>                       # ¿este clip está bien? (muestra corta)
+untrunc -check-full <fichero>                       # el fichero ENTERO: ve el daño de en medio
+untrunc -avc-walk   <fichero>                       # recorre NALs de H.264 SIN necesitar AUD y
+      # contrasta contra el índice del propio fichero. Con '-avc-at <offset>' arranca donde
+      # le digas y con '-avc-chain <n>' cambia cuántos NALs deben encadenar para aceptar un
+      # comienzo (3 por defecto: cero falsos positivos medidos).
 ```
 `ref.mp4` = un clip SANO de la misma cámara y **mismo modo de grabación** (esto
 último importa para el audio — ver BITACORA.md §6). Si no tienes ninguno, usa

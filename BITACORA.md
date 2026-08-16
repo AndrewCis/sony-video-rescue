@@ -918,8 +918,76 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     interna. El discriminador que evitó el falso positivo: aparecieron **95 coincidencias de
     "FILE" en 25 GB** cuando por azar saldrían ~6 — por encima del ruido (trampa 86) y aun así
     irrelevantes, porque **un índice real son miles de registros SEGUIDOS, no 95 sueltos**.
-    Ojo: `analizar-inicio.ps1` conserva la regla contraria (`if ($n -gt 0)` → "el indice
-    SOBREVIVIO"); con 95 habría cantado un hallazgo que no existe.
+    Ojo: `analizar-inicio.ps1` conservaba la regla contraria (`if ($n -gt 0)` → "el indice
+    SOBREVIVIO"); con 95 habría cantado un hallazgo que no existe. **Corregido el mismo
+    día**: ahora exige miles de registros y, por debajo, dice explícitamente que no es un
+    índice y por qué. Lo mismo con `prioridad.ps1`, que queda marcado como superado por
+    `-recovery-plan`.
+
+    Y un detalle del repo que cuesta un rato descubrir: los `.ps1` de aquí son **ASCII puro
+    a propósito**. PowerShell los lee como ANSI, así que meter un guion largo UTF-8 en un
+    comentario rompe el análisis del fichero **entero**, con un error que además señala a
+    otra línea ("falta la cadena en el terminador"). Se pisó al escribir esta misma
+    corrección.
+
+### El bloque de capacidad v0.4 (2026-08-16)
+
+90. **Dos ficheros no son una verificación: la prueba cruzada bajó el segmentador de
+    "7 de 9".** El recorrido de NALs cuadraba muestra a muestra con el índice en
+    los dos ficheros con los que se construyó (76 de 76 y 598 de 598), y con eso parecía
+    cerrado. Al pasarlo por **ocho** ficheros sanos de la biblioteca real falló en tres, y el
+    fallo era siempre el mismo y grave: al entrar en un trozo de otra pista entrelazada leía
+    cuatro bytes cualesquiera como longitud de NAL y se tragaba **4,6 / 17,6 / 67,4 MB** de
+    golpe. Un tope fijo no sirve —4,6 MB es absurdo en 1080p y normal en 4K—, así que hay que
+    **aprenderlo del propio fichero**: la mediana de las primeras unidades por 20.
+
+    El segundo fallo lo destapó el primero al quitarse de en medio: **la búsqueda de comienzo
+    y el recorrido usaban criterios distintos**, así que la búsqueda proponía un sitio que el
+    recorrido rechazaba, volvía a proponer el mismo y se rendía. Compartir el tope y arrancar
+    la búsqueda en el byte siguiente llevó un fichero de **30 de 408 a 408 de 408**.
+
+    Lo que queda es un límite medido y honesto: **acierta mientras no tenga que reengancharse
+    mucho**. Con 2 y 13 reenganches, exacto; con 214, se desalinea. Cada reenganche es una
+    oportunidad de caer en un comienzo falso, y desde ahí sigue produciendo unidades de
+    tamaño creíble que ya no cuadran — el peor tipo de error, el que no se ve.
+
+88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
+    "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
+    para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—
+    pero es ciega por construcción para un fichero con regiones dañadas a la mitad. Medido
+    sobre los cinco clips `_huecos` del rescate real: **cuatro de los cinco daban "el
+    resultado abre y decodifica limpio"**, y al decodificarlos enteros uno tenía 77
+    fotogramas rotos de 618 y otro **9.084 de 10.014**. La muestra corta sigue siendo la
+    correcta por defecto (la larga cuesta minutos en ficheros de GB y una comprobación cara
+    acaba desactivada, trampa 69), pero hacía falta poder pedir la completa: es `-check-full`.
+    Y de paso: el veredicto decía *"sospecha de referencia equivocada"* incluso cuando no
+    había ninguna referencia —al comprobar un fichero suelto— y mandaba a buscar una causa
+    inexistente.
+
+89. **Un porcentaje de bytes dañados NO predice cuánto vídeo se pierde, ni de lejos.** Los
+    clips `_huecos-Npct` llevan en el nombre el porcentaje de bytes ilegibles, y ese número
+    es honesto: medido por densidad de ceros sale 3,0 % / 4,6 % / 12,7 % frente a etiquetas
+    de 2 / 3 / 12 %. Pero lo que se pierde al decodificar no se parece:
+
+    | clip | etiqueta | fotogramas buenos | ¿cuadra? |
+    |---|---|---|---|
+    | c0577 | 3 % | 18.253 de 18.732 (97,4 %) | sí |
+    | c0816 (iPhone 8) | 12 % | 541 de 618 (87,5 %) | sí |
+    | c1014 (Canon 70D) | 12 % | 12.851 de 14.615 (88 %) | sí |
+    | c0937 (Canon 70D) | **3 %** | **1.266 de 11.550 (11 %)** | **NO** |
+    | c0973 (Canon 70D) | **2 %** | **930 de 10.014 (9 %)** | **NO** |
+
+    O sea que dos clips con la MISMA etiqueta del 3 % pierden el 2,6 % y el 89 % del vídeo
+    respectivamente. **Tres de los cinco se comportan exactamente como dice su etiqueta**,
+    así que no es un sesgo general de la medida ni la dispersión de la trampa 79: a c0973 y
+    c0937 les pasa **otra cosa**, todavía sin diagnosticar. Lo confirma un segundo método
+    independiente: el recorrido de NALs cuadra con el índice en 540 de 618 muestras en el
+    iPhone —que coincide con los 541 que decodifican— y solo en 30 de 10.014 en c0973. Y se
+    descartó la explicación fácil: los ficheros miden **exactamente** los bytes que declara
+    el censo, así que no hay desplazamiento, y la densidad de ceros medida (3,0 / 4,6 /
+    12,7 %) coincide con las etiquetas, así que las etiquetas no mienten. La lección para el
+    producto: **el nombre del fichero no puede ser el único diagnóstico**, y por eso ahora
+    hay un `-check-full` que lo mide de verdad en vez de deducirlo.
 
 ---
 

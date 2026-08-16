@@ -1,3 +1,14 @@
+# SUPERADO por 'untrunc -recovery-plan <imagen>' (v0.4 paso 12, src/plan.cpp).
+#
+# Se queda como referencia historica: es el original del que salio la pieza C. El comando
+# hace lo mismo y ademas corrige tres defectos que este tiene:
+#   1. emite un rango POR CLIP, asi que un clip con dano en dos sitios lejanos genera un
+#      comando que abarca todo el hueco entre ellos;
+#   2. duplica comandos cuando dos clips comparten zona;
+#   3. lleva el total pendiente HARDCODEADO en 6536 MB, un numero que se quedo viejo durante
+#      el propio rescate (la medida real, reproducida por el comando, es 6491,1 MB).
+# Ademas las rutas de aqui apuntan a 'E:', que ya no es la letra de ese disco (hoy 'H:').
+#
 # Lista de zonas a recuperar ORDENADAS POR VALOR: cuantos MB de video real desbloquea
 # cada una. Con el disco a ~3 s por bloque fallido, recorrer los 6,5 GB en orden serian
 # ~87 horas; yendo a lo que mas vale se recupera casi todo en una fraccion.

@@ -1,7 +1,8 @@
 # PLAN v0.4 — De "no perder" a "ganar capacidad"
 
 > Documento vivo. Última actualización: **2026-08-16**.
-> Estado: **bloque 1 cerrado y verificado** (commit `d95bb3b`). Bloques 2 y 3 abiertos.
+> Estado: **bloque 1 cerrado y verificado** (`d95bb3b`). **Bloque 2: pasos 9, 11, 12 y 13
+> hechos**; falta el 10, que es el más arriesgado del plan. Bloque 3 abierto.
 >
 > Este plan nace del rescate real de 2026-08-05/16 (1015 clips de un disco moribundo,
 > 538.4 GB entregados) y de **dos revisiones multiagente con verificación adversarial**
@@ -85,11 +86,46 @@ Copiado del informe de revisión, sin suavizar:
   genérico, TS, `-extract`, `-verify` y perfiles sale byte-idéntico **sin estar probado**.
   "Byte-idéntico" no es "verificado": es "no rompí lo que el banco sí mira".
 
+### ⚠️ Y lo que no se comprobó del bloque 2 *(se adelanta aquí a propósito: si vas a leer una sola sección de este documento, que sean las dos juntas)*
+
+- **El segmentador no está conectado a la reparación** (paso 10). Que recorra 1,72 GB de
+  c0876 significa que los fotogramas están ahí y se sabe dónde — **no** que salga un MP4
+  reproducible.
+- **Y no acierta siempre: 7 de 9 ficheros sanos.** Falla justo en los que exigen muchos
+  reenganches (214). Antes de conectarlo a la reparación hay que cerrar eso, o el paso 10
+  produciría ficheros desalineados con muy buena pinta. Los tres recorridos de c0876, c0877
+  y c0887 tienen 1, 1 y 2 reenganches — están en la zona buena —, pero eso hay que
+  comprobarlo por fichero, no darlo por hecho.
+- **`lengthSizeMinusOne` se lee pero no se usa** para cambiar el recorrido del camino
+  clásico: el cambio es inerte a propósito. Y no hay ningún fichero con prefijo distinto de
+  4 con el que probarlo.
+- **El arreglo del doble conteo del olfateador no se pudo demostrar.** Es correcto por
+  construcción (los bytes de la costura ya no se examinan dos veces), pero sobre el material
+  del banco la huella sale **idéntica** antes y después, así que no hay medida que lo
+  respalde. Haría falta fabricar un fichero con un SPS plantado justo en la costura de los
+  8 MB — está especificado en `casos/investigacion-2026-08-16/` y no está hecho.
+- **`-check-full` sobre 4 GB tarda minutos** y no tiene tope; en una biblioteca entera eso
+  no es usable tal cual.
+- **c0937 y c0973 siguen sin diagnóstico.** Se sabe que pierden ~90 % del vídeo con un 2-3 %
+  de bytes dañados, y se descartaron el desplazamiento y una etiqueta mentirosa. No se sabe
+  por qué.
+
 ---
 
-## Bloque 2 — Capacidad ⬜ ABIERTO (verificable sin el disco dañado)
+## Bloque 2 — Capacidad ⚠️ CASI (verificable sin el disco dañado)
 
-### Paso 9 — Segmentador H.264 sin AUD *(el siguiente)*
+| paso | qué | estado |
+|---|---|---|
+| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ⚠️ hecho y contrastado contra verdad conocida: **exacto en 7 de 9** ficheros sanos, con el límite medido y entendido |
+| 10 | Conectarlo a la reparación | ⬜ **abierto — el más arriesgado del plan** |
+| 11 | `src/census.{h,cpp}` | ✅ hecho (movimiento puro, `-verify` da los mismos 456) |
+| 12 | `-recovery-plan` (pieza C) | ✅ **hecho y reproduce el caso real** |
+| 13 | Limpieza de huella y emparejador | ✅ hecho (3 de 4; falta el colapso de `-dst`) |
+
+De propina, dos comandos de diagnóstico que no estaban en el plan y que hicieron falta al
+medir: **`-check`** y **`-check-full`**, que responden "¿este clip está bien?" sin repararlo.
+
+### Paso 9 — Segmentador H.264 sin AUD ⚠️ (exacto en 7 de 9)
 
 Cierra **la limitación conocida más gorda del camino genérico** (trampa 59) y explica
 **4 de los 16 clips no recuperados** del rescate real.
@@ -109,6 +145,61 @@ Dos tapones medidos, los dos anteriores al segmentador:
 
 Forma: **módulo aislado + comando de diagnóstico** primero. Se mide contra verdad
 conocida (la biblioteca de `P:`) antes de tocar nada del camino de reparación.
+
+**Resultado medido** (`src/nalfind.{h,cpp}` + `-avc-walk`), contrastando cada fichero contra
+su propio índice — muestras **idénticas**, mismo offset y mismo tamaño, no parecidas:
+
+| fichero sano | muestras | reenganches | resultado |
+|---|---:|---:|---|
+| c0936 (Canon 70D 1080p) | 76 | 2 | **76 de 76** ✅ |
+| c0903 (1080p) | 408 | 13 | **408 de 408** ✅ |
+| c0632 (1080p) | 426 | — | **426 de 426** ✅ |
+| c0798 (4K) | 564 | — | **564 de 564** ✅ |
+| c0883 (4K) | 598 | — | **598 de 598** ✅, y 20 de 20 keyframes como IDR |
+| c0880 (4K) | 1518 | — | **1518 de 1518** ✅ |
+| c0885 (4K) | 4087 | — | **4087 de 4087** ✅ |
+| c0963 (1080p) | 6426 | **214** | 1890 de 6426 ❌ |
+| c0996 (Canon 70D 1080p) | 5148 | **214** | 72 de 5148 ❌ |
+
+⚠️ **Siete de nueve, no nueve de nueve — y la verificación cruzada es la que lo destapó.** Con
+dos ficheros parecía perfecto. La correlación es nítida: **acierta exactamente mientras no tenga
+que reengancharse mucho** (2 y 13 reenganches → perfecto; 214 → se desalinea). Cada
+reenganche es una oportunidad de caer en un comienzo falso, y a partir de ahí el recorrido
+sigue produciendo unidades de tamaño creíble pero ya no cuadran con el índice. Ese es el
+límite conocido, y la dirección para mejorarlo: aprender la periodicidad del entrelazado en
+vez de buscar a ciegas cada vez.
+
+Dos fallos reales que salieron de esa verificación y que ya están arreglados:
+
+1. **No había tope de tamaño de NAL.** Al entrar en un trozo de otra pista, el recorrido leía
+   cuatro bytes cualesquiera como longitud y se tragaba 4,6 / 17,6 / **67,4 MB** de golpe. Un
+   tope fijo no vale (4,6 MB es absurdo en 1080p y normal en 4K), así que se **aprende del
+   propio fichero**: la mediana de las primeras unidades por 20, y se conserva entre ventanas.
+2. **La búsqueda y el recorrido usaban criterios distintos**, así que la búsqueda proponía un
+   comienzo que el recorrido rechazaba acto seguido — y como volvía a proponer el mismo, se
+   rendía con "no se pudo avanzar". Ahora comparten el tope y la búsqueda arranca en el byte
+   siguiente. Solo con esto, c0903 pasó de **30 de 408 a 408 de 408**.
+
+Y sobre los `.MOV` que el motor recupera hoy al 0 %:
+
+| clip | hoy | el segmentador recorre |
+|---|---|---|
+| c0876 | **0 %** | 4447 unidades · 149 keyframes · **1,7257 GB de 1,72597 GB** |
+| c0877 | 13 % | 2549 unidades · 85 keyframes · 1012,88 MB de 1013,15 MB |
+| c0887 | 68 % | 6242 unidades · 208 keyframes · 2,42 GB de 2,49 GB |
+
+El reenganche por cadena acierta el sitio exacto: tras el corte en 8226652 encuentra
+8418972 = 8226652 + 192192 + 120 + 8.
+
+**Y salió gratis un segundo detector de fantasmas**, independiente de la alineación
+(trampa 70): un fotograma pesa lo que pesa. Mediana ~406 KB en los rotos reales; **81,6 MB**
+en c0888, el fantasma conocido. Ojo con el criterio — comparar el mayor con la mediana NO lo
+ve (da razón 3, que parece sanísima) porque ahí *toda* la distribución es absurda; se mira la
+escala absoluta.
+
+⚠️ **Lo que esto NO significa:** que c0876 se recorra entero no quiere decir que salga un MP4
+reproducible. Significa que los fotogramas están ahí y se sabe dónde. Convertirlo en fichero
+es el paso 10.
 
 > 📐 **Antes de escribir una línea, lee `casos/investigacion-2026-08-16/LEEME.md`.**
 > Ahí está la anatomía del Canon EOS 70D ya medida byte a byte: el ciclo real del `mdat`
@@ -133,16 +224,33 @@ conocida (la biblioteca de `P:`) antes de tocar nada del camino de reparación.
 Hoy viven dentro de `extract.cpp`. Los necesitan el paso 12 y el clonador en C++
 (paso 15). Refactor puro, sin cambio de comportamiento: el arnés debe salir idéntico.
 
-### Paso 12 — Pieza C: `-recovery-plan` (plan por valor)
+### Paso 12 — Pieza C: `-recovery-plan` (plan por valor) ✅
 
 La idea que el rescate real demostró: **recuperación guiada por contenido** convirtió 87
-horas de lectura ciega en tres comandos dirigidos. Falta el comando que lo decide solo.
+horas de lectura ciega en tres comandos dirigidos. Ya no vive en un `.ps1`.
 
-Ahora **sí tiene caso de regresión real y offline**: `casos/rescate-2026-08/` (censo de
-1015 clips + mapa de clonado de 214.806 líneas, 5 MB). Los **6.491,1 MB** de zonas sin
-`+` se reproducen **hasta el decimal**.
+**Reproduce el caso real** (`casos/rescate-2026-08/`, sin necesitar el disco):
 
-### Paso 13 — Limpieza de huella y emparejador
+```
+censo          : 1015 clips · imagen de 599 GB
+mapa           : 43 tramos ilegibles · 6491.06 MB pendientes   <- documentado: 6.491,1
+dentro de video: 1157.39 MB de 6491.06 (18 %) en 22 clips
+zonas          : 32 en total, 23 con video detras
+las 12 primeras desbloquean 1136.14 MB de 1157.39 (98 % del valor)
+```
+
+Corrige los tres defectos del `prioridad.ps1` original: agrupa por **zona** y no por clip
+(un clip con daño en dos sitios lejanos generaba un comando que abarcaba todo el hueco), no
+duplica comandos cuando dos clips comparten zona, y no lleva ningún total escrito a mano.
+
+**Y lleva dentro el contradato que lo desmiente en parte**, porque callarlo sería vender
+humo: ordena como zona nº 1 la de `c1014` (459 MB) — que es exactamente la que en el rescate
+real estaba **físicamente muerta y no soltó nada**, mientras una pasada de barrido sobre lo
+disperso sacaba 66,5 MB frente a los 2,4 MB del ataque dirigido. Así que el comando imprime
+las dos cosas: el orden por valor **y** el aviso de hacer también el barrido, primero si el
+disco aguanta poco.
+
+### Paso 13 — Limpieza de huella y emparejador ✅ (3 de 4)
 
 La deuda "menor" de la auditoría 2026-08-08, re-verificada contra el código el 16-08 — y
 **dos de las cuatro estaban mal calibradas como "menores"**:
@@ -157,8 +265,14 @@ La deuda "menor" de la auditoría 2026-08-08, re-verificada contra el código el
 - **el solape del sniffer NO es inofensivo**: cuenta dos veces un SPS en la costura y eso
   **derrota el umbral `best >= 2`**, que existe precisamente para exigir más de una
   coincidencia. *(La nota anterior decía "inofensivo: se vota por mayoría" — era falso.)*
-- **`-mp4-carve` con `-dst` a un fichero** sigue colapsando las salidas **reparadas**
-  (`mp4.cpp:2233-2237`); lo que se arregló fue solo la ruta intermedia.
+- ⬜ **`-mp4-carve` con `-dst` a un fichero** sigue colapsando las salidas **reparadas**
+  (`mp4.cpp:2233-2237`); lo que se arregló fue solo la ruta intermedia. **Este queda
+  abierto**: `getPathRepaired` lo usan los tres caminos y también `-skip`, así que cambiar
+  el nombre de salida rompe la reanudación de trabajos a medias. Necesita decidir el formato
+  de nombre antes de tocarlo, y eso es decisión de producto.
+
+Los tres primeros ✅, con caso de regresión permanente para el de los casts en
+`testbed/generic/fichas-hostiles/` (antes: `-2147483648x-2147483648`; ahora: `0x0`).
 
 Lista completa de bugs latentes, con `fichero:línea` y qué se midió y qué no, en
 `casos/investigacion-2026-08-16/LEEME.md`.
@@ -200,17 +314,57 @@ Sustituir `clonar.ps1`. Requiere un medio real que se porte mal para probarse de
 | Limpieza: `testbed/carving/flashE.img` (28.9 GB) + `flashE-out/` (~2.9 GB) | — | No están en git, solo ocupan |
 | **Mirar el disco `P:`** | — | El IronWolf de 4 TB donde viven hoy los vídeos rescatados reportó **bloques defectuosos cinco veces la misma tarde** durante el rescate. Podría ser la fuente de alimentación o la controladora USB. Se avisó de palabra y nunca se registró |
 
-## Trabajo prometido y no hecho (lo destapó la auditoría del historial)
+## Los clips "con huecos": diagnosticados, y NO hay que repararlos a ciegas
 
-**Los 6 clips "con huecos" nunca pasaron por `-tolerant`.** Cuando Juan preguntó *"y el resto
-de vídeos, los 7 con huecos y los 5 dañados, podemos hacerlos reproducibles?"*, la respuesta
-fue que sí y se describió el tratamiento: la pasada de tolerancia descarta las muestras
-dañadas hasta el siguiente fotograma sano y congela la línea de tiempo, para que el clip se
-reproduzca de principio a fin con un congelado de uno o dos segundos.
+Lo destapó la auditoría del historial: cuando Juan preguntó *"y el resto de vídeos, los 7
+con huecos y los 5 dañados, podemos hacerlos reproducibles?"* se dijo que sí y se describió
+la pasada de tolerancia — y luego nunca se hizo. Al ir a hacerla (2026-08-16) el diagnóstico
+cambió el plan, así que queda escrito antes de tocar los ficheros.
 
-Luego solo se trabajaron los 16 de `para-reparar/` (estructura rota). Los "con huecos" se
-extrajeron con el sufijo `_huecos-Npct` y **ahí se quedaron**. No necesita el disco dañado:
-solo los ficheros ya extraídos y una referencia sana.
+**1. La pasada de tolerancia los DESTROZA, no los arregla.** Medido sobre `c0816`:
+
+```
+el fichero tal cual      618 muestras declaradas · 541 decodifican · 77 rotas
+tras '-repair-auto'       59 fotogramas · 78,28 % de bytes sin casar
+```
+
+La razón es estructural y valía la pena entenderla: **estos clips conservan su `moov`**. El
+camino de reparación reconstruye el índice desde cero recorriendo el `mdat`, o sea que tira
+la información que ya tenemos. Para un fichero sin índice eso es lo único que se puede hacer;
+para uno que sí lo tiene, es destruir la mitad buena.
+
+**2. Cuatro de los cinco pasaban la autocomprobación** con un "abre y decodifica limpio",
+porque la muestra son 60 fotogramas y el daño está en medio. De ahí `-check-full` (trampa 88).
+
+**3. Y el porcentaje del nombre no predice lo que se pierde** (trampa 89):
+
+| clip | etiqueta | fotogramas buenos | ¿cuadra? |
+|---|---|---|---|
+| c0577 | 3 % | 18.253 de 18.732 (97,4 %) | sí |
+| c0816 (iPhone 8) | 12 % | 541 de 618 (87,5 %) | sí |
+| c1014 (Canon 70D) | 12 % | 12.851 de 14.615 (88 %) | sí |
+| c0937 (Canon 70D) | **3 %** | **1.266 de 11.550 (11 %)** | **NO** |
+| c0973 (Canon 70D) | **2 %** | **930 de 10.014 (9 %)** | **NO** |
+
+Dos clips con la **misma etiqueta del 3 %** pierden el 2,6 % y el 89 % del vídeo. Las
+etiquetas son honestas —la densidad de ceros medida da 3,0 / 4,6 / 12,7 %— y los ficheros
+miden exactamente los bytes que declara el censo, así que no hay desplazamiento. **Tres de
+cinco cuadran**, luego a c0973 y c0937 les pasa otra cosa, todavía sin diagnosticar. Un
+segundo método independiente dice lo mismo: el recorrido de NALs cuadra con el índice en 540
+de 618 muestras del iPhone (coincide con los 541 que decodifican) y solo en 30 de 10.014 en
+c0973.
+
+**Para Juan, en concreto: tres de tus cinco clips "con huecos" están mucho mejor de lo que
+parecía** —97 %, 88 % y 87 % del vídeo intacto— y no hay que tocarlos. Los otros dos (c0937 y
+c0973) necesitan diagnóstico, no una pasada de reparación.
+
+### Lo que hay que construir para estos (⬜ abierto)
+
+Un camino **"conservar el índice y congelar lo dañado"**: en vez de reconstruir, leer el
+`moov` que ya está bien, marcar las muestras que caen en zonas ilegibles, descartarlas y
+congelar la línea de tiempo. Las piezas ya existen — `mp4meta` devuelve la tabla de muestras
+del propio fichero (paso 9) y el motor sabe congelar (v0.1) —; falta unirlas. Es hermano del
+paso 10 y comparte su riesgo: toca el camino que produce el fichero que se lleva el usuario.
 
 ---
 
