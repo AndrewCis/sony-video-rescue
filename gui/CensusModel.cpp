@@ -227,7 +227,7 @@ CensusRow rowFromSony(const QJsonObject& o) {
 	r.timecode = tcRange(jstr(o, "tc_start"), jstr(o, "tc_end"));
 	double secs = 0;
 	if (jnum(o, "duration_sec_approx", &secs) && secs > 0) r.seconds = secs;
-	r.blocks = clampInt(jint64(o, "blocks", 0), 0, maxInt());
+	r.blocks = jint64(o, "blocks", 0);   // 64 bits: ver la nota del campo
 	r.continuation_of = clampInt(jint64(o, "continuation_of", -1), -1, maxInt());
 	// El censo de Sony no trae 'note'. Los huecos internos SI son un dato suyo y son la
 	// unica mala noticia que sabe dar, asi que se redacta la frase a partir del numero
@@ -252,7 +252,7 @@ CensusRow rowFromTs(const QJsonObject& o) {
 	// puede pasar de 2^31 paquetes de 188 bytes. clampInt lo deja en INT_MAX en vez de dar
 	// la vuelta a negativo, que es la forma tipica de que una tabla enseñe "-2.147.483.000
 	// paquetes" y nadie se fie ya de nada.
-	r.blocks = clampInt(jint64(o, "packets", 0), 0, maxInt());
+	r.blocks = jint64(o, "packets", 0);  // 64 bits: una imagen grande pasa de INT_MAX
 	r.continuation_of = clampInt(jint64(o, "continuation_of", -1), -1, maxInt());
 	return r;
 }

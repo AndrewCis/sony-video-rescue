@@ -633,7 +633,12 @@ int main(int argc, char** argv) {
 			const Census c = fromText(QStringLiteral("desbordado.tsmap.json"), kTsDesbordado);
 			check(c.ok() && c.family == CensusFamily::MpegTs, QStringLiteral("TS con paquetes desbordados"));
 			if (c.rows.size() == 1)
-				checkI(c.rows.at(0).blocks, 2147483647, QStringLiteral("5.000.000.000 paquetes -> INT_MAX, no negativo"));
+				// 'blocks' pasó a 64 bits tras la auditoria. Recortar a INT_MAX evitaba el
+				// desbordamiento pero AFIRMABA una cifra que nadie midio, y no es hipotetico:
+				// una imagen de 643 GB son ~3,4e9 paquetes de 188 B, muy por encima de INT_MAX,
+				// y el motor los escribe sin acotar. Ahora se conserva el numero de verdad.
+				checkI(c.rows.at(0).blocks, 5000000000LL,
+				       QStringLiteral("5.000.000.000 paquetes: se conserva, no se recorta a INT_MAX"));
 		}
 		{
 			const Census c = fromText(QStringLiteral("basurilla.mp4map.json"), kMp4ConBasura);

@@ -67,3 +67,19 @@ PARA QUIEN TOQUE ESTE CODIGO:
   Es lo que hace verificable esta parte del proyecto: el contrato entre la interfaz y
   el motor es el COMANDO GENERADO, y eso es texto que se compara. Lo que NO comprueba
   es como se VE — eso sigue necesitando ojos.
+
+  Y hay otros cuatro bancos, de la logica que lee lo que el motor escribe:
+
+      gui\build\test_checkreport.exe     el log de la autocomprobacion
+      gui\build\test_censusmodel.exe     los tres censos
+      gui\build\test_extractplan.exe     el CSV del extractor
+      gui\build\test_piezas.exe          los tres juntos, contra datos reales
+
+  OJO, DOS TRAMPAS QUE DAN FALLOS QUE NO EXISTEN:
+
+  1. RECOMPILA ANTES DE CREERTE UN FALLO. Un banco sin recompilar mide el binario
+     anterior. Paso dos veces el mismo dia, y las dos el "fallo" desaparecio al
+     construir. Es la misma familia que las trampas 27, 28, 77 y 78 de la BITACORA.
+  2. NO CORRAS test_checkreport MIENTRAS CORRE EL ARNES DEL MOTOR. Lee los logs reales
+     de testbed\logs\, que son justo los que el arnes REESCRIBE mientras trabaja: salen
+     informes a medias y cifras que no cuadran, y no hay nada roto. Espera a que termine.

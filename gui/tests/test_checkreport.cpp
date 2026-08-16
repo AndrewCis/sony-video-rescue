@@ -160,14 +160,23 @@ struct CasoReal {
 	int decoded;
 };
 
+// OJO con 'decoded': NO es una constante del proyecto. La muestra de la autocomprobacion
+// tiene TOPE DE RELOJ (4 s, ver profile.cpp), asi que cuantos fotogramas entran depende de
+// lo cargada que este la maquina. Fijar aqui el valor de una corrida concreta hacia que el
+// banco fallara en la siguiente sin que nada estuviera roto: paso de verdad — 41 -> 40,
+// 39 -> 42, 37 -> 41, catorce "fallos" que no lo eran, justo despues de relanzar el arnes.
+//
+// Lo estable, y lo que este banco debe comprobar, es que se LEA el numero que trae el log,
+// sea cual sea. Por eso ahora es un MINIMO: se exige haber leido algo, no un valor que
+// decide el reloj. 'frames' si es estable: sale del fichero reparado, no de una muestra.
 const CasoReal kReales[] = {
-	{ "P0_control.log",      912, 41 },
-	{ "P1_zeros_3x8MB.log",  832, 39 },
-	{ "P2_zeros_20x.log",    686, 37 },
-	{ "P3_foreign_4x4MB.log",847, 42 },
-	{ "P4_text_6x1MB.log",   846, 42 },
-	{ "P5_heavy_60x.log",    357, 43 },
-	{ "P6_moov_gone.log",    912, 42 },
+	{ "P0_control.log",      912, 1 },
+	{ "P1_zeros_3x8MB.log",  832, 1 },
+	{ "P2_zeros_20x.log",    686, 1 },
+	{ "P3_foreign_4x4MB.log",847, 1 },
+	{ "P4_text_6x1MB.log",   846, 1 },
+	{ "P5_heavy_60x.log",    357, 1 },
+	{ "P6_moov_gone.log",    912, 1 },
 };
 
 void revisaCasoReal(const CheckReport& r, const CasoReal& c, const QString& via) {
@@ -175,7 +184,10 @@ void revisaCasoReal(const CheckReport& r, const CasoReal& c, const QString& via)
 	igual(r.frames, c.frames, t + QStringLiteral(" frames"));
 	// El motor NO imprime denominador en estos: hay que dejarlo en -1, no rellenarlo.
 	igual(r.expected, -1, t + QStringLiteral(" expected"));
-	igual(r.decoded, c.decoded, t + QStringLiteral(" decoded"));
+	// Minimo, no igualdad: el numero lo decide el tope de reloj de la muestra (ver la nota
+	// de kReales). Lo que se comprueba es que se leyo una cifra de verdad.
+	comprueba(r.decoded >= c.decoded,
+	          t + QStringLiteral(" decoded >= %1 (leyo %2)").arg(c.decoded).arg(r.decoded));
 	comprueba(!r.decoded_capped, t + QStringLiteral(" la muestra NO salio cortada (sin '+')"));
 	igual(r.errors, 0, t + QStringLiteral(" errores"));
 	comprueba(r.ok, t + QStringLiteral(" el motor dijo que abre y decodifica limpio"));

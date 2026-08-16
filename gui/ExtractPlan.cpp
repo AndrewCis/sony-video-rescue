@@ -186,7 +186,15 @@ QString humanSize(double mb) {
 
 // Escrito con un 'if' y no con un '?:' entre dos concatenaciones: si algun dia se compila con
 // QT_USE_QSTRINGBUILDER, los dos brazos de ese ternario tienen tipos distintos y no compila.
-QString destText(const QString& subdir) {
+// OJO: 'subdir' vacio significa DOS cosas distintas y no se pueden pintar igual —
+//   - un veredicto conocido que va a la raiz del destino ('limpio', 'con huecos');
+//   - un veredicto que NO conocemos, donde destSubdir() devuelve vacio porque no sabe.
+// Pintar el segundo como "carpeta principal" convertia un "no lo se" en una promesa
+// concreta de donde va a encontrar el usuario sus ficheros — y encima la apuesta
+// equivocada: en src/extract.cpp la raiz solo la reciben 'limpio' y 'con huecos', y
+// cualquier veredicto nuevo del motor vendra con needs_repair y acabara en otra carpeta.
+QString destText(const QString& subdir, bool dest_conocido) {
+	if (!dest_conocido) return QString("destino sin determinar (veredicto que no conozco)");
 	if (subdir.isEmpty()) return QString("carpeta principal");
 	return subdir + "/";
 }
@@ -341,6 +349,12 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 		p.rows.append(r);
 	}
 
+	// El hueco se CONSERVA, no solo se usa cuando no queda nada. Antes se contaba aqui y se
+	// tiraba salvo que no sobreviviera ninguna fila, asi que con 1014 descartadas y una
+	// buena el boton decia "Extraer 1 video (1.0 MB)" y no quedaba rastro de las otras: un
+	// plan PARCIAL presentado como el plan, sobre la operacion que escribe cientos de GB.
+	p.dropped = dropped;
+
 	if (p.rows.isEmpty()) {
 		if (dropped > 0)
 			p.error = "el informe no trae ninguna fila completa (" + QString::number(dropped) +
@@ -432,12 +446,26 @@ QStringList ExtractPlan::summaryLines() const {
 		// (ver destSubdir()) y la que decide donde va a buscar el usuario sus ficheros.
 		if (!k.mixed) {
 			line += "  ->  ";
-			line += destText(k.dest);
+			// Un veredicto que no esta en verdictRank() es uno que no conocemos, y para ese
+			// no se puede prometer destino: destSubdir() devuelve vacio porque NO SABE, no
+			// porque vaya a la raiz.
+			line += destText(k.dest, verdictRank(k.key) < 5);
 		}
 		// Se concatena en vez de usar QString::arg(): el veredicto sale de un fichero que puede
 		// traer cualquier cosa, y un "%1" dentro del texto haria que arg() sustituyera donde no
 		// debe.
 		out.append(line);
+	}
+
+	// Y lo que NO se pudo leer, dicho en voz alta. Es la unica linea del resumen que no
+	// habla de lo que hay sino de lo que falta, y por eso va la ultima y sin adornos: quien
+	// esta a punto de escribir cientos de GB tiene que saber que este plan no los cubre
+	// todos. Callarlo convertiria un plan parcial en "el plan".
+	if (dropped > 0) {
+		out.append("AVISO: " + QString::number(dropped) +
+		           (dropped == 1 ? " fila del informe no se pudo leer"
+		                         : " filas del informe no se pudieron leer") +
+		           " (cortadas o sin veredicto): este plan NO las incluye");
 	}
 	return out;
 }

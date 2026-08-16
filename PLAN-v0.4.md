@@ -2,7 +2,8 @@
 
 > Documento vivo. Última actualización: **2026-08-16**.
 > Estado: **bloque 1 cerrado y verificado** (`d95bb3b`). **Bloque 2: pasos 9, 11, 12 y 13
-> hechos**; falta el 10, que es el más arriesgado del plan. Bloque 3 abierto.
+> hechos**; el 10 a medias (la válvula puesta, el camino nuevo no). **La GUI ✅**, con nueve
+> modos y un banco que la ejecuta sin pantalla.
 >
 > Este plan nace del rescate real de 2026-08-05/16 (1015 clips de un disco moribundo,
 > 538.4 GB entregados) y de **dos revisiones multiagente con verificación adversarial**
@@ -91,11 +92,11 @@ Copiado del informe de revisión, sin suavizar:
 - **El segmentador no está conectado a la reparación** (paso 10). Que recorra 1,72 GB de
   c0876 significa que los fotogramas están ahí y se sabe dónde — **no** que salga un MP4
   reproducible.
-- **Y no acierta siempre: 7 de 9 ficheros sanos.** Falla justo en los que exigen muchos
-  reenganches (214). Antes de conectarlo a la reparación hay que cerrar eso, o el paso 10
-  produciría ficheros desalineados con muy buena pinta. Los tres recorridos de c0876, c0877
-  y c0887 tienen 1, 1 y 2 reenganches — están en la zona buena —, pero eso hay que
-  comprobarlo por fichero, no darlo por hecho.
+- ✅ **Ya acierta siempre en lo probado: 14 de 14 ficheros sanos** tras predecir el salto
+  del reenganche en vez de buscarlo a ciegas. Antes eran 7 de 9, y fallaba justo en los que
+  exigen muchos reenganches. Lo que sigue sin comprobarse es la biblioteca ENTERA: el
+  barrido completo se corto a mitad porque bloqueaba el ejecutable que hacia falta para el
+  arnes.
 - **`lengthSizeMinusOne` se lee pero no se usa** para cambiar el recorrido del camino
   clásico: el cambio es inerte a propósito. Y no hay ningún fichero con prefijo distinto de
   4 con el que probarlo.
@@ -110,14 +111,28 @@ Copiado del informe de revisión, sin suavizar:
   de bytes dañados, y se descartaron el desplazamiento y una etiqueta mentirosa. No se sabe
   por qué.
 
+### ⚠️ Y lo que no se comprobó de la GUI
+
+- **Cómo se VE.** El banco sin pantalla mide el contrato interfaz↔motor —el comando
+  generado, que es texto comparable— y si cada control está visible y habilitado. No mide el
+  aspecto, ni el tamaño de los controles, ni si el flujo tiene sentido. Eso sigue siendo del
+  ojo de Juan, y los cinco modos nuevos **nadie los ha visto funcionar de punta a punta**.
+- **La detección automática de formato sigue sin observarse funcionando** (viene de antes).
+- Tres hallazgos de la auditoría quedaron **medidos y anotados, no arreglados**: `clampInt`
+  recorta a `INT_MAX` en vez de decir "no se sabe" —justo lo contrario de lo que hace su
+  módulo hermano en el mismo commit—; un porcentaje de daño ilegible se pinta como 0 %, el
+  valor más tranquilizador posible; y las filas "(sin espacio)" se cuentan como extraíbles
+  aunque el motor ya haya dicho que no caben.
+- **`readAllCensuses` no se usa desde la interfaz** todavía: los censos se leen uno a uno.
+
 ---
 
 ## Bloque 2 — Capacidad ⚠️ CASI (verificable sin el disco dañado)
 
 | paso | qué | estado |
 |---|---|---|
-| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ⚠️ hecho y contrastado contra verdad conocida: **exacto en 7 de 9** ficheros sanos, con el límite medido y entendido |
-| 10 | Conectarlo a la reparación | ⬜ **abierto — el más arriesgado del plan** |
+| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ✅ **exacto en 14 de 14** ficheros sanos tras la predicción del reenganche |
+| 10 | Conectarlo a la reparación | ⚠️ **medio**: la válvula de `avc1` puesta (tapón 2); falta el camino que construye el índice desde el recorrido |
 | 11 | `src/census.{h,cpp}` | ✅ hecho (movimiento puro, `-verify` da los mismos 456) |
 | 12 | `-recovery-plan` (pieza C) | ✅ **hecho y reproduce el caso real** |
 | 13 | Limpieza de huella y emparejador | ✅ hecho (3 de 4; falta el colapso de `-dst`) |
@@ -125,7 +140,7 @@ Copiado del informe de revisión, sin suavizar:
 De propina, dos comandos de diagnóstico que no estaban en el plan y que hicieron falta al
 medir: **`-check`** y **`-check-full`**, que responden "¿este clip está bien?" sin repararlo.
 
-### Paso 9 — Segmentador H.264 sin AUD ⚠️ (exacto en 7 de 9)
+### Paso 9 — Segmentador H.264 sin AUD ✅ (exacto en 14 de 14)
 
 Cierra **la limitación conocida más gorda del camino genérico** (trampa 59) y explica
 **4 de los 16 clips no recuperados** del rescate real.
@@ -161,8 +176,33 @@ su propio índice — muestras **idénticas**, mismo offset y mismo tamaño, no 
 | c0963 (1080p) | 6426 | **214** | 1890 de 6426 ❌ |
 | c0996 (Canon 70D 1080p) | 5148 | **214** | 72 de 5148 ❌ |
 
-⚠️ **Siete de nueve, no nueve de nueve — y la verificación cruzada es la que lo destapó.** Con
-dos ficheros parecía perfecto. La correlación es nítida: **acierta exactamente mientras no tenga
+### ✅ Cerrado: 14 de 14 tras predecir el reenganche
+
+La tabla de arriba es de **antes**. La verificación cruzada destapó que con muchos
+reenganches el recorrido se desalineaba, y la causa se midió exacta:
+
+```
+el índice decía   off 12459080 size 374208
+el recorrido dio  off 12455236 size 3844      <- 3.844 bytes antes, y de 3.844 bytes
+```
+
+Un solo reenganche cayó pronto, metió una "unidad" de 3.844 B donde la mediana son 133 KB,
+y desde ahí **todo quedó corrido una posición**. El error que no se ve.
+
+La salida no era afinar la búsqueda sino **no tener que buscar**: una cámara entrelaza sus
+pistas con un ciclo regular, así que el hueco es casi siempre el mismo — medido, **212 de
+214 reenganches saltaban exactamente 192.288 bytes**, y la aritmética cantaba el sitio bueno
+(`12266792 + 192288 = 12459080`). Ahora se **predice y se comprueba**; solo si la predicción
+no encadena se busca a ciegas. Lo que la hace segura es la comprobación, no cuántas veces se
+haya visto el salto — por eso basta una observación, y exigir tres tenía un coste real: la
+protección se activaba justo después del fallo que debía evitar.
+
+**Resultado: 7 de 9 → 14 de 14.** `c0963` pasó de 1890 de 6426 a **6426 de 6426**.
+
+---
+
+⚠️ *(Histórico, antes de la predicción.)* **Siete de nueve, no nueve de nueve — y la
+verificación cruzada es la que lo destapó.** Con dos ficheros parecía perfecto. La correlación es nítida: **acierta exactamente mientras no tenga
 que reengancharse mucho** (2 y 13 reenganches → perfecto; 214 → se desalinea). Cada
 reenganche es una oportunidad de caer en un comienzo falso, y a partir de ahí el recorrido
 sigue produciendo unidades de tamaño creíble pero ya no cuadran con el índice. Ese es el
@@ -213,7 +253,27 @@ es el paso 10.
 > Y un bug latente que cae dentro de este paso: **`lengthSizeMinusOne` nunca se lee** —
 > `AvcConfig::decode` hace `start += 4` y hoy acierta por casualidad estructural.
 
-### Paso 10 — Conectar el segmentador a la reparación
+### Paso 10 — Conectar el segmentador a la reparación ⚠️ a medias
+
+**Hecho: el tapón 2.** `avc1` no tenía la válvula de escape que `hvc1` sí tiene
+(`g_allow_large_sample`), así que con la referencia correcta el primer fotograma salía
+entero —2.354.757 bytes, exacto— y el **segundo se rechazaba**: mide 745.848 B y el límite
+aprendido para muestras no-clave es 559.700. La reparación moría en el 0,1271 % con **un
+solo paquete**. El primero se había salvado por ser keyframe, y lo pasó por un 1,8 %.
+
+La bandera solo se enciende con marca `XAVC`, así que el cambio es **inerte** para todo lo
+demás hasta que alguien decida que ese fichero admite muestras grandes. Y conviene recordar
+qué es ese límite: una estadística aprendida de **otro** fichero, no una ley del formato —
+cuando la escena cambia de complejidad, corta material bueno.
+
+**Falta lo gordo**, y es lo que de verdad recupera los `.MOV`: un camino que construya el
+índice **desde el recorrido** en vez de pedirle al camino clásico que adivine dónde empieza
+cada muestra. La forma correcta, por disciplina del proyecto, es **opt-in primero**: un
+comando propio que produzca el fichero a partir de `avcWalk`, medido contra c0876 (donde el
+recorrido ya saca 1,7257 GB de 1,72597 GB), y solo después plantearse tocar el despacho
+automático. El tapón 1 —el PCM colocado sin mirar un byte del paciente, que se traga 192.312
+bytes dentro del primer fotograma— vive en ese mismo camino y se resuelve solo si el índice
+no sale de la referencia.
 
 > ⚠️ **ES EL PASO MÁS ARRIESGADO DE TODO EL PLAN.** Toca el camino que produce el fichero
 > que el usuario se lleva. Va después del 9 y solo con el arnés y la autocomprobación
@@ -281,7 +341,19 @@ Lista completa de bugs latentes, con `fichero:línea` y qué se midió y qué no
 
 ## Bloque 3 — ⬜ ABIERTO (NO verificable en esta máquina/sesión)
 
-### Paso 14 — Exponer v0.3b/v0.3c en la GUI
+### Paso 14 — Exponer v0.3b/v0.3c en la GUI ✅
+
+**Hecho.** Nueve modos en vez de cuatro, las dos deudas de la auditoría cerradas, y la
+autocomprobación sacada del log a la vista. Lo que lo hizo verificable sin poder mirar la
+ventana: Qt trae el plugin `offscreen`, así que la GUI se puede **ejecutar** sin pantalla —
+`gui/tests/preview_dump.cpp` crea la ventana de verdad y vuelca el comando de cada
+combinación. **256 combinaciones, 16 cambiadas, y las 16 son el fallo que había que
+arreglar.** Más tres piezas de lógica pura con sus bancos (370 comprobaciones).
+
+Lo que sigue sin comprobar es **cómo se ve**: el banco mide el contrato interfaz↔motor,
+que es texto comparable, no el diseño.
+
+*(Descripción original del paso, conservada por el análisis que trae:)*
 
 ⚠️ **Corrección de premisa:** la GUI **no** está "en los tres modos originales" como
 decían los documentos. Tiene **cuatro** modos y ya invoca `-tolerant`, los tres

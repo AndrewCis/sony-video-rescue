@@ -29,7 +29,12 @@ struct CensusRow {
 	QString brand;             // marca del ftyp (solo MP4); vacio en las otras familias
 	QString timecode;          // "11:32:56:08 -> 11:33:13:07" (solo Sony); vacio si no hay
 	double seconds = 0;        // duracion aproximada, 0 si no se sabe
-	int blocks = 0;            // bloques rtmd (Sony) o paquetes (TS); 0 si no aplica
+	// Bloques rtmd (Sony) o paquetes (TS); 0 si no aplica. Va en 64 bits y no en 'int' por
+	// una razon medida: una imagen de 643 GB son ~3,4e9 paquetes de 188 B, muy por encima de
+	// INT_MAX, y el motor los escribe sin acotar (rsv_ts.cpp). Recortarlos a 2.147.483.647
+	// seria AFIRMAR una cifra que nadie midio — justo lo contrario de lo que hace el modulo
+	// hermano de esta misma tanda, que ante un numero que no cabe dice "no se sabe".
+	qint64 blocks = 0;
 	bool has_moov = false;     // solo MP4
 	bool truncated = false;
 	bool suspicious = false;   // 'rooted_at_mdat' sin alinear: candidato fantasma (trampa 70)

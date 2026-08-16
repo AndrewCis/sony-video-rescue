@@ -99,7 +99,24 @@ int getSizeAvc1(Codec* self, const uchar* start, uint maxlength) {
 			break;
 		}
 
-		if (self->ss_stats_->wouldExceed("avc1", length, nal_info.length_, self->was_keyframe_)) {
+		// La misma valvula de escape que hvc1 (hvc1.cpp:77), que avc1 no tenia. Con
+		// 'g_allow_large_sample' la muestra se mide contra el limite de los KEYFRAMES en vez
+		// del de las muestras normales.
+		//
+		// Por que hacia falta, medido: reparando un .MOV de 4K sin indice con la referencia
+		// CORRECTA, el primer fotograma sale entero (0x23ee45 = 2.354.757 bytes, exacto)
+		// pero el SEGUNDO se rechaza — mide 745.848 B y el limite aprendido para muestras
+		// no-clave es 559.700. La reparacion moria en el 0,1271 % con UN solo paquete. El
+		// primero se habia salvado por ser keyframe, cuyo limite es 2.399.093, y lo paso por
+		// un 1,8 %.
+		//
+		// La bandera solo se enciende con marca 'XAVC' (mp4.cpp:177), asi que para todo lo
+		// demas esto es INERTE: el comportamiento no cambia hasta que alguien decide que
+		// este fichero admite muestras grandes. Es un limite estadistico aprendido de OTRO
+		// fichero, no una ley del formato — cuando la escena cambia de complejidad, corta
+		// material bueno.
+		if (self->ss_stats_->wouldExceed("avc1", length, nal_info.length_,
+		                                 g_allow_large_sample ? true : self->was_keyframe_)) {
 			return length;
 		}
 

@@ -47,6 +47,12 @@ struct ExtractPlan {
 	double total_mb = 0;
 	QString error;
 
+	// Filas que se leyeron y NO se pudieron usar (cortadas, o sin veredicto). Se contaban y
+	// se tiraban, asi que con 1014 filas descartadas y una buena el boton decia "Extraer 1
+	// video (1.0 MB)" y no quedaba rastro de las otras: un plan PARCIAL presentado como el
+	// plan. Un hueco medido y luego borrado es peor que no medirlo.
+	int dropped = 0;
+
     bool ok() const { return error.isEmpty() && !rows.isEmpty(); }
 
 	// Una frase para el boton de confirmar, con la cifra dentro: "Extraer 1015 videos (538 GB)".

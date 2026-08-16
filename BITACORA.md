@@ -7,9 +7,12 @@
 > cada línea de código no obvia.
 >
 > Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
-> **55 commits**. Hito más reciente: **v0.4 bloque 1** — once arreglos de corrección
-> salidos de dos revisiones multiagente adversariales, todos medidos (commit `d95bb3b`);
-> trampas 74-77 (y **78-87**: deuda de documentación saldada el mismo día, auditando el
+> **60 commits**. Hito más reciente: **v0.4 bloque 2 y la GUI al día** — segmentador H.264
+> sin AUD (exacto en 14 de 14 ficheros sanos), `-recovery-plan`, `-check`/`-check-full`, y
+> los nueve modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
+> **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
+> adversariales, todos medidos (commit `d95bb3b`);
+> trampas 74-93 (las 78-87 son deuda de documentación saldada auditando el
 > transcripto completo del proyecto contra el repo — lecciones ya vividas que nunca se
 > habían escrito). Antes: **v0.3c**, el programa se comprueba a sí mismo (autoverificación,
 > `-verify`, `-ref-auto` / `-repair-auto`); **v0.3b**, rescate del medio (clonador +
@@ -950,6 +953,48 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     mucho**. Con 2 y 13 reenganches, exacto; con 214, se desalinea. Cada reenganche es una
     oportunidad de caer en un comienzo falso, y desde ahí sigue produciendo unidades de
     tamaño creíble que ya no cuadran — el peor tipo de error, el que no se ve.
+
+91. **Cuando el dato es periódico, PREDECIR y comprobar bate a buscar.** El límite anterior
+    se cerró sin tocar la búsqueda. Una cámara entrelaza sus pistas con un ciclo regular, así
+    que el hueco entre bloques de vídeo es casi siempre el mismo: medido, **212 de 214
+    reenganches saltaban exactamente 192.288 bytes**, y la aritmética cantaba el sitio bueno
+    (`12266792 + 192288 = 12459080`, exacto). Buscar a ciegas acepta el **primer** sitio que
+    encadena, y dentro de datos de audio eso puede ocurrir antes del bueno: un solo
+    reenganche cayó 3.844 bytes pronto, metió una "unidad" de 3.844 B donde la mediana son
+    133 KB, y a partir de ahí todo quedó corrido una posición — 72 muestras correctas de
+    5148. Ahora se predice el sitio y **se comprueba igual que cualquier candidato**; si no
+    encadena, se busca como antes. **7 de 9 → 14 de 14.**
+
+    Y el detalle que costó una iteración: **basta UNA observación para empezar a predecir.**
+    Lo que hace segura la predicción es la comprobación, no el número de veces que se haya
+    visto el salto. Exigir tres confirmaciones tenía un coste real — el fichero que fallaba
+    se desalineaba en el tercer reenganche, o sea justo antes de que la protección se
+    activara. La prudencia mal puesta llegaba tarde.
+
+92. **La tarjeta verde vacía: afirmar que algo salió bien sin una sola cifra detrás.** El
+    lector de la autocomprobación devolvía "todo bien" para un informe con TODOS los campos
+    a -1, porque ninguna regla se disparaba y bastaba con encontrar la frase "abre y
+    decodifica limpio". Es exactamente la mentira que ese módulo existía para impedir, por la
+    puerta de atrás. Y era alcanzable: Qt parte por `\n` el trozo que devuelve
+    `readAllStandardOutput()`, así que un límite de bloque justo detrás de `comprobacion:`
+    deja el ancla sin cifras, la línea siguiente ya no es ancla y el veredicto de más abajo
+    entra igual. Medido: "OK" con la línea de cifras **vacía** y la ventana diciendo
+    "Completado y comprobado" — con los errores escritos en pantalla al lado. En una pasada
+    de 1015 clips ese corte ocurre. **El verde se afirma, no se supone.**
+
+93. **Un dato que no se pudo leer NO absuelve a nadie.** Tres casos de la misma familia, los
+    tres en código recién escrito y los tres destapados por revisores con lentes distintas:
+    un `off` ilegible caía a 0 igual que el clip legítimo que empieza en el byte 0, y la
+    regla "off ≤ 0 → no sospechoso" convertía *"no se pudo leer"* en el veredicto *"es un
+    fichero de verdad"*; un porcentaje de daño ilegible se pintaba como **0 %**, el valor más
+    tranquilizador posible; y un veredicto desconocido se pintaba como "carpeta principal",
+    convirtiendo un "no lo sé" en una promesa concreta de dónde estarán los ficheros — y
+    encima la apuesta equivocada.
+
+    Dos matices que cuestan: **"legible" no es "había un número"** (un `1e300` es JSON válido
+    y aun así no se sabe qué offset era), y **acertar el veredicto no basta si el motivo es
+    inventado** — marcar la fila sospechosa era correcto, pero la etiqueta decía "sin
+    alinear", que afirma algo sobre una alineación que nadie pudo mirar.
 
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien

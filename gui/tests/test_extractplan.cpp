@@ -447,7 +447,14 @@ int main(int argc, char** argv) {
 		eqn(p.to_repair + p.incomplete + p.suspicious, 0, "'marciano' no se cuenta en ningun cajon");
 		const QStringList s = p.summaryLines();
 		eqn(s.size(), 2, "el veredicto desconocido tambien sale en el resumen");
-		if (s.size() == 2) eqs(s.at(1), "marciano: 1 video (0.0 MB)  ->  carpeta principal", "resumen 2");
+		// Un veredicto DESCONOCIDO no puede prometer destino. Antes se pintaba "carpeta
+		// principal", lo que convertia un "no lo se" en una promesa concreta de donde iba a
+		// encontrar el usuario sus ficheros — y encima la apuesta equivocada: en
+		// src/extract.cpp la raiz solo la reciben 'limpio' y 'con huecos', asi que cualquier
+		// veredicto nuevo del motor vendra con needs_repair y acabara en otra carpeta.
+		if (s.size() == 2)
+			eqs(s.at(1), "marciano: 1 video (0.0 MB)  ->  destino sin determinar (veredicto que no conozco)",
+			    "resumen 2: un veredicto desconocido no promete destino");
 	}
 
 	// ---------------------------------------------------------------------------------

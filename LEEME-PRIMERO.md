@@ -52,9 +52,14 @@ en vez de ruido) que fingir magia.
     la revisión — dos de ellos regresiones del mismo diff. El más caro: una fuga de
     descriptores que convertía "unos clips ilegibles" en **"a partir del clip N no se
     salva nada"** (medido: 507 ficheros, los 507 de 0 bytes). Trampas 74-77.
-- **GUI**: los cuatro modos, detección automática de formato y biblioteca de
-  perfiles. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
-  ⚠️ Todavía **no expone** `-extract`, `-verify` ni `-repair-auto` (paso 14 del plan).
+- **GUI**: **nueve modos** desde v0.4 (antes cuatro) — se añadieron `-extract`, `-verify`,
+  `-repair-auto`, `-recovery-plan` y `-check`/`-check-full`, o sea toda la cosecha que hasta
+  entonces solo existía en consola. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
+  Trae además la autocomprobación sacada del log a la vista, el aviso con la cifra dentro
+  antes de escribir cientos de GB, y los censos de las tres familias resumidos igual.
+  **Y un banco que la EJECUTA sin pantalla** (`gui/tests/preview_dump.cpp`, plugin
+  `offscreen`): vuelca el comando de cada combinación y se compara contra una foto guardada.
+  Lo que ese banco NO mide es cómo se ve.
 - **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs). ⚠️ **No se
   actualiza solo**: llegó a servir un binario de siete versiones atrás sin que nadie lo
   notara. Cada tanda que toque el motor termina copiando el `.exe` a `dist/`.
