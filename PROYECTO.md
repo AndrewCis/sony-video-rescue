@@ -6,7 +6,7 @@
 >
 > **Para retomar el proyecto desde cero: empieza por `LEEME-PRIMERO.md`, luego este
 > documento (el qué/por qué/roadmap) y `BITACORA.md` (el cómo/hallazgos/trampas).**
-> El trabajo abierto HOY está en **`PLAN-v0.4.md`** (bloque 1 cerrado; bloques 2 y 3 abiertos).
+> El trabajo abierto HOY está en **`PLAN-v0.4.md`** (bloques 1 y 2 cerrados, GUI incluida).
 
 ---
 
@@ -59,8 +59,8 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
 | **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
 | **v0.3c — El programa se comprueba solo** | Autoverificación tras reparar, `-verify`, elección automática de referencia, firma de MODO | ✅ **Completa** (cada pieza nace de un fallo real del rescate; arnés byte-idéntico + banco de censo propio) |
-| **v0.4 — Endurecido y con vista** | Once arreglos de corrección; segmentador H.264 sin AUD y reconstrucción desde el recorrido; plan por valor; módulo de censo; la GUI con nueve modos | ✅ ~95% (**bloques 1 y 2 completos**, GUI incluida. `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. Falta el clonador en C++ y lo que solo cierra el ojo de Juan. Ver `PLAN-v0.4.md`) |
-| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia— y exponer `-extract`/`-repair-auto` en la GUI) |
+| **v0.4 — Endurecido y con vista** | Once arreglos de corrección; segmentador H.264 sin AUD y reconstrucción desde el recorrido; plan por valor; módulo de censo; la GUI con diez modos | ✅ ~95% (**bloques 1 y 2 completos**, GUI incluida. `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. Falta el clonador en C++ y lo que solo cierra el ojo de Juan. Ver `PLAN-v0.4.md`) |
+| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia—; la GUI ya expone todo) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
 caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona

@@ -3,7 +3,7 @@
 > Documento vivo. Última actualización: **2026-08-16**.
 > Estado: **bloque 1 ✅** (`d95bb3b`). **Bloque 2 ✅** — los cinco pasos, incluido el 10, que
 > era el más arriesgado: `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. **La GUI ✅**, con
-> nueve modos y un banco que la ejecuta sin pantalla. Queda el clonador en C++ (paso 15) y
+> diez modos y un banco que la ejecuta sin pantalla. Queda el clonador en C++ (paso 15) y
 > lo que solo puede cerrar Juan mirando.
 >
 > Este plan nace del rescate real de 2026-08-05/16 (1015 clips de un disco moribundo,

@@ -41,8 +41,8 @@ en vez de ruido) que fingir magia.
     referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
     fallos reales del rescate: ver BITACORA §3 trampas 57-69.
   - **v0.4 bloque 2 ✅** (2026-08-16): el **segmentador H.264 sin AUD** (`-avc-walk`), que
-    recorre los fotogramas sin necesitar marcadores y acierta **muestra a muestra en 7 de 9
-    ficheros sanos** (los dos que falla exigen 214 reenganches; ver el límite en
+    recorre los fotogramas sin necesitar marcadores y acierta **muestra a muestra en 14 de 14
+    ficheros sanos** tras predecir el salto del reenganche (antes 7 de 9; ver el detalle en
     `PLAN-v0.4.md`); el **plan por valor** (`-recovery-plan`), que reproduce el caso real;
     `src/census.{h,cpp}`; y los diagnósticos `-check` / `-check-full`. Y **`-avc-rebuild`**,
     que lo conecta a la reparación: reconstruye un `.MOV` leyendo su índice del propio
@@ -55,7 +55,7 @@ en vez de ruido) que fingir magia.
     la revisión — dos de ellos regresiones del mismo diff. El más caro: una fuga de
     descriptores que convertía "unos clips ilegibles" en **"a partir del clip N no se
     salva nada"** (medido: 507 ficheros, los 507 de 0 bytes). Trampas 74-77.
-- **GUI**: **nueve modos** desde v0.4 (antes cuatro) — se añadieron `-extract`, `-verify`,
+- **GUI**: **diez modos** desde v0.4 (antes cuatro) — se añadieron `-extract`, `-verify`,
   `-repair-auto`, `-recovery-plan` y `-check`/`-check-full`, o sea toda la cosecha que hasta
   entonces solo existía en consola. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
   Trae además la autocomprobación sacada del log a la vista, el aviso con la cifra dentro

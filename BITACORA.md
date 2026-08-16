@@ -9,7 +9,7 @@
 > Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
 > **60 commits**. Hito más reciente: **v0.4 bloque 2 y la GUI al día** — segmentador H.264
 > sin AUD (exacto en 14 de 14 ficheros sanos), `-recovery-plan`, `-check`/`-check-full`, y
-> los nueve modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
+> los DIEZ modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
 > **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
 > adversariales, todos medidos (commit `d95bb3b`);
 > trampas 74-95 (las 78-87 son deuda de documentación saldada auditando el
