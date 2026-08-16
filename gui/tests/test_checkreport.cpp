@@ -275,6 +275,32 @@ void pruebaLimpia() {
 	igualNivel(r.level(), CheckReport::Good, QStringLiteral("nivel"));
 }
 
+// --- 2b. '-check-full': LA PASADA COMPLETA NO ES UNA MUESTRA -------------------------
+//
+// El motor anunciaba "decodificados 4447+ (muestra)" tras leerse el fichero ENTERO, porque
+// la etiqueta se deducia de "60 fotogramas o mas". Ahora dice "(el fichero ENTERO)", y esto
+// fija las dos cosas que el lector tiene que sacar de esa linea: la cifra, y que NO viene
+// recortada. Marcarla como muestra hacia desconfiar de la comprobacion mas cara que hay.
+void pruebaCompleta() {
+	out() << "\n-- 2b. '-check-full': la pasada entera no lleva '(muestra)' --\n";
+	const QString log = lineas({
+		"Info: saving C:/salida/rescatado.MOV",
+		"Info: comprobacion: 4447 fotogramas (no se pudo estimar cuantos habia); "
+		"decodificados 4447 (el fichero ENTERO), errores 1",
+		"Info: el resultado abre y decodifica limpio"
+	});
+	const QVector<CheckReport> rs = parseCheckReports(log);
+	igual(int(rs.size()), 1, QStringLiteral("informes"));
+	if (rs.size() != 1) return;
+	const CheckReport& r = rs.at(0);
+	dump(r, QStringLiteral("completa"));
+	igual(r.frames, 4447, QStringLiteral("frames"));
+	igual(r.decoded, 4447, QStringLiteral("decoded"));
+	comprueba(!r.decoded_capped, QStringLiteral("sin '+': la pasada NO se corto"));
+	igual(r.errors, 1, QStringLiteral("errores"));
+	comprueba(r.ok, QStringLiteral("ok"));
+}
+
 // --- 3. CARVING: VARIAS SALIDAS Y NINGUN DENOMINADOR --------------------------------
 void pruebaCarving() {
 	out() << "\n-- 3. carving: varios informes seguidos, sin 'de ~N que habia' --\n";
@@ -720,6 +746,7 @@ int main(int argc, char** argv) {
 	out() << "=== banco de pruebas de CheckReport ===\n";
 	pruebasReales(argc, argv);
 	pruebaLimpia();
+	pruebaCompleta();
 	pruebaCarving();
 	pruebaAviso();
 	pruebaVeredictos();

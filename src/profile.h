@@ -114,9 +114,15 @@ int decodeCountFrames(const std::string& path, int* errors, int max_frames = 0,
 struct RepairCheck {
 	off_t expected_frames = 0;   // los que habia en el fichero roto (0 = no se pudo saber)
 	int frames_declared = 0;     // los que el resultado dice tener
-	int frames_decoded = 0;      // los que decodifican de verdad (muestra)
+	int frames_decoded = 0;      // los que decodifican de verdad
 	int decode_errors = 0;
 	bool opened = false;
+	// Si se decodifico el fichero ENTERO o solo la muestra corta. Se guarda porque el
+	// informe lo estaba deduciendo del numero de fotogramas ("60 o mas => muestra"), y con
+	// '-check-full' eso etiquetaba como MUESTRA una pasada completa de 4.447 fotogramas.
+	// Decir "muestra" cuando se ha mirado todo invita a desconfiar de un dato que es firme,
+	// que es el error simetrico del de la trampa 88 y de la misma familia.
+	bool decoded_all = false;
 	std::string verdict;         // frase corta para el usuario
 	bool worrying = false;       // true => hay que avisar en voz alta
 };

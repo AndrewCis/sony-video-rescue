@@ -8,7 +8,8 @@
 >
 > Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
 > **60 commits**. Hito más reciente: **v0.4 bloque 2 y la GUI al día** — segmentador H.264
-> sin AUD (exacto en 14 de 14 ficheros sanos), `-recovery-plan`, `-check`/`-check-full`, y
+> sin AUD (⚠️ el "14 de 14" era una muestra sesgada: sobre los 434 sanos de verdad eran 189;
+> ver trampas 96-98), `-recovery-plan`, `-check`/`-check-full`, y
 > los DIEZ modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
 > **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
 > adversariales, todos medidos (commit `d95bb3b`);
@@ -963,7 +964,8 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     reenganche cayó 3.844 bytes pronto, metió una "unidad" de 3.844 B donde la mediana son
     133 KB, y a partir de ahí todo quedó corrido una posición — 72 muestras correctas de
     5148. Ahora se predice el sitio y **se comprueba igual que cualquier candidato**; si no
-    encadena, se busca como antes. **7 de 9 → 14 de 14.**
+    encadena, se busca como antes. **7 de 9 → 14 de 14** *(⚠️ sobre la muestra sesgada de la
+    que habla la trampa 96; el arreglo es real, la cifra no medía lo que decía)*.
 
     Y el detalle que costó una iteración: **basta UNA observación para empezar a predecir.**
     Lo que hace segura la predicción es la comprobación, no el número de veces que se haya

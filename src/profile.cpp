@@ -777,6 +777,7 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 	c.opened = dec >= 0;
 	c.frames_decoded = dec > 0 ? dec : 0;
 	c.decode_errors = errs;
+	c.decoded_all = full;
 
 	// veredicto
 	if (!c.opened) {
@@ -818,7 +819,13 @@ void printRepairCheck(const RepairCheck& c) {
 	// muestreada no hay con que comparar, y una comprobacion a medias que no se anuncia
 	// se lee como una comprobacion completa.
 	else if (c.frames_declared > 0) s += ss(c.frames_declared, " fotogramas (no se pudo estimar cuantos habia); ");
-	s += ss("decodificados ", c.frames_decoded, (c.frames_decoded >= 60 ? "+ (muestra)" : ""),
+	// "(muestra)" solo si de verdad fue una muestra. Se deducia de "60 o mas fotogramas",
+	// asi que '-check-full' anunciaba como MUESTRA una pasada completa: "decodificados
+	// 4447+ (muestra)" sobre un fichero de 4.447 fotogramas leidos enteros. Etiquetar de
+	// provisional un dato firme es el error simetrico de la trampa 88, y hace desconfiar
+	// justo de la comprobacion que costo minutos.
+	s += ss("decodificados ", c.frames_decoded,
+		(c.decoded_all ? " (el fichero ENTERO)" : (c.frames_decoded >= 60 ? "+ (muestra)" : "")),
 		", errores ", c.decode_errors);
 	logg(I, s, "\n");
 	if (c.worrying) {

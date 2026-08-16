@@ -41,9 +41,13 @@ en vez de ruido) que fingir magia.
     referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
     fallos reales del rescate: ver BITACORA §3 trampas 57-69.
   - **v0.4 bloque 2 ✅** (2026-08-16): el **segmentador H.264 sin AUD** (`-avc-walk`), que
-    recorre los fotogramas sin necesitar marcadores y acierta **muestra a muestra en 14 de 14
-    ficheros sanos** tras predecir el salto del reenganche (antes 7 de 9; ver el detalle en
-    `PLAN-v0.4.md`); el **plan por valor** (`-recovery-plan`), que reproduce el caso real;
+    recorre los fotogramas sin necesitar marcadores. ⚠️ **Cuidado con la cifra que circulaba
+    ("14 de 14"): era una muestra sesgada.** Sobre los **434** ficheros sanos de la biblioteca
+    cuadraban 189; los catorce de antes eran los catorce primeros por orden alfabético, o sea
+    todos de la misma cámara y la misma semana. Los fallos venían por familias y dos de las
+    tres se arreglaron el mismo día (un Sony 1080p pasa de **0 de 1.560 a 1.560 de 1.560**);
+    la familia de 720p sigue abierta. El barrido ya es reproducible: `sh barrido-nal.sh`.
+    Detalle en `PLAN-v0.4.md` y trampas 96-98 de la BITÁCORA; el **plan por valor** (`-recovery-plan`), que reproduce el caso real;
     `src/census.{h,cpp}`; y los diagnósticos `-check` / `-check-full`. Y **`-avc-rebuild`**,
     que lo conecta a la reparación: reconstruye un `.MOV` leyendo su índice del propio
     fichero. Medido sobre los tres clips que quedaron sin recuperar del rescate real —

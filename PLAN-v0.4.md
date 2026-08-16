@@ -93,11 +93,17 @@ Copiado del informe de revisión, sin suavizar:
 - ✅ **Ya está conectado a la reparación** (`-avc-rebuild`, paso 10): c0876 pasa de 0 % a
   1767 MB y 148 s de 4K, verificado decodificando el fichero **entero**. Lo que sigue
   abierto ahí es el **audio**: ese camino solo reconstruye vídeo.
-- ✅ **Ya acierta siempre en lo probado: 14 de 14 ficheros sanos** tras predecir el salto
-  del reenganche en vez de buscarlo a ciegas. Antes eran 7 de 9, y fallaba justo en los que
-  exigen muchos reenganches. Lo que sigue sin comprobarse es la biblioteca ENTERA: el
-  barrido completo se corto a mitad porque bloqueaba el ejecutable que hacia falta para el
-  arnes.
+- ⚠️ **El "14 de 14" era una muestra sesgada.** Sobre la biblioteca ENTERA (434 ficheros
+  H.264 sanos) eran **189**. Los catorce anteriores eran los catorce primeros por orden
+  alfabético, o sea todos de la misma cámara. Ver el recuadro del paso 9: los fallos venían
+  por familias, dos de las tres quedaron arregladas (el Sony 1080p pasa de **0 de 1.560 a
+  1.560 de 1.560**) y la de 720p sigue abierta. El barrido ya es reproducible:
+  `sh barrido-nal.sh`.
+- ⚠️ **Sin `moov` no hay SPS, y sin SPS el recorrido no sabe trocear.** Es justo el caso en
+  el que se repara. Por eso `-avc-rebuild` se lo pide ahora a la REFERENCIA — y por eso la
+  referencia tiene que ser de la **misma cámara**, no solo del mismo formato. Con una cámara
+  multi-slice y sin ese dato el resultado sale con cuatro veces los fotogramas **y abre
+  igual**. El log lo dice en cada corrida (`cabecera de slice: si/NO`).
 - **`lengthSizeMinusOne` se lee pero no se usa** para cambiar el recorrido del camino
   clásico: el cambio es inerte a propósito. Y no hay ningún fichero con prefijo distinto de
   4 con el que probarlo.
@@ -132,7 +138,7 @@ Copiado del informe de revisión, sin suavizar:
 
 | paso | qué | estado |
 |---|---|---|
-| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ✅ **exacto en 14 de 14** ficheros sanos tras la predicción del reenganche |
+| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ⚠️ **el "14 de 14" era una muestra sesgada: 189 de 434** — ver abajo |
 | 10 | Conectarlo a la reparación | ✅ **`-avc-rebuild`**: c0876 pasa de 0 % a 1767 MB, verificado decodificando entero |
 | 11 | `src/census.{h,cpp}` | ✅ hecho (movimiento puro, `-verify` da los mismos 456) |
 | 12 | `-recovery-plan` (pieza C) | ✅ **hecho y reproduce el caso real** |
@@ -141,7 +147,41 @@ Copiado del informe de revisión, sin suavizar:
 De propina, dos comandos de diagnóstico que no estaban en el plan y que hicieron falta al
 medir: **`-check`** y **`-check-full`**, que responden "¿este clip está bien?" sin repararlo.
 
-### Paso 9 — Segmentador H.264 sin AUD ✅ (exacto en 14 de 14)
+### ⚠️ Corrección de 2026-08-16 (tarde): el "14 de 14" era una muestra sesgada
+
+Todo lo que viene debajo de este recuadro se escribió sobre **catorce** ficheros sanos que
+cuadraban muestra a muestra con su índice. Eran **los catorce primeros por orden
+alfabético**, y como el nombre de estos ficheros empieza por la fecha de grabación, los
+catorce eran de la misma cámara y de la misma semana. Al pasarlo por los **434** ficheros
+H.264 sanos de la biblioteca, cuadraban **189**.
+
+La medida no estaba mal calculada. Estaba bien calculada sobre una muestra que no medía lo
+que decía medir. **Una muestra elegida por comodidad hereda el sesgo de la comodidad**, y el
+orden alfabético aquí está correlacionado con todo — cámara, fecha, resolución, ajustes.
+
+Lo que salvó el diagnóstico es que los 245 fallos **no eran ruido, eran estructura**:
+
+| patrón | cuántos | qué pasaba |
+|---|---|---|
+| les falta exactamente **1** muestra de miles | 12 | borde final, esencialmente correctos |
+| **0** de N (Sony 1080p) | ~70 | cámara de 4 slices por imagen |
+| **1 o 2** de N (720p) | ~130 | alinea cada muestra a 8 bytes y rellena con ceros |
+| parciales | 24 | reenganches |
+
+Cuando los fallos se agrupan por cámara no hay que afinar nada: hay que ir a mirar qué hace
+distinto esa cámara. Las tres causas están en las trampas **96, 97 y 98** de la BITÁCORA, y
+las dos primeras familias quedaron arregladas:
+
+- **Sony 1080p `c0623`: de 0 de 1.560 a 1.560 de 1.560.**
+- **Canon 70D `c0967`: 11.519 de 11.520, sin cambio** (no había que romper lo que iba bien).
+- **720p `c0765`: de 23 unidades reconocidas a 371 de 414 — mejora mucho pero NO cuadra.**
+  Sigue abierto.
+
+El barrido ahora es reproducible y está en el repo: `sh barrido-nal.sh`.
+
+---
+
+### Paso 9 — Segmentador H.264 sin AUD *(histórico: escrito con la muestra de 14)*
 
 Cierra **la limitación conocida más gorda del camino genérico** (trampa 59) y explica
 **4 de los 16 clips no recuperados** del rescate real.
@@ -276,8 +316,10 @@ veces más rápido. La duración se había quedado la de la *referencia* (598 mu
 ni se reiniciaba `duration_` ni se llamaba a `fixTimes()`. El fichero pasaba la
 autocomprobación igual: **decodificar limpio no dice nada sobre la línea de tiempo.**
 
-**Por qué es un comando aparte y no el camino por defecto:** el recorrido acierta muestra a
-muestra en 14 de 14 ficheros sanos probados, y eso son 14 ficheros, no una ley. Meterlo en
+**Por qué es un comando aparte y no el camino por defecto:** el recorrido **no acierta
+siempre**. Sobre los 434 ficheros sanos de la biblioteca cuadraba en 189, y aunque el
+arreglo de las trampas 96-98 se llevó por delante una familia entera, queda otra (720p) que
+todavía no cuadra. Meterlo en
 el despacho automático convertiría un acierto sin demostrar en el comportamiento normal.
 
 ⚠️ **Solo vídeo.** Este camino no reconstruye el audio, y lo dice al terminar. Para estos
