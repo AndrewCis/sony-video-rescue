@@ -27,8 +27,11 @@ resumen en el log, sin visor propio como el que sí tiene el mapa Sony.
 
 ## Contenido de esta carpeta
 
-- `MainWindow.cpp/.h` + `mainwindow.ui`: la ventana. 3 modos (reparar / escanear /
-  carve), log en vivo, panel "Mapa del daño".
+- `MainWindow.cpp/.h` + `mainwindow.ui`: la ventana. **4 modos** (reparar / escanear /
+  rescatar / perfil — ver `enum Mode` en `MainWindow.h`), log en vivo, panel "Mapa del
+  daño". *(Decía 3; la investigación del 16-08 comprobó contra el código que son 4 desde
+  hace tiempo y que la GUI ya invoca `-tolerant`, los tres `-*-scan`, los tres `-*-carve`,
+  `-profile-save`, `-profile-repair` y `-fingerprint`.)*
 - `TimelineWidget.cpp/.h`: pinta cada `report.json` como barra de línea de tiempo con
   colores (verde=recuperado, azul-gris=hueco congelado, naranja=video perdido,
   ámbar=GOP parcial) y tooltips.

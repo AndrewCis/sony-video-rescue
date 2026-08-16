@@ -394,8 +394,15 @@ El resto es el untrunc heredado (parser de átomos MP4, tracks, escritura).
   repositorio con motor + GUI (`gui/`) + banco de pruebas + documentación. Nota: al
   heredar de untrunc el proyecto es **GPL** — al hacerlo público habrá que publicar
   también el código, que es justo la intención.
-- [ ] **Exponer lo nuevo en la GUI**: `-tolerant`, `-tolerant-deep`, `-ts-*` y `-mp4-*`
-  solo están en la línea de comandos; la GUI sigue ofreciendo los tres modos originales.
+- [ ] **Exponer lo nuevo en la GUI** — ⚠️ **esta entrada estaba mal y la investigación del
+  16-08 lo comprobó contra el código**: la GUI ya tiene **cuatro** modos y ya invoca
+  `-tolerant`, `-tolerant-deep`, los tres `-*-scan`, los tres `-*-carve`, `-profile-save`,
+  `-profile-repair` y `-fingerprint`. Lo que de verdad **falta** es la cosecha de
+  v0.3b/v0.3c: `-extract` (+`-dst-more`/`-reserve`/`-damage-map`/`-dry-run`), `-verify`,
+  `-ref-auto`, `-repair-auto`, `-no-check`, `-carve-only`, `-refs`, `-profile-index`,
+  `-profile-match`, `-profile-quick`, `-ts-probe` y `-ts-demux` — ninguno aparece en
+  `buildArguments()`. Diseño completo con evidencia en
+  `casos/investigacion-2026-08-16/` (agente 1). → paso 14 de `PLAN-v0.4.md`.
 - [ ] **Biblioteca comunitaria de perfiles de cámara**: el motor ya está (`-profile-save`
   + `-profile-index` + `-profile-match` + `-profile-repair`, verificados). Falta la parte
   no técnica: **alojar** decenas de MB de vídeo real por cámara y modo, y decidir bajo qué

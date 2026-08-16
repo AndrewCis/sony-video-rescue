@@ -110,6 +110,18 @@ Dos tapones medidos, los dos anteriores al segmentador:
 Forma: **módulo aislado + comando de diagnóstico** primero. Se mide contra verdad
 conocida (la biblioteca de `P:`) antes de tocar nada del camino de reparación.
 
+> 📐 **Antes de escribir una línea, lee `casos/investigacion-2026-08-16/LEEME.md`.**
+> Ahí está la anatomía del Canon EOS 70D ya medida byte a byte: el ciclo real del `mdat`
+> (`[PCM 192.192][tmcd 120][8 ceros][30 fotogramas]`), que el 70D en 1080p graba **ALL-I**
+> y no escribe **ni un AUD**, que el `moov` va **delante**, y —lo que decide el diseño— que
+> **la cadena de 3 NALs da cero falsos positivos** y el reenganche a ciegas acierta el
+> offset exacto. También que los rotos son **dos familias** (una sin AUD y otra Nikon con
+> AUD) y que había **referencias sanas sin usar** (`c0878-c0886`), con el SPS de `c0883`
+> idéntico byte a byte al del `mdat` de c0876.
+>
+> Y un bug latente que cae dentro de este paso: **`lengthSizeMinusOne` nunca se lee** —
+> `AvcConfig::decode` hace `start += 4` y hoy acierta por casualidad estructural.
+
 ### Paso 10 — Conectar el segmentador a la reparación
 
 > ⚠️ **ES EL PASO MÁS ARRIESGADO DE TODO EL PLAN.** Toca el camino que produce el fichero
@@ -132,20 +144,44 @@ Ahora **sí tiene caso de regresión real y offline**: `casos/rescate-2026-08/` 
 
 ### Paso 13 — Limpieza de huella y emparejador
 
-La deuda "menor" de la auditoría 2026-08-08, ya localizada:
-- casts sin acotar al leer fichas de perfil → dejan anchura **negativa**;
-- `mute()` no silencia el `logg` del proyecto (silencia menos de lo que promete);
-- el solape del sniffer cuenta dos veces un SPS en la costura (inofensivo hoy: se vota
-  por mayoría);
-- `-mp4-carve` con `-dst` apuntando a un fichero colapsa todas las salidas en una ruta.
+La deuda "menor" de la auditoría 2026-08-08, re-verificada contra el código el 16-08 — y
+**dos de las cuatro estaban mal calibradas como "menores"**:
+
+- **casts sin acotar** al leer fichas de perfil → medido con una ficha hostil,
+  `width: 1e30` da `-2147483648`, y **un `width` negativo se salta la criba dura de
+  resolución** de `matchProfile`: justo la que evita el caso de la pantalla gris
+  (trampa 62). No es cosmético.
+- **`mute()` no silencia el `logg` del proyecto** — la macro solo mira `g_log_mode`, nunca
+  `g_muted`; y `probeFingerprint` no llama a `unmute()`, así que libav se queda mudo para
+  el resto del proceso.
+- **el solape del sniffer NO es inofensivo**: cuenta dos veces un SPS en la costura y eso
+  **derrota el umbral `best >= 2`**, que existe precisamente para exigir más de una
+  coincidencia. *(La nota anterior decía "inofensivo: se vota por mayoría" — era falso.)*
+- **`-mp4-carve` con `-dst` a un fichero** sigue colapsando las salidas **reparadas**
+  (`mp4.cpp:2233-2237`); lo que se arregló fue solo la ruta intermedia.
+
+Lista completa de bugs latentes, con `fichero:línea` y qué se midió y qué no, en
+`casos/investigacion-2026-08-16/LEEME.md`.
 
 ---
 
 ## Bloque 3 — ⬜ ABIERTO (NO verificable en esta máquina/sesión)
 
 ### Paso 14 — Exponer v0.3b/v0.3c en la GUI
-`-extract`, `-verify`, `-repair-auto` y el panel de daño del extractor. El motor ya está
-desplegado en `dist/`; falta la interfaz. Requiere que Juan mire la ventana.
+
+⚠️ **Corrección de premisa:** la GUI **no** está "en los tres modos originales" como
+decían los documentos. Tiene **cuatro** modos y ya invoca `-tolerant`, los tres
+`-*-scan`, los tres `-*-carve`, `-profile-save`, `-profile-repair` y `-fingerprint`.
+
+Lo que de verdad falta —ninguno aparece en `buildArguments()`— es `-extract`
+(+`-dst-more`/`-reserve`/`-damage-map`/`-dry-run`), `-verify`, `-ref-auto`,
+`-repair-auto`, `-no-check`, `-carve-only`, `-refs`, `-profile-index`, `-profile-match`,
+`-profile-quick`, `-ts-probe` y `-ts-demux`. El motor ya está desplegado en `dist/`.
+
+Hay un **diseño completo con evidencia** (rail de tareas, visor de censo por familia,
+banner de autoverificación, diálogo de confirmación construido con el propio
+`-extract -dry-run` — medido en 0,1 s) en `casos/investigacion-2026-08-16/`, agente 1.
+Requiere que Juan mire la ventana: se puede compilar aquí, no manejar.
 
 ### Paso 15 — Clonador en C++ (pieza E)
 Sustituir `clonar.ps1`. Requiere un medio real que se porte mal para probarse de verdad.

@@ -399,7 +399,11 @@
 >
 > PENDIENTE: publicar una biblioteca real (implica alojar decenas de MB de video por
 > camara y modo, con sus implicaciones practicas y de licencia) y exponer todo esto en la
-> GUI, que sigue ofreciendo solo los tres modos originales.
+> GUI. ⚠️ **Corregido el 2026-08-16 contra el codigo**: la GUI NO ofrece "solo los tres
+> modos originales" — tiene CUATRO y ya invoca `-tolerant`, los tres `-*-scan`, los tres
+> `-*-carve`, `-profile-save`, `-profile-repair` y `-fingerprint`. Lo que falta es la
+> cosecha de v0.3b/v0.3c (`-extract`, `-verify`, `-ref-auto`/`-repair-auto`…). Ver
+> `PLAN-v0.4.md` paso 14 y `casos/investigacion-2026-08-16/`.
 >
 > **HALLAZGO para el Paso 1.4 (sintesis de moov):** el patron de `repairRsvBen` se
 > reutiliza casi tal cual — basta montar `current_mdat_` como `BufferedAtom` sobre el

@@ -31,6 +31,43 @@ etiqueta `cNNNN` que el vídeo y lo tapaban en el índice (BITACORA §3 trampa 7
 - 5 de los 16 "clips rotos" resultaron no ser ficheros: `mdat` aparecido por azar, sin
   alinear a sector (trampas 63-66)
 
+## Cómo terminó de verdad la biblioteca (estado al 2026-08-16)
+
+El censo tiene **1015 entradas, pero solo 1010 son vídeos**: cinco eran fantasmas. Ese es
+el número que importa, y no estaba escrito en ningún sitio.
+
+| | |
+|---|---|
+| **vídeos reales** | **1.010** (no 1015) |
+| limpios | 993 |
+| con huecos | 6 |
+| **reparados** | **10** |
+| no recuperable | 1 (c888) |
+| fantasmas, apartados en `sospechosos/` | 5 |
+
+Los dos rescates que más valen, ambos con la referencia **elegida sola** por
+`-repair-auto` (vecino a distancia 1 en el censo):
+
+| clip | antes | después | referencia |
+|---|---|---|---|
+| **c876** | 2,2 MB (0 %) | **1.472 MB — 83 %** | `c0875` |
+| **c887** | 1,9 MB (0 %) | **1.728 MB — 68 %** | `c0886` |
+| c877 | 128 MB (13 %) | 128 MB (13 %) | `c0879` — mismo techo, pero ahora lo halla solo |
+
+Dos clips 4K pasaron de **nada** a 3,2 GB que decodifican limpio. Y la prueba en seco
+encontró **mejores referencias que las elegidas a mano**: 3705 fotogramas frente a 323
+(trampa 71).
+
+**c888 no se recupera, y se sabe por qué**: su `ftyp` cae en un offset que no es múltiplo
+ni de 4 — el fichero no empieza ahí (trampa 70). Probablemente *sí* hay una grabación real
+en esa zona con su comienzo en otro sitio; perseguirla exige volver a carvear desde
+`datos.img`.
+
+⚠️ **Dónde están los ficheros hoy**: la biblioteca quedó repartida, y **559 vídeos
+(284 GB) están en un disco desconectado** — el de 300 GB que Juan sustituyó por uno de
+1 TB. No se perdieron, pero no están a mano. La imagen `datos.img` vive en el disco de
+750 GB, que ahora monta como `H:` (antes `E:`).
+
 ## Uso
 
 ```

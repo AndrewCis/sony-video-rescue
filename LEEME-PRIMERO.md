@@ -59,7 +59,7 @@ en vez de ruido) que fingir magia.
 
 1. **`LEEME-PRIMERO.md`** (este) — orientación y cómo continuar.
 2. **`PROYECTO.md`** — el QUÉ y el POR QUÉ: visión, roadmap por versiones,
-   capacidades, los 3 modos, arquitectura, backlog, build. El mapa del proyecto.
+   capacidades, los cuatro modos, arquitectura, backlog, build. El mapa del proyecto.
 3. **`BITACORA.md`** — el CÓMO y la HISTORIA: cronología de commits, todos los
    hallazgos, las decisiones, y las **trampas técnicas** que se aprendieron por las
    malas (léelas antes de tocar código). Este documento reemplaza la "memoria" que
@@ -68,6 +68,12 @@ en vez de ruido) que fingir magia.
    los criterios de por qué ese orden. Si vas a ponerte a trabajar, este es el que dice
    por dónde empezar. Incluye una sección de **lo que NO se comprobó**; léela antes de
    fiarte de un "✅".
+
+Y dos carpetas de material real, que valen más que cualquier banco inventado:
+`casos/rescate-2026-08/` (el censo y el mapa de un rescate de verdad, 5 MB) y
+**`casos/investigacion-2026-08-16/`** (dos corridas multiagente, ~4,8 M de tokens de
+mediciones con `fichero:línea`: la anatomía del Canon que sustenta el paso 9, el diseño
+de la GUI, y una lista de bugs latentes todavía sin arreglar).
 
 También: `README_RSV_PATCH.md` (referencia técnica de los modos),
 `testbed/tools/README.md` (herramientas forenses de diagnóstico a nivel de bytes),
