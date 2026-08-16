@@ -74,6 +74,20 @@ struct MediaMeta {
 	// codigo clasico lo tenia FIJO a 4 sin leerlo nunca (avc-config.cpp salta ese byte).
 	int nal_length_size = 0;
 
+	// El PRIMER SPS del 'avcC', crudo y entero (empezando por su cabecera de NAL, 0x67).
+	// Vacio si no se pudo leer. Se rellena solo con want_samples, como nal_length_size.
+	//
+	// Para que hace falta: sin SPS no se puede leer la cabecera de un slice, y sin leer
+	// la cabecera de un slice no hay forma de saber si dos NALs de imagen seguidos son
+	// DOS FOTOGRAMAS o DOS TROZOS DEL MISMO. El segmentador corria con la regla degradada
+	// "1 NAL VCL = 1 fotograma", exacta en las camaras de un slice por imagen (Canon 70D)
+	// y equivocada por CUATRO en las que usan varios: medido sobre un Sony 1080p real,
+	// 6.240 unidades donde su propio indice declaraba 1.560.
+	//
+	// Sale del propio fichero a proposito. Con el SPS de OTRA camara la cabecera del
+	// slice se lee mal, y eso corta peor que la regla degradada.
+	std::vector<uchar> sps_nal;
+
 	// Etiqueta corta de camara para el nombre: modelo real si se conoce, si no la marca
 	// del ftyp traducida ("XAVC" -> "Sony").
 	std::string cameraLabel() const;

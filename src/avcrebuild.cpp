@@ -12,7 +12,16 @@
 //
 // Aqui se le da la vuelta: el indice NO se adivina, se LEE del propio fichero recorriendo
 // sus NALs por longitud (src/nalfind.cpp). La referencia solo aporta lo que el fichero roto
-// perdio de verdad: la configuracion del codec y la escala de tiempo, que viven en el moov.
+// perdio de verdad, y todo ello vive en el moov: la configuracion del codec, la escala de
+// tiempo y —desde el barrido de la biblioteca entera— el SPS.
+//
+// EL SPS ES MAS IMPORTANTE DE LO QUE PARECE. Es lo unico que permite leer la cabecera de un
+// slice, y sin eso no hay forma de saber si dos NALs de imagen seguidos son dos fotogramas
+// o dos trozos del mismo. Sin SPS el recorrido cae en "1 NAL de imagen = 1 fotograma":
+// exacto en una camara de un slice por imagen, y equivocado por CUATRO en una que use
+// varios. Un fichero roto sin moov no puede decirlo de si mismo — o sea que justo el que
+// hay que rescatar es el que no lo sabe. Por eso se le pide a la referencia, y por eso la
+// referencia tiene que ser de la MISMA camara, no solo del mismo formato.
 //
 // POR QUE ES UN COMANDO APARTE Y NO EL CAMINO POR DEFECTO. Porque el recorrido acierta
 // muestra a muestra en 14 de 14 ficheros sanos probados, pero eso son 14 ficheros, no una
@@ -65,8 +74,12 @@ void Mp4::repairAvcWalk(const string& filename, int chain) {
 
 	// El recorrido. Se hace con el MISMO codigo que '-avc-walk', y de hecho imprime lo
 	// mismo: quien repara ve exactamente el diagnostico sobre el que se va a construir.
+	// Se le pasa la referencia para que, si el roto no tiene 'moov' —que es lo normal aqui—,
+	// pueda sacar de ella el SPS y leer las cabeceras de slice. Sin eso el recorrido no
+	// distingue los trozos de una misma imagen, y una camara de varios slices por imagen
+	// sale partida en cuatro sin que nada avise.
 	AvcFileWalk walk;
-	avcWalkReport(filename, -1, chain, &walk);
+	avcWalkReport(filename, -1, chain, &walk, filename_ok_);
 	if (walk.units.empty()) {
 		logg(E, "no se encontro ni una unidad de acceso: no hay nada que reconstruir\n");
 		return;

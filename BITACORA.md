@@ -1021,6 +1021,110 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     normales, no scripts que reescriben el fichero entero** — y si hay que hacerlo, commitear
     justo antes.
 
+96. **Una muestra ordenada por nombre no es una muestra: "14 de 14" era 189 de 434.** El
+    segmentador se dio por cerrado con catorce ficheros sanos que cuadraban muestra a muestra
+    con su propio índice. Los catorce eran **los catorce primeros por orden alfabético**, y el
+    orden alfabético de esta biblioteca empieza por las fechas de 2021-02, que son todas de la
+    misma cámara. Sobre los **434** ficheros H.264 sanos de verdad, cuadraban **189**. La
+    medida anterior no estaba mal calculada: estaba bien calculada sobre una muestra que no
+    medía lo que decía medir.
+
+    Y el reparto de los 245 fallos no era ruido, era **estructura**: familias enteras fallando
+    igual. Doce ficheros a los que les faltaba exactamente **una** muestra de miles, ~70 Sony
+    1080p a **cero**, ~130 de 720p a **uno o dos**. Cuando los fallos se agrupan por cámara no
+    hay que afinar nada: hay que ir a mirar qué hace distinto esa cámara. Los tres diagnósticos
+    salieron en veinte minutos y son las trampas 97 y 98.
+
+    La regla no es sobre vídeo: **una muestra elegida por comodidad hereda el sesgo de la
+    comodidad.** Los catorce primeros por nombre están correlacionados con todo —cámara, fecha,
+    resolución, ajustes— precisamente porque el nombre lleva la fecha dentro.
+
+97. **El separador de imágenes estaba escrito, probado y APAGADO — y el campo bueno decía
+    `//unused`.** El recorrido tenía un camino entero para preguntar a la cabecera del slice si
+    dos NALs de imagen son la misma foto o dos distintas. No se ejecutó nunca: el `SpsInfo` que
+    lo habilita se declaraba vacío y nadie lo rellenaba (`SpsInfo sps;`, con un comentario
+    admitiendo "de momento no se siembra"). Así que siempre corría la regla degradada, **1 NAL
+    de imagen = 1 fotograma**, que es *exacta* en las cámaras de un slice por imagen y parte por
+    **cuatro** en las que usan varios: 6.240 unidades donde el índice declaraba 1.560.
+
+    Nadie lo notó porque los ficheros de prueba eran todos de un slice. **Un camino de código
+    apagado no da error: da el resultado del otro camino.**
+
+    Encenderlo destapó tres cosas más, en cadena:
+
+    - **`SpsInfo::decode` no lee los perfiles High.** Salta de `sps_id` a
+      `log2_max_frame_num_minus4` sin el bloque de croma, profundidad y listas de escalado que
+      esos perfiles meten en medio, así que todo lo posterior queda desplazado — y con ello el
+      ancho en bits con el que se lee `frame_num`. Las dos cámaras de esta biblioteca graban en
+      High. Se escribió un lector aparte **solo para el segmentador**: el compartido lo usa el
+      camino clásico de reparación, que ya está medido, y tocarlo habría puesto en juego lo que
+      funciona para arreglar lo que no.
+    - **El campo que decide se llama `first_mb` y estaba marcado `//unused`.** Vale 0 solo en el
+      primer trozo de cada imagen. Comparar `frame_num` en su lugar es catastrófico en un flujo
+      todo-IDR como el del Canon 70D, donde `frame_num` vale 0 en TODOS los fotogramas: el
+      recorrido pasó de 11.520 unidades a **291**, cosiendo cuarenta fotogramas en uno. Y
+      `first_mb` tiene una propiedad que lo hace seguro de encender: en una cámara de un slice
+      por imagen vale 0 siempre, o sea que corta en cada NAL, que es *exactamente* la regla
+      degradada. **No puede empeorar a quien ya salía bien.**
+    - **El primer slice de la unidad no se registraba.** Solo se guardaba el slice anterior
+      cuando ya se había visto uno, así que si la unidad empezaba por un marcador AUD —y
+      entonces el corte lo dispara el AUD— el primer slice entraba sin pasar por la comparación
+      y el **segundo** se comparaba contra un `SliceInfo` en blanco, que dice "no es IDR" frente
+      al IDR de verdad, o sea "otra imagen", o sea un corte de más. Partía cada foto en
+      `[slice 1] + [slices 2,3,4]`: **3.120 unidades para 1.560 muestras.** Exactamente el
+      doble, y siempre el doble — una cifra que es múltiplo limpio del valor correcto casi nunca
+      es azar, es una regla aplicándose una vez de más.
+
+    Con las tres, el Sony 1080p pasa de **0 de 1.560 a 1.560 de 1.560**, y el Canon se queda
+    donde estaba.
+
+98. **Tolerar relleno sin exigir cadena Y alineación es un colador que empeora las cosas.** Una
+    familia de 720p empieza cada muestra en múltiplo de 8 y rellena el hueco con ceros (hasta 7
+    bytes). Sin tolerarlo, el recorrido se rompe en CADA muestra y —peor— la cadena de
+    validación no puede encadenar nunca, porque dos NALs seguidos no llegan a ser contiguos: 1
+    muestra reconocida de 414.
+
+    La primera versión aceptaba el relleno si detrás había **un** NAL válido. Resultado: el Sony
+    que ya cuadraba perfecto bajó de **1.560 de 1.560 a 30**. Donde de verdad se acaba un bloque
+    de vídeo hay ceros y después audio entrelazado, y dentro del audio siempre hay algún byte
+    que vale como cabecera por puro azar — el recorrido se colaba dentro en vez de parar y
+    reengancharse, que es lo correcto. **Una tolerancia nueva no solo arregla su caso: relaja
+    todos los demás.**
+
+    Lo cierran dos condiciones juntas, y ninguna sobra: detrás del relleno tiene que arrancar
+    una **cadena** de 3 NALs (la medida de siempre: 1 NAL da falsos positivos, 2 o 3 dan cero),
+    y el relleno tiene que dejar el cursor en una **frontera de alineación**. Lo segundo no es
+    una heurística sino la descripción literal de lo que hace la cámara, y es lo que separa un
+    relleno real de haberse metido en audio, donde el sitio en que los bytes vuelven a validar
+    no cae en múltiplo de nada.
+
+    Y un detalle que costó dos iteraciones: la tolerancia estaba condicionada a "solo si hay una
+    unidad abierta", que parecía prudente y era justo lo contrario. El recorrido va por ventanas
+    y **cada ventana arranca exactamente donde se rompió la anterior**, o sea encima del
+    relleno, o sea con la unidad cerrada. Con esa condición el relleno de la primera muestra no
+    se saltaba jamás. Quien protege es la cadena y la alineación, no el estado.
+
+99. **El arnés medía por defecto un binario de hacía cinco meses.** `run-harness.ps1` traía
+    `-Exe untrunc.exe` de la raíz; `build.ps1` genera `untrunc-60.exe` y `-Deploy` copia a
+    `dist\`. O sea que `untrunc.exe` era un resto de marzo que ya nadie regenera, y el arnés lo
+    corría tan contento. Se destapó por el camino bueno: salieron cifras **distintas** a la
+    línea base (912/837/755/877/866/446/912 en vez de 912/832/686/847/846/357/912) en un cambio
+    que no toca ese código. **Una diferencia inexplicable es un dato, no ruido** — perseguirla
+    llevó al binario equivocado en cinco minutos. Misma familia que las trampas 27, 28, 77 y 78.
+
+100. **Un banco que no llega a arrancar produce CERO diferencias, o sea que parece que pasó.**
+     Los cinco ejecutables de la GUI mueren al arrancar si Qt no está en el `PATH`, con código
+     `-1073741515` (`0xC0000135`, falta una DLL) y **sin escribir una línea**. La comparación
+     que decide si la interfaz sigue generando los mismos comandos es un `fc` contra un fichero
+     de referencia: comparar 661 filas contra un fichero **vacío** con `Compare-Object` no da
+     "todo distinto", da un error de parámetro nulo que en un script con `-ErrorAction
+     Continue` se traga la salida y sigue. Ausencia de diferencias no es igualdad.
+
+     El arreglo no es acordarse del `PATH`: es que la comprobación **cuente las filas**. Un
+     banco tiene que afirmar cuánto midió, no solo que no encontró nada. Es la trampa 92 otra
+     vez —la tarjeta verde vacía— pero en las herramientas de desarrollo en vez de en el
+     producto, que es donde más fácil se cuela porque nadie audita sus propios bancos.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

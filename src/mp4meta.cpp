@@ -264,6 +264,21 @@ void walkStbl(const Box& stbl, Ctx& c, const string& handler, int* samples) {
 					if (cfg[0] != 1) break;              // configurationVersion
 					if ((cfg[4] & 0xFC) != 0xFC) break;  // los 6 bits reservados van a 1
 					c.m->nal_length_size = (cfg[4] & 0x03) + 1;
+
+					// Y de paso el primer SPS, que vive justo detras. El 'avcC' es:
+					//   [0] version  [1..3] perfil/nivel  [4] 111111+lengthSizeMinusOne
+					//   [5] 111+numOfSequenceParameterSets  [6..7] longitud del SPS
+					//   [8..] el SPS, empezando por su cabecera de NAL (0x67)
+					// Se comprueba que la cabecera sea de verdad un SPS antes de creersela:
+					// esto lee ficheros que pueden estar rotos.
+					if (k + 4 + 8 > b.len) break;
+					if ((cfg[5] & 0x1F) == 0) break;              // no declara ningun SPS
+					{
+						const size_t sps_len = ((size_t)cfg[6] << 8) | cfg[7];
+						if (sps_len < 5 || k + 4 + 8 + sps_len > b.len) break;
+						if ((cfg[8] & 0x1F) != 7) break;          // no es un NAL de tipo SPS
+						c.m->sps_nal.assign(cfg + 8, cfg + 8 + sps_len);
+					}
 					break;
 				}
 			}

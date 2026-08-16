@@ -85,6 +85,73 @@ RawNal readNal(const uchar* p, size_t avail, int length_size) {
 	return n;
 }
 
+// Relleno de alineacion entre muestras. Hay camaras que empiezan cada muestra en un
+// multiplo de 8 o de 16 y rellenan el hueco con ceros: medido en la familia de 720p de
+// esta biblioteca, TODAS las muestras empiezan en multiplo de 8 y entre una y la
+// siguiente hay hasta 7 bytes a cero.
+//
+// Sin tolerarlo el recorrido se corta en CADA muestra (el prefijo de longitud sale 0) y,
+// peor todavia, la cadena de validacion no puede encadenar nunca, porque dos NALs
+// seguidos no son contiguos. Medido antes de esto: 1 muestra reconocida de 414.
+//
+// Lo que hace que no invente comienzos: solo se saltan CEROS, y solo si justo detras hay
+// un NAL que valida. Ceros largos dentro de un NAL no existen — los bytes anti-emulacion
+// estan justamente para que no aparezcan.
+const size_t MAX_PAD = 15;
+
+// Y lo que hace que esto no sea un colador: detras del relleno no basta con UN NAL que
+// valide, tiene que arrancar una CADENA. Con un solo NAL esto empeoraba las cosas en vez
+// de arreglarlas — medido: el Sony que ya cuadraba (1.560 de 1.560) bajaba a 30. La razon
+// es que donde de verdad se acaba un bloque de video hay ceros y despues audio, y dentro
+// del audio siempre aparece algun byte que vale como cabecera por puro azar; el recorrido
+// se colaba dentro en vez de parar y reengancharse, que es lo correcto.
+//
+// La cadena es la misma medida de la cabecera de este fichero: 1 NAL -> falsos positivos,
+// 2 o 3 -> cero.
+const int PAD_CHAIN = 3;
+
+// Y el segundo filtro, que es el que de verdad separa un caso del otro: el relleno tiene
+// que dejar el cursor en una FRONTERA DE ALINEACION. Eso no es una heuristica, es lo que
+// literalmente esta pasando — la camara empieza cada muestra en un multiplo de 8 y rellena
+// hasta ahi. Donde el recorrido se colaba (dentro del audio entrelazado) el sitio en que
+// los bytes vuelven a valer como cabecera no tiene por que caer en multiplo de nada.
+const off_t PAD_ALIGN = 8;
+
+// ¿Arranca en 'p' una cadena de 'chain' NALs? Se tolera el mismo relleno alineado entre
+// eslabones, porque en las camaras que alinean NINGUN par de NALs llega a ser contiguo y
+// sin esto la cadena no podria completarse jamas.
+bool chainsHere(const uchar* p, size_t avail, int length_size, int chain, off_t abs_at) {
+	size_t at = 0;
+	for (int i = 0; i < chain; i++) {
+		RawNal n = readNal(p + at, avail - at, length_size);
+		if (!n.ok) {
+			size_t k = 1;
+			for (; k <= MAX_PAD && at + k < avail; k++) {
+				if (p[at + k - 1] != 0) return false;             // el relleno es todo ceros
+				if ((abs_at + (off_t)(at + k)) % PAD_ALIGN) continue;
+				RawNal m = readNal(p + at + k, avail - at - k, length_size);
+				if (m.ok) { n = m; break; }
+			}
+			if (!n.ok) return false;
+			at += k;
+		}
+		at += n.total;
+		if (at >= avail) return true;   // se acabaron los datos: cuenta lo encadenado
+	}
+	return true;
+}
+
+// Cuantos bytes de relleno hay que saltar en 'p' para dar con video de verdad. 0 = no hay
+// ninguno que valga (o no habia relleno).
+size_t zeroPad(const uchar* p, size_t avail, int length_size, off_t abs_at) {
+	for (size_t k = 1; k <= MAX_PAD && k < avail; k++) {
+		if (p[k - 1] != 0) return 0;                      // el relleno tiene que ser todo ceros
+		if ((abs_at + (off_t)k) % PAD_ALIGN) continue;    // no cae en frontera: no es relleno
+		if (chainsHere(p + k, avail - k, length_size, PAD_CHAIN, abs_at + (off_t)k)) return k;
+	}
+	return 0;
+}
+
 }  // namespace
 
 int avcLengthSizeFromConfig(const uchar* avcc, size_t len) {
@@ -170,8 +237,29 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 		pending_prefix_nals = 0;
 	};
 
+	// Fin del ultimo NAL de verdad, que NO es lo mismo que 'rel' cuando se ha saltado
+	// relleno: la unidad se cierra aqui, para que su tamano sea el que declara el indice y
+	// no ese mas el relleno que venia detras.
+	size_t last_nal_end = 0;
+
 	while (rel < len) {
 		RawNal n = readNal(data + rel, len - rel, length_size);
+		if (!n.ok) {
+			// Puede ser relleno de alineacion, no el final del video. Se salta y se
+			// reintenta UNA vez; si detras tampoco hay NAL, entonces si se corta.
+			// Ojo con condicionar esto a que haya una unidad abierta: el recorrido va por
+			// ventanas y cada ventana ARRANCA justo donde se rompio la anterior, o sea
+			// exactamente encima del relleno. Con "solo si hay unidad abierta" el relleno
+			// de la primera muestra no se saltaba nunca y el fichero entero se recorria a
+			// base de reenganches a ciegas. No hace falta la condicion: quien protege de
+			// tragarse basura es la cadena y la frontera de alineacion, no el estado.
+			const size_t pad = zeroPad(data + rel, len - rel, length_size, base + (off_t)rel);
+			if (pad) {
+				w.padding += pad;
+				rel += pad;
+				n = readNal(data + rel, len - rel, length_size);
+			}
+		}
 		if (!n.ok) {
 			w.bad_at_nal = nal_index;
 			w.stop = (len - rel < (size_t)length_size + 1)
@@ -204,8 +292,21 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 				if (canAskSlice(n)) {
 					// Con SPS utilizable se pregunta al slice; es lo unico que distingue
 					// dos slices de la MISMA imagen de dos imagenes distintas.
+					//
+					// El campo que decide es 'first_mb_in_slice': vale 0 SOLO en el primer
+					// trozo de una imagen, y va subiendo en los siguientes. En la struct
+					// estaba escrito como "//unused" y era justamente el bueno.
+					//
+					// Preguntarlo asi tiene una propiedad que importa: en una camara de un
+					// slice por imagen TODOS valen 0, o sea que se corta en cada NAL — que
+					// es exactamente la regla degradada. Encender esto NO PUEDE empeorar a
+					// las camaras que ya salian bien, solo arregla las de varios slices.
+					//
+					// (isInNewFrame se conserva detras como red: si un stream reordena sus
+					// slices, first_mb deja de ser 0 en el primero y la comparacion clasica
+					// —frame_num, pps_id, IDR— sigue estando ahi para cortar.)
 					SliceInfo si = sliceOf(rel, n);
-					start_new = (!si.is_ok || si.isInNewFrame(prev_slice));
+					start_new = (!si.is_ok || si.first_mb <= 0 || si.isInNewFrame(prev_slice));
 					if (si.is_ok) prev_slice = si;
 				} else {
 					// Sin SPS utilizable (o NAL demasiado corto para preguntarle):
@@ -235,7 +336,9 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 			// la nueva por habersela empezado en ellos).
 			const int carried = (new_start < rel) ? pending_prefix_nals : 0;
 			au_nals -= carried;
-			closeAu(new_start);
+			// La unidad se cierra en el ultimo NAL de verdad, nunca detras del relleno.
+			// (Sin relleno last_nal_end == rel y esto es exactamente lo de antes.)
+			closeAu(min(new_start, last_nal_end ? last_nal_end : new_start));
 			if (max_units && w.units.size() >= max_units) {
 				w.consumed = (off_t)new_start;
 				w.stop = "tope de unidades alcanzado";
@@ -250,26 +353,36 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 			prev_slice = SliceInfo();
 			pending_prefix = numeric_limits<size_t>::max();
 			pending_prefix_nals = 0;
-
-			if (vcl && canAskSlice(n)) {
-				SliceInfo si = sliceOf(rel, n);
-				if (si.is_ok) prev_slice = si;
-			}
 		}
 
 		au_nals++;
 		if (n.type == NAL_IDR_SLICE) au_key = true;
 		if (vcl) {
+			// La PRIMERA imagen-NAL de la unidad tiene que quedar registrada igual que las
+			// demas. Antes no lo estaba, y solo se notaba cuando la unidad empezaba por un
+			// AUD: el corte lo disparaba el AUD, o sea que el primer slice entraba por aqui
+			// sin pasar por la comparacion, prev_slice se quedaba en blanco, y el SEGUNDO
+			// slice se comparaba contra un SliceInfo vacio — que dice idr_pic_flag=0 frente
+			// al 1 de verdad, o sea "otra imagen", o sea un corte de mas.
+			//
+			// Medido en un Sony 1080p de 4 slices por imagen: 3.120 unidades donde su indice
+			// declaraba 1.560. Justo el doble, y siempre el doble: partia cada imagen en
+			// [slice 1] y [slices 2,3,4].
+			if (!seen_vcl && canAskSlice(n)) {
+				SliceInfo si = sliceOf(rel, n);
+				if (si.is_ok) prev_slice = si;
+			}
 			seen_vcl = true;
 			pending_prefix = numeric_limits<size_t>::max();
 			pending_prefix_nals = 0;
 		}
 
 		rel += n.total;
+		last_nal_end = rel;
 		nal_index++;
 	}
 
-	if (open) closeAu(rel);
+	if (open) closeAu(last_nal_end ? last_nal_end : rel);
 	w.consumed = (off_t)rel;
 	if (w.stop.empty()) w.stop = "fin";
 	return w;
@@ -298,7 +411,15 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 		bool ok = true;
 		for (int k = 0; k < chain; k++) {
 			RawNal n = readNal(data + at, len - at, length_size);
-			if (!n.ok) { ok = false; break; }
+			if (!n.ok) {
+				// El mismo relleno de alineacion que tolera el recorrido. Si no se tolerara
+				// aqui, en las camaras que alinean sus muestras NINGUN comienzo podria
+				// validarse: dos NALs seguidos no llegan a ser contiguos nunca.
+				const size_t pad = zeroPad(data + at, len - at, length_size, base + (off_t)at);
+				if (pad) n = readNal(data + at + pad, len - at - pad, length_size);
+				if (!n.ok) { ok = false; break; }
+				at += pad;
+			}
 			if (max_nal && n.len > max_nal) { ok = false; break; }
 			at += n.total;
 			linked++;
@@ -336,9 +457,133 @@ string human(off_t b) {
 	return ss(b, " B");
 }
 
+// --- el SPS, leido entero -----------------------------------------------------------
+//
+// Por que no se reutiliza SpsInfo::decode(): ese salta directamente de 'sps_id' a
+// 'log2_max_frame_num_minus4', y en los perfiles HIGH (profile_idc 100 y compania) entre
+// medias hay un bloque entero — formato de croma, profundidad de bits y, si toca, las
+// listas de escalado. Saltarselo desplaza TODO lo que viene despues, asi que
+// log2_max_frame_num y poc_type salen mal, y con ellos el ancho en bits con el que se lee
+// 'frame_num' en la cabecera de cada slice. Y 'frame_num' es exactamente el campo que
+// dice si dos slices son la misma imagen.
+//
+// Las dos camaras de esta biblioteca graban en perfil High, o sea el caso que faltaba.
+//
+// Se escribe aparte a proposito: SpsInfo lo comparte el camino clasico de reparacion, que
+// ya esta medido y verificado, y esto es una funcion nueva para el segmentador. Cambiar
+// el que usan los dos habria puesto en juego lo que ya funciona.
+
+// Deshace los bytes anti-emulacion (00 00 03 -> 00 00) y deja relleno a cero al final,
+// para que los lectores de bits —que no comprueban limites— no se salgan del buffer.
+vector<uchar> toRbsp(const uchar* nal, size_t len) {
+	vector<uchar> r;
+	if (len <= 1) return r;
+	r.reserve(len);
+	for (size_t i = 1; i < len; i++) {          // el 1 salta la cabecera del NAL
+		if (i + 2 < len && nal[i] == 0 && nal[i + 1] == 0 && nal[i + 2] == 3) {
+			r.push_back(0);
+			r.push_back(0);
+			i += 2;                             // se descarta el 0x03
+		} else {
+			r.push_back(nal[i]);
+		}
+	}
+	r.resize(r.size() + 64, 0);
+	return r;
+}
+
+bool isHighProfile(int p) {
+	switch (p) {
+	case 100: case 110: case 122: case 244: case 44:
+	case 83: case 86: case 118: case 128:
+	case 138: case 139: case 134: case 135:
+		return true;
+	default:
+		return false;
+	}
+}
+
+// Consume una lista de escalado. El valor no interesa; lo que importa es dejar el
+// cursor de bits en su sitio, porque todo lo que viene detras se lee desde ahi.
+void skipScalingList(const uchar*& p, int& off, int n) {
+	int last = 8, next = 8;
+	for (int j = 0; j < n; j++) {
+		if (next != 0) {
+			const int k = readGolomb(p, off);            // delta_scale, en se(v)
+			if (k < 0) return;
+			const int delta = (k % 2) ? (k + 1) / 2 : -((k + 1) / 2);
+			next = (last + delta + 256) % 256;
+		}
+		last = (next == 0) ? last : next;
+	}
+}
+
+bool decodeSpsFull(const vector<uchar>& nal, SpsInfo& out) {
+	if (nal.size() < 5) return false;
+	vector<uchar> rbsp = toRbsp(nal.data(), nal.size());
+	if (rbsp.size() < 64 + 4) return false;
+
+	const uchar* p = rbsp.data();
+	int off = 0;
+
+	const int profile_idc = (int)readBits(8, p, off);
+	readBits(8, p, off);                 // constraint_set flags + reserved
+	readBits(8, p, off);                 // level_idc
+	if (readGolomb(p, off) < 0) return false;   // seq_parameter_set_id
+
+	int chroma_format_idc = 1;
+	if (isHighProfile(profile_idc)) {
+		chroma_format_idc = readGolomb(p, off);
+		if (chroma_format_idc < 0 || chroma_format_idc > 3) return false;
+		if (chroma_format_idc == 3) readBits(1, p, off);   // separate_colour_plane_flag
+		if (readGolomb(p, off) < 0) return false;          // bit_depth_luma_minus8
+		if (readGolomb(p, off) < 0) return false;          // bit_depth_chroma_minus8
+		readBits(1, p, off);                               // qpprime_y_zero_transform_bypass
+		if (readBits(1, p, off)) {                         // seq_scaling_matrix_present_flag
+			const int lists = (chroma_format_idc != 3) ? 8 : 12;
+			for (int i = 0; i < lists; i++) {
+				if (readBits(1, p, off))
+					skipScalingList(p, off, (i < 6) ? 16 : 64);
+			}
+		}
+	}
+
+	const int log2_frame_num_minus4 = readGolomb(p, off);
+	if (log2_frame_num_minus4 < 0 || log2_frame_num_minus4 > 12) return false;
+	out.log2_max_frame_num = log2_frame_num_minus4 + 4;
+
+	out.poc_type = readGolomb(p, off);
+	if (out.poc_type == 0) {
+		const int log2_poc_minus4 = readGolomb(p, off);
+		if (log2_poc_minus4 < 0 || log2_poc_minus4 > 12) return false;
+		out.log2_max_poc_lsb = log2_poc_minus4 + 4;
+	} else if (out.poc_type == 1) {
+		readBits(1, p, off);                 // delta_pic_order_always_zero_flag
+		readGolomb(p, off);                  // offset_for_non_ref_pic
+		readGolomb(p, off);                  // offset_for_top_to_bottom_field
+		const int cycle = readGolomb(p, off);
+		if (cycle < 0 || cycle > 255) return false;
+		for (int i = 0; i < cycle; i++) readGolomb(p, off);
+	} else if (out.poc_type != 2) {
+		return false;
+	}
+
+	if (readGolomb(p, off) < 0) return false;   // max_num_ref_frames
+	readBits(1, p, off);                        // gaps_in_frame_num_value_allowed_flag
+	if (readGolomb(p, off) < 0) return false;   // pic_width_in_mbs_minus1
+	if (readGolomb(p, off) < 0) return false;   // pic_height_in_map_units_minus1
+	out.frame_mbs_only_flag = readBits(1, p, off) != 0;
+
+	// Ultimo cinturon: si el cursor se ha salido del SPS de verdad, lo leido no vale.
+	if ((size_t)(p - rbsp.data()) > rbsp.size() - 64) return false;
+	out.is_ok = true;
+	return true;
+}
+
 }  // namespace
 
-int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* out) {
+int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* out,
+                  const string& ref_path) {
 	unique_ptr<FileRead> fp;
 	try {
 		fp.reset(new FileRead(path));
@@ -364,6 +609,45 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 	}
 	logg(I, "  prefijo de longitud: ", length_size, " bytes",
 	     meta.nal_length_size ? " (leido del avcC)" : " (por defecto: el avcC no se pudo leer)", "\n");
+	// El SPS: solo se usa si sale del propio fichero. Con uno de otra camara SliceInfo
+	// puede partir de mas o de menos, y eso es peor que la regla degradada.
+	//
+	// Hasta el barrido de la biblioteca entera esto se quedaba VACIO, y nadie lo noto
+	// porque los ficheros de prueba eran todos de un slice por imagen. Con 434 ficheros
+	// sanos delante el patron salto solo: familias enteras con el recorrido multiplo
+	// EXACTO del indice (6.240 = 1.560 x 4). Sembrarlo desde el propio 'avcC' es lo que
+	// convierte "1 NAL VCL = 1 fotograma" en "1 IMAGEN = 1 fotograma".
+	SpsInfo sps;
+	string sps_src = "del propio avcC";
+	if (!meta.sps_nal.empty()) {
+		try { decodeSpsFull(meta.sps_nal, sps); } catch (...) { sps.is_ok = false; }
+	}
+	// Y si el roto no tiene 'moov' —que es el caso normal al reparar— se le pide prestado a
+	// la referencia. Ver la cabecera de nalfind.h: aqui es legitimo porque el contrato ya
+	// exige un clip sano DE LA MISMA CAMARA.
+	if (!sps.is_ok && !ref_path.empty()) {
+		try {
+			FileRead rf(ref_path);
+			MediaMeta rm = readMediaMeta(rf, 0, rf.length(), true);
+			if (!rm.sps_nal.empty() && decodeSpsFull(rm.sps_nal, sps))
+				sps_src = "prestado de la referencia";
+		} catch (...) { sps.is_ok = false; }
+	}
+	if (sps.is_ok) {
+		logg(I, "  SPS: log2_max_frame_num=", sps.log2_max_frame_num,
+		     " poc_type=", sps.poc_type, " log2_max_poc_lsb=", sps.log2_max_poc_lsb,
+		     " frame_mbs_only=", sps.frame_mbs_only_flag ? "si" : "NO (imagenes por campos)",
+		     "\n");
+	}
+	if (sps.is_ok) {
+		logg(I, "  cabecera de slice: si, SPS ", sps_src,
+		     " (se distinguen los slices de una misma imagen)\n");
+	} else {
+		logg(I, "  cabecera de slice: NO, ",
+		     meta.sps_nal.empty() ? "no se encontro el SPS" : "el SPS no se pudo decodificar",
+		     " — se corta 1 NAL de imagen = 1 fotograma: exacto en una camara de un slice"
+		     " por imagen, parte de mas si usa varios\n");
+	}
 
 	if (!meta.vcodec.empty() && meta.vcodec != "avc1" && meta.vcodec != "AVC1") {
 		logg(W, "  la pista de video es '", meta.vcodec,
@@ -405,11 +689,6 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 	}
 	logg(I, "  arranque: ", start, " (", start_src, ")\n");
 
-	// El SPS: solo se usa si sale del propio fichero. Con uno de otra camara SliceInfo
-	// puede partir de mas o de menos, y eso es peor que la regla degradada.
-	SpsInfo sps;
-	// (v0.4 paso 9: de momento no se siembra desde la referencia; el recorrido degradado
-	//  es el que miden las dos familias reales, 1 NAL VCL = 1 unidad de acceso.)
 
 	vector<AvcUnit> units;
 	off_t at = start;

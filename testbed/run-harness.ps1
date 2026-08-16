@@ -1,8 +1,15 @@
 # run-harness.ps1 - corre untrunc -rsv-ben sobre cada paciente y mide recuperacion
 # Salida: results\summary.csv + summary.md, logs individuales en logs\
 
+# OJO CON -Exe. Apuntaba a untrunc.exe de la raiz, que es un binario VIEJO que ya nadie
+# regenera: build.ps1 deja untrunc-60.exe, y -Deploy copia a dist\. O sea que por defecto
+# el arnes medía un motor de hace meses y sus cifras parecían las de ahora. Misma familia
+# que las trampas 27, 28, 77 y 78 de la BITACORA: medir el binario equivocado.
+# Se nota porque salen numeros DISTINTOS sin haber tocado ese camino:
+#   con el viejo   912 / 837 / 755 / 877 / 866 / 446 / 912
+#   con el de ahora 912 / 832 / 686 / 847 / 846 / 357 / 912  <- la linea base documentada
 param(
-    [string]$Exe       = "C:\work\untrunc-master\untrunc.exe",
+    [string]$Exe       = "C:\work\untrunc-master\untrunc-60.exe",
     [string]$Reference = "C:\work\untrunc-master\testbed\original\C7418.MP4",
     [string]$Patients  = "C:\work\untrunc-master\testbed\patients",
     [string]$Results   = "C:\work\untrunc-master\testbed\results",

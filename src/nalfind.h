@@ -55,6 +55,7 @@ struct AvcWalk {
 	int length_size = 4;
 	bool used_sps = false;     // false => se degrado a "1 NAL VCL = 1 unidad de acceso"
 	int bad_at_nal = -1;       // indice del NAL que rompio el recorrido, -1 si acabo limpio
+	off_t padding = 0;         // relleno de alineacion saltado ENTRE NALs (no cuenta como dato)
 };
 
 // Recorre NALs por longitud desde data[0], que se ASUME comienzo de NAL, y agrupa en
@@ -140,7 +141,19 @@ struct AvcFileWalk {
 //
 // 'out' (opcional) recibe lo encontrado, para que la reparacion pueda construir el indice
 // con el mismo recorrido que el diagnostico acaba de enseñar por pantalla.
+//
+// 'ref_path' (opcional) es un fichero SANO DE LA MISMA CAMARA del que sacar el SPS cuando
+// el roto no tiene 'moov' — que es justo el caso en el que se repara. Sin SPS no se puede
+// leer la cabecera de un slice, y sin eso el recorrido cae en la regla degradada "1 NAL de
+// imagen = 1 fotograma": exacta en las camaras de un slice por imagen, equivocada por
+// cuatro en las que usan varios. O sea que precisamente el fichero que hay que rescatar es
+// el que no puede decir como trocea sus imagenes.
+//
+// Prestarselo a la referencia es legitimo aqui y no en general: el contrato de esta
+// herramienta ya es "dame un clip sano de la misma camara". Con uno de OTRA camara la
+// cabecera del slice se lee mal y el corte sale peor que degradado, asi que solo se usa si
+// el propio fichero no trae el suyo, y se dice en voz alta de donde salio.
 int avcWalkReport(const std::string& path, off_t start_at, int chain,
-                  AvcFileWalk* out = nullptr);
+                  AvcFileWalk* out = nullptr, const std::string& ref_path = "");
 
 #endif // NALFIND_H

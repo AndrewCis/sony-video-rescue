@@ -29,6 +29,14 @@ USAR:
      referencia, los BUSCA dentro del propio archivo. Medido sobre un clip real, de
      2,2 MB a 1.767 MB. Solo recupera el VIDEO, no el audio.
 
+     Aqui la referencia importa MAS de lo que parece, y por un motivo que no es obvio: de
+     ella sale tambien el SPS, que es lo que permite saber si dos trozos de imagen seguidos
+     son el mismo fotograma o dos distintos. Un fichero roto sin 'moov' no puede decirlo de
+     si mismo. Con una camara que parte cada imagen en varios trozos y sin ese dato, el
+     resultado sale con CUATRO veces los fotogramas que deberia — y abre y se ve. Por eso
+     la referencia tiene que ser de la MISMA camara, no solo del mismo formato. El log lo
+     dice en cada corrida: "cabecera de slice: si/NO" y de donde salio el SPS.
+
      Los tres primeros de los modos de imagen trabajan sobre una imagen YA ESCANEADA: necesitan
      el censo GENERICO (<imagen>.mp4map.json), que se hace una vez con el modo Escanear.
      Si falta, la GUI lo dice y te lleva a escanear, en vez de dejar que el motor falle
@@ -66,9 +74,16 @@ PARA QUIEN TOQUE ESTE CODIGO:
   comando que genera CADA combinacion de modo y opciones, mas si cada control esta
   visible y habilitado.
 
-      cmake --build gui\build
+      $env:PATH = "C:\Qt\6.11.0\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;$env:PATH"
+      & "C:\Qt\Tools\CMake_64\bin\cmake.exe" --build gui\build
       gui\build\PreviewDump.exe -platform offscreen > despues.txt
       fc gui\tests\comandos-esperados.txt despues.txt
+
+  LA LINEA DEL PATH NO SOBRA. Sin ella los cinco ejecutables mueren al arrancar sin decir
+  una palabra, con codigo -1073741515 (0xC0000135, "falta una DLL"): buscan las Qt6*.dll y
+  no estan. Y lo que hace perder el rato es que un banco que no llega a arrancar produce
+  una salida VACIA, o sea cero diferencias, o sea que parece que paso. Compara siempre el
+  numero de filas: son 661.
 
   Es lo que hace verificable esta parte del proyecto: el contrato entre la interfaz y
   el motor es el COMANDO GENERADO, y eso es texto que se compara. Lo que NO comprueba
