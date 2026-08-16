@@ -280,11 +280,18 @@ CensusRow rowFromTs(const QJsonObject& o) {
 // que ver con la geometria del disco (el clip 2 de image1.bin empieza en 391.012.146, sin
 // alinear, y es perfectamente real). Aplicar esto a las otras familias seria pintar de rojo
 // material sano.
-bool looksSuspicious(qint64 off, const QString& note) {
-	if (note.startsWith(QLatin1String("SOSPECHOSO"))) return true;   // censos nuevos ya lo dicen
-	// off == 0 es el clip que empieza en el byte 0 de la imagen (o un offset ilegible, que
-	// tambien vale 0): en ninguno de los dos casos hay geometria que juzgar.
-	if (off <= 0) return false;
+// TRES estados, no dos: "lo es", "no lo es" y "no se pudo juzgar". Mezclar los dos ultimos
+// era un fallo real: un offset ILEGIBLE cae a 0 por la regla de la casa, y con
+// 'off <= 0 -> false' eso se convertia en el veredicto "no es un fantasma" — que es
+// justamente el juicio que este modulo existe para emitir, y el que costo las horas del
+// rescate real. Un dato que no se pudo leer no absuelve a nadie.
+bool looksSuspicious(qint64 off, bool off_legible, const QString& note) {
+	if (note.startsWith(QLatin1String("SOSPECHOSO"))) return true;   // el censo ya lo dice
+	// Sin offset legible no hay geometria que juzgar. Se marca como sospechoso a proposito:
+	// ante la duda, que el usuario mire, en vez de dar por bueno lo que no se pudo leer.
+	if (!off_legible || off < 0) return true;
+	// El clip que empieza en el byte 0 de la imagen es legitimo y esta alineado.
+	if (off == 0) return false;
 	return (off % kSectorBytes) != 0;
 }
 
@@ -300,7 +307,20 @@ CensusRow rowFromMp4(const QJsonObject& o) {
 	r.has_moov = jbool(o, "has_moov");
 	r.truncated = jbool(o, "truncated");
 	r.note = jstr(o, "note");
-	r.suspicious = looksSuspicious(r.off, r.note);
+	// Se pregunta si el offset se pudo leer DE VERDAD, no si vale 0: un 'off' ausente, con
+	// texto o fuera del rango exacto de double cae a 0 igual que el clip legitimo que
+	// empieza en el byte 0, y esos dos casos no se pueden juzgar igual.
+	{
+		double tmp = 0;
+		// "Legible" no es "habia un numero": un 1e300 SI es un numero JSON valido y aun asi
+		// no se sabe que offset era, porque fuera del rango exacto de double el valor ya no
+		// se puede recuperar. Sin este segundo tramo, ese caso caia a 0 y volvia a salir
+		// absuelto — que es el fallo que esto arregla.
+		const bool off_legible = jnum(o, "off", &tmp)
+		                         && tmp >= 0 && tmp <= static_cast<double>(kExactIntLimit);
+		r.off_known = off_legible;
+		r.suspicious = looksSuspicious(r.off, off_legible, r.note);
+	}
 	// 'continuation_of' no existe en el censo generico: se queda en -1, que es "no lo es".
 	return r;
 }
@@ -327,7 +347,14 @@ QString CensusRow::status() const {
 	// El orden es por GRAVEDAD, y el primero no es un capricho: un candidato sin alinear
 	// puede no ser un video, y eso manda sobre cualquier cosa amable que diga la nota (ver
 	// looksSuspicious: los fantasmas del rescate real llevaban escrito "sin cabecera").
-	if (suspicious) return QStringLiteral("SOSPECHOSO: sin alinear");
+	if (suspicious) {
+		// El motivo importa tanto como el veredicto. Decir "sin alinear" cuando el offset
+		// no se pudo leer seria afirmar algo sobre una alineacion que nadie miro — la misma
+		// clase de mentira comoda que este modulo existe para evitar, solo que a un nivel
+		// mas abajo. Sospechoso si; sospechoso POR ESO, solo cuando se sabe.
+		if (!off_known) return QStringLiteral("SOSPECHOSO: no se pudo leer su offset");
+		return QStringLiteral("SOSPECHOSO: sin alinear");
+	}
 	if (truncated)  return QStringLiteral("cortado");
 	if (!note.isEmpty()) {
 		// Las notas del motor estan escritas como "titular: explicacion" o

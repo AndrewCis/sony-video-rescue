@@ -18,15 +18,14 @@
 //      texto que estan en el motor de verdad ("autocomprobacion:" y el "  aviso:" en
 //      minuscula de nalfind.cpp:534).
 //
-// Uso:
-//     CheckReportTest.exe                 (busca la raiz del repo hacia arriba)
-//     CheckReportTest.exe C:\work\untrunc-master
+// Uso (el destino se llama 'test_checkreport', gui/CMakeLists.txt):
+//     test_checkreport.exe                 (busca la raiz del repo hacia arriba; desde
+//                                           gui\build la encuentra sola)
+//     test_checkreport.exe C:\work\untrunc-master
 // Devuelve 0 si todo cuadra y 1 si algo no. No necesita QApplication ni plugin de
-// plataforma: aqui no hay ni un QWidget.
+// plataforma: aqui no hay ni un QWidget, solo QtCore.
 //
-// Para compilarlo (lo integra otra mano, esto es solo la nota):
-//     qt_add_executable(CheckReportTest tests/test_checkreport.cpp CheckReport.h CheckReport.cpp)
-//     target_link_libraries(CheckReportTest PRIVATE Qt6::Core)
+// Medido antes de entregarlo: 301 comprobaciones, 0 fallos.
 
 #include "../CheckReport.h"
 

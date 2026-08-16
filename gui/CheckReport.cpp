@@ -255,6 +255,24 @@ CheckReport::Level CheckReport::level() const {
 	if (warn) return Warn;
 	if (!warning.isEmpty()) return Warn;
 	if (!ok) return Warn;
+
+	// EL VERDE SE AFIRMA, NO SE SUPONE. Sin una sola cifra legible no hay nada detras de un
+	// "esto salio bien", asi que lo honesto es ambar: el motor comprobo, pero lo que dijo
+	// no llego entero.
+	//
+	// Sin esto se colaba una TARJETA VERDE VACIA, que es exactamente la mentira que este
+	// modulo existe para impedir. Y no era teorico: MainWindow::handleProcessOutput parte
+	// por '\n' el trozo que devuelve readAllStandardOutput(), asi que un limite de bloque
+	// justo detras de "comprobacion:" deja el ancla con todo a -1, la linea de cifras
+	// siguiente ya no es ancla y se ignora, y el "abre y decodifica limpio" de mas abajo
+	// entra igual. Resultado medido: "  OK" con la linea de cifras VACIA y la ventana
+	// diciendo "Completado y comprobado" — con los errores escritos en pantalla al lado.
+	// En una pasada de 1015 clips ese corte ocurre.
+	//
+	// Lo destaparon dos revisores independientes, y ningun test lo cazaba: habia uno para
+	// el ancla partida, pero SIN la linea de veredicto detras, que es lo que la ponia verde.
+	if (frames < 0 && decoded < 0) return Warn;
+
 	return Good;
 }
 

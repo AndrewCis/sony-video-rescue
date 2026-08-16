@@ -594,7 +594,12 @@ int main(int argc, char** argv) {
 				check(!a.has_moov, QStringLiteral("has_moov \"si\" (texto) -> false"));
 				check(a.truncated, QStringLiteral("truncated 1 -> true"));
 				check(a.note.isEmpty(), QStringLiteral("note null -> vacia"));
-				checkS(a.status(), QStringLiteral("cortado"), QStringLiteral("status del cortado"));
+				// Esta fila trae el 'off' ILEGIBLE ademas de truncated=1. Desde el arreglo
+				// de la auditoria, un offset que no se pudo leer NO absuelve: se marca
+				// sospechoso (la gravedad manda sobre 'cortado') y el estado dice el motivo
+				// de verdad, en vez de afirmar una alineacion que nadie pudo mirar.
+				checkS(a.status(), QStringLiteral("SOSPECHOSO: no se pudo leer su offset"),
+				       QStringLiteral("offset ilegible: el estado dice el motivo, no 'sin alinear'"));
 
 				checkI(c.rows.at(1).index, 2147483647, QStringLiteral("index enorme -> INT_MAX, sin desbordar"));
 				checkI(c.rows.at(1).bytes, 0, QStringLiteral("bytes -7 -> 0"));

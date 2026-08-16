@@ -78,6 +78,26 @@ static void probarCheckReport() {
 	chk(parseCheckReports("Info: hola\nWarning: adios\n").isEmpty(), "un log sin comprobacion da lista vacia");
 	chk(parseCheckReports("").isEmpty(), "un log vacio no revienta");
 
+	// REGRESION: LA TARJETA VERDE VACIA.
+	//
+	// La destaparon dos revisores independientes y ningun banco la cazaba. Es alcanzable de
+	// verdad: MainWindow parte por '\n' el trozo que devuelve readAllStandardOutput(), asi
+	// que un limite de bloque justo detras de "comprobacion:" deja el ancla sin cifras, la
+	// linea siguiente ya no es ancla y se ignora, y el veredicto de mas abajo entra igual.
+	// Antes daba VERDE, con la linea de cifras vacia y la ventana diciendo "Completado y
+	// comprobado" — con los errores escritos en pantalla justo al lado.
+	{
+		const QString partido =
+			"Info: comprobacion: \n"
+			"459 fotogramas de ~454 que habia; decodificados 60+ (muestra), errores 400\n"
+			"Info: el resultado abre y decodifica limpio\n";
+		auto r = parseCheckReports(partido);
+		chk(r.size() == 1, "ancla partida: sale un informe");
+		if (r.size() == 1)
+			chk(r[0].level() != CheckReport::Good,
+			    "ancla partida SIN cifras NO puede salir verde (tarjeta verde vacia)");
+	}
+
 	// Caso 5: basura. No debe lanzar ni inventar.
 	const QString basura = "Info: comprobacion: \nInfo: comprobacion: abc fotogramas de ~\n"
 	                       "Info: comprobacion: 99999999999999999999 fotogramas; errores -5\n";
@@ -118,6 +138,35 @@ static void probarCensusModel() {
 		chk(sosp > 0, "censo REAL: encuentra sospechosos (los mdat fantasma)");
 	} else {
 		out() << "  (falta el censo real, se salta la prueba de fuego)\n";
+	}
+
+	// REGRESION: UN OFFSET ILEGIBLE NO ABSUELVE A NADIE.
+	//
+	// Un 'off' ausente, con texto o fuera del rango exacto de double caia a 0 igual que el
+	// clip legitimo que empieza en el byte 0 de la imagen, y la regla 'off <= 0 -> no es
+	// sospechoso' convertia "no se pudo leer" en el veredicto "esto es un fichero de
+	// verdad" — que es justo el juicio que este modulo existe para emitir.
+	{
+		const QString j = QDir::tempPath() + "/untrunc_test_censo.json";
+		QFile f(j);
+		if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+			f.write("{\"image\":\"x.img\",\"image_bytes\":100,\"clips\":[\n"
+			        " {\"index\":0,\"off\":0,\"end\":512,\"bytes\":512,\"brand\":\"mp42\",\"has_moov\":true},\n"
+			        " {\"index\":1,\"off\":1e300,\"end\":2048,\"bytes\":512,\"brand\":\"mp42\",\"has_moov\":true},\n"
+			        " {\"index\":2,\"off\":\"basura\",\"end\":4096,\"bytes\":512,\"brand\":\"mp42\",\"has_moov\":true},\n"
+			        " {\"index\":3,\"end\":8192,\"bytes\":512,\"brand\":\"mp42\",\"has_moov\":true}\n"
+			        "]}\n");
+			f.close();
+			const Census c = readCensus(j);
+			chk(c.ok() && c.rows.size() == 4, "censo con offsets ilegibles: se lee entero");
+			if (c.rows.size() == 4) {
+				chk(!c.rows[0].suspicious, "off 0 legitimo (byte 0 de la imagen): NO sospechoso");
+				chk(c.rows[1].suspicious, "off fuera de rango (1e300): sospechoso, no absuelto");
+				chk(c.rows[2].suspicious, "off que es texto: sospechoso, no absuelto");
+				chk(c.rows[3].suspicious, "off ausente: sospechoso, no absuelto");
+			}
+		}
+		QFile::remove(j);
 	}
 
 	// Hostiles: nada de esto puede lanzar ni colgar.

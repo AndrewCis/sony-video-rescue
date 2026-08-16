@@ -33,6 +33,13 @@ struct CensusRow {
 	bool has_moov = false;     // solo MP4
 	bool truncated = false;
 	bool suspicious = false;   // 'rooted_at_mdat' sin alinear: candidato fantasma (trampa 70)
+	// Si el offset se pudo leer DE VERDAD. Un 'off' ausente, con texto o fuera del rango
+	// exacto de double cae a 0 igual que el clip legitimo que empieza en el byte 0, y esos
+	// dos casos no se pueden juzgar igual: sin esto, "no se pudo leer" se convertia en el
+	// veredicto "es un fichero de verdad". Tambien decide QUE se dice en status(): marcarlo
+	// sospechoso es correcto, pero decir "sin alinear" seria afirmar algo sobre una
+	// alineacion que nadie pudo mirar.
+	bool off_known = true;
 	int continuation_of = -1;  // -1 = no es continuacion de otro
 	QString note;
 

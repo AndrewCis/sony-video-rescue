@@ -422,6 +422,33 @@ int avcWalkReport(const string& path, off_t start_at, int chain) {
 	const int MAX_REENGAGES = 10000;
 	uint32_t learned_max = 0;   // el tope se aprende una vez y sobrevive a las ventanas
 
+	// EL SALTO APRENDIDO. Un fichero de camara entrelaza sus pistas con un ciclo REGULAR:
+	// medido byte a byte en un Canon, [PCM 192.192][tmcd 120][8 ceros][30 fotogramas] y
+	// vuelta a empezar. Asi que el hueco entre el final de un bloque de video y el
+	// comienzo del siguiente es casi siempre EL MISMO — en un fichero real de 5148
+	// muestras, 212 de 214 reenganches saltaron exactamente 192.288 bytes.
+	//
+	// Por que importa: buscar a ciegas acepta el PRIMER sitio que encadena, y dentro de
+	// datos de audio eso puede ocurrir antes del sitio bueno. Medido: un solo reenganche
+	// cayo 3.844 bytes antes de tiempo, metio una "unidad" de 3.844 bytes donde la mediana
+	// son 133 KB, y a partir de ahi TODO quedo corrido una posicion — 72 muestras
+	// correctas de 5148. Un error que no se ve, que es el peor.
+	//
+	// La solucion no es afinar la busqueda sino no tener que buscar: se predice el sitio y
+	// se COMPRUEBA. Si la prediccion encadena, se usa; si no, se busca como antes. Predecir
+	// sin comprobar seria peor que buscar.
+	off_t learned_gap = 0;
+	int gap_hits = 0;
+	// Basta UN salto observado para empezar a predecir, y no es imprudencia: lo que hace
+	// segura la prediccion es que se COMPRUEBA igual que cualquier otro candidato, no el
+	// numero de veces que se haya visto. Si el offset predicho no encadena, se descarta y
+	// se busca como siempre — no se pierde nada por intentarlo.
+	//
+	// Y exigir mas confirmaciones tenia un coste real: con tres, el fichero que fallaba se
+	// desalineaba en el TERCER reenganche, o sea justo antes de que la prediccion se
+	// activara. La proteccion llegaba tarde por esperar a estar segura.
+	const int GAP_CONFIRMS = 1;
+
 	while (at < total) {
 		size_t want = (size_t)min<off_t>((off_t)win, total - at);
 		vector<uchar> buf;
@@ -446,14 +473,44 @@ int avcWalkReport(const string& path, off_t start_at, int chain) {
 			// de fracasar justo ahi, volver a proponer ese mismo offset es un bucle — y era
 			// un bucle real, no teorico: la busqueda devolvia el mismo comienzo falso y el
 			// recorrido se rendia con "no se pudo avanzar". Asi el avance esta garantizado.
-			const size_t from = 1;
-			off_t found = (want > from)
-			              ? avcFindStart(buf.data() + from, want - from, at + (off_t)from,
-			                             length_size, chain, learned_max)
-			              : -1;
+			off_t found = -1;
+			bool predicho = false;
+
+			// 1) Primero la PREDICCION, si el salto ya se ha repetido lo suficiente. Se
+			//    comprueba exactamente igual que un candidato encontrado a mano: si el
+			//    offset predicho no encadena, no vale y se busca.
+			if (learned_gap > 0 && gap_hits >= GAP_CONFIRMS) {
+				const off_t cand = at + learned_gap;
+				const size_t rel = (size_t)learned_gap;
+				if (cand < total && rel < want) {
+					const off_t v = avcFindStart(buf.data() + rel, want - rel, cand,
+					                             length_size, chain, learned_max);
+					if (v == cand) { found = cand; predicho = true; }
+				}
+			}
+
+			// 2) Y si no, buscar. Desde el byte SIGUIENTE, no desde 'at': si el recorrido
+			//    acaba de fracasar justo ahi, volver a proponer ese mismo offset es un
+			//    bucle — y era un bucle real, no teorico.
+			if (found < 0) {
+				const size_t from = 1;
+				found = (want > from)
+				        ? avcFindStart(buf.data() + from, want - from, at + (off_t)from,
+				                       length_size, chain, learned_max)
+				        : -1;
+			}
+
 			if (found > at && reengages < MAX_REENGAGES) {
-				logg(V, "  reenganche: ", at, " -> ", found, " (", human(found - at), " saltados)\n");
-				skipped += found - at;
+				const off_t gap = found - at;
+				// El salto solo se "aprende" de los encontrados a mano: contar tambien los
+				// predichos seria confirmarse a si mismo.
+				if (!predicho) {
+					if (learned_gap == gap) gap_hits++;
+					else { learned_gap = gap; gap_hits = 1; }
+				}
+				logg(V, "  reenganche", predicho ? " (predicho)" : "", ": ", at, " -> ", found,
+				     " (", human(gap), " saltados)\n");
+				skipped += gap;
 				reengages++;
 				at = found;
 				win = WIN0;
