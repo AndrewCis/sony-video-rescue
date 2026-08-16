@@ -90,9 +90,17 @@ struct AvcWalk {
 // recorre un fichero grande por ventanas: si cada ventana volviera a aprender de cero, sus
 // primeras unidades quedarian sin proteger — y una ventana que arranca justo encima de otra
 // pista no llega a aprender nada. Entra 0 = "todavia no se sabe"; sale con el tope aprendido.
+// 'aligned_io' conserva, igual que el tope, algo que solo se puede APRENDER del fichero: que
+// esta camara empieza cada muestra en una frontera de 8 bytes y rellena el hueco con ceros.
+// Importa saberlo porque el relleno mas el prefijo siguiente pueden formar un NAL que parece
+// valido y no existe (medido: en el offset 517127 de un 720p real salia un 'SPS' de 295
+// bytes). Mientras no se sepa que el fichero alinea no se puede descartar ese NAL, porque en
+// una camara que NO alinea seria autentico. En cuanto se sabe, la frontera manda.
+// Entra false = "todavia no consta"; sale true si se vio relleno de alineacion.
 AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
                 const SpsInfo* sps, int length_size = 4, size_t max_units = 0,
-                int size_ratio = 20, uint32_t* learned_io = nullptr);
+                int size_ratio = 20, uint32_t* learned_io = nullptr,
+                bool* aligned_io = nullptr);
 
 // Busca hacia delante el proximo comienzo plausible de unidad de acceso, exigiendo una
 // cadena de 'chain' NALs encadenados por longitud. Devuelve el offset ABSOLUTO, o -1.
@@ -107,8 +115,18 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 // rechazar acto seguido, y el resultado es peor que no reengancharse — un comienzo falso
 // consume el sitio del bueno. Medido: en un .MOV sano la cadena de 3 aceptaba un comienzo
 // 30 KB antes del real, y ahi se paraba todo.
+//
+// 'aligned' = ya consta que este fichero empieza cada muestra en frontera de 8 bytes (lo
+// aprende el recorrido, ver avcWalk). Cuando consta hace dos cosas: descarta de entrada los
+// candidatos que no caen en frontera —ocho veces menos sitios que mirar—, y salta el relleno
+// ANTES de leer en vez de despues de fallar. Lo segundo es lo que importa: sin ello, el byte
+// de relleno mas el prefijo siguiente forman a veces un NAL que se lee perfectamente y no
+// existe, la cadena lo sigue, se rompe dos NALs mas alla y el comienzo BUENO queda
+// descartado. Medido en un 720p real: costaba exactamente una muestra de 414, y desde ahi
+// todo lo demas quedaba corrido.
 off_t avcFindStart(const uchar* data, size_t len, off_t base,
-                   int length_size = 4, int chain = 3, uint32_t max_nal = 0);
+                   int length_size = 4, int chain = 3, uint32_t max_nal = 0,
+                   bool aligned = false);
 
 // lengthSizeMinusOne + 1 leido de un 'avcC'. 0 si no se pudo. El camino clasico lo tiene
 // FIJO a 4 y nunca lee ese byte (avc-config.cpp salta de la version al numero de SPS),

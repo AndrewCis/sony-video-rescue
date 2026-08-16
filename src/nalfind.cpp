@@ -77,6 +77,17 @@ RawNal readNal(const uchar* p, size_t avail, int length_size) {
 	const int type = h & 0x1F;
 	if (!plausibleNalType(type)) return n;
 
+	// "Fin de secuencia" (10) y "fin de flujo" (11) NO TIENEN CUERPO: la norma les da RBSP
+	// vacio, o sea que el NAL entero es su byte de cabecera. Uno de 77 bytes no existe.
+	//
+	// Esto no es purismo. Sin la comprobacion, el relleno de alineacion de una camara mas el
+	// prefijo de la muestra siguiente formaban justo eso —"NAL de tipo 11 con 77 bytes"— y
+	// el recorrido se lo tragaba dentro de la muestra anterior: 345.640 bytes donde el
+	// indice declaraba 345.559, exactamente 81 de mas. Y lo peor no era el byte de mas sino
+	// que, al leerse SIN fallar, nunca se disparaba el salto de relleno y el fichero no
+	// llegaba a enterarse de que alineaba. Un fichero de 26.580 muestras se quedaba en 0.
+	if ((type == 10 || type == 11) && len > 2) return n;
+
 	n.len = len;
 	n.total = (uint32_t)length_size + len;
 	n.type = type;
@@ -123,18 +134,23 @@ const off_t PAD_ALIGN = 8;
 bool chainsHere(const uchar* p, size_t avail, int length_size, int chain, off_t abs_at) {
 	size_t at = 0;
 	for (int i = 0; i < chain; i++) {
-		RawNal n = readNal(p + at, avail - at, length_size);
-		if (!n.ok) {
-			size_t k = 1;
-			for (; k <= MAX_PAD && at + k < avail; k++) {
-				if (p[at + k - 1] != 0) return false;             // el relleno es todo ceros
-				if ((abs_at + (off_t)(at + k)) % PAD_ALIGN) continue;
-				RawNal m = readNal(p + at + k, avail - at - k, length_size);
-				if (m.ok) { n = m; break; }
-			}
-			if (!n.ok) return false;
-			at += k;
+		// En un fichero que alinea, TODOS sus NALs empiezan en frontera; si el cursor no
+		// esta en una, lo que hay delante es relleno y se salta hasta la siguiente.
+		//
+		// Ojo, esto NO es lo mismo que "si no se puede leer un NAL, prueba a saltar
+		// relleno": medido en un 720p real, en el offset 517127 el byte de relleno mas el
+		// prefijo de verdad formaban un NAL PERFECTAMENTE VALIDO (tipo SPS, 295 bytes) que
+		// no existe. Leerlo primero y saltar solo al fallar seguia el falso y descartaba la
+		// muestra entera. Cuando se sabe que el fichero alinea, la frontera manda sobre lo
+		// que parezca leerse en medio.
+		// (El bucle da como mucho PAD_ALIGN-1 vueltas: para en la frontera.)
+		while ((abs_at + (off_t)at) % PAD_ALIGN) {
+			if (at >= avail) return true;                 // se acabaron los datos
+			if (p[at] != 0) return false;                 // el relleno tiene que ser ceros
+			at++;
 		}
+		RawNal n = readNal(p + at, avail - at, length_size);
+		if (!n.ok) return false;
 		at += n.total;
 		if (at >= avail) return true;   // se acabaron los datos: cuenta lo encadenado
 	}
@@ -163,10 +179,12 @@ int avcLengthSizeFromConfig(const uchar* avcc, size_t len) {
 
 AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
                 const SpsInfo* sps, int length_size, size_t max_units, int size_ratio,
-                uint32_t* learned_io) {
+                uint32_t* learned_io, bool* aligned_io) {
 	AvcWalk w;
 	w.length_size = length_size;
 	w.used_sps = (sps != nullptr && sps->is_ok);
+	// ¿Consta ya que este fichero alinea sus muestras? Ver la cabecera de nalfind.h.
+	bool aligned = aligned_io && *aligned_io;
 
 	if (!data || len == 0) { w.stop = "sin datos"; return w; }
 	if (length_size < 1 || length_size > 4) { w.stop = "prefijo de longitud invalido"; return w; }
@@ -243,6 +261,18 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 	size_t last_nal_end = 0;
 
 	while (rel < len) {
+		// Si ya consta que el fichero alinea, el relleno se salta ANTES de intentar leer.
+		// Hacerlo despues no vale: el relleno mas el prefijo siguiente pueden formar un NAL
+		// que se lee perfectamente y no existe, y entonces no hay fallo que dispare el
+		// salto. Es exactamente lo que descartaba una muestra entera en la familia de 720p.
+		if (aligned) {
+			while ((base + (off_t)rel) % PAD_ALIGN && rel < len && data[rel] == 0) {
+				rel++;
+				w.padding++;
+			}
+			if (rel >= len) break;
+		}
+
 		RawNal n = readNal(data + rel, len - rel, length_size);
 		if (!n.ok) {
 			// Puede ser relleno de alineacion, no el final del video. Se salta y se
@@ -257,6 +287,10 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 			if (pad) {
 				w.padding += pad;
 				rel += pad;
+				// Queda constancia: a partir de aqui la frontera manda sobre lo que parezca
+				// leerse en medio, en esta ventana y en las siguientes.
+				aligned = true;
+				if (aligned_io) *aligned_io = true;
 				n = readNal(data + rel, len - rel, length_size);
 			}
 		}
@@ -389,7 +423,7 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 }
 
 off_t avcFindStart(const uchar* data, size_t len, off_t base,
-                   int length_size, int chain, uint32_t max_nal) {
+                   int length_size, int chain, uint32_t max_nal, bool aligned) {
 	if (!data || len == 0) return -1;
 	if (length_size < 1 || length_size > 4) return -1;
 	if (chain < 1) chain = 1;
@@ -398,6 +432,10 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 	if (len < min_room) return -1;
 
 	for (size_t i = 0; i + min_room <= len; i++) {
+		// Si consta que el fichero alinea sus muestras, un comienzo que no cae en frontera
+		// no es un comienzo. Ademas de descartar candidatos falsos esto mira 8 veces menos
+		// sitios, o sea que el reenganche tambien va mas rapido.
+		if (aligned && (base + (off_t)i) % PAD_ALIGN) continue;
 		RawNal first = readNal(data + i, len - i, length_size);
 		if (!first.ok) continue;
 		if (max_nal && first.len > max_nal) continue;
@@ -410,6 +448,15 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 		int linked = 0;
 		bool ok = true;
 		for (int k = 0; k < chain; k++) {
+			// Con alineacion conocida, la frontera manda: se salta el relleno ANTES de leer,
+			// no despues de fallar. Es lo que costo una muestra entera en el 720p — el byte
+			// de relleno mas el prefijo siguiente formaban un NAL que se leia perfectamente
+			// y no existia, asi que la cadena lo seguia, se rompia dos NALs mas alla y el
+			// comienzo BUENO quedaba descartado.
+			if (aligned) {
+				while ((base + (off_t)at) % PAD_ALIGN && at < len && data[at] == 0) at++;
+				if (at >= len) break;
+			}
 			RawNal n = readNal(data + at, len - at, length_size);
 			if (!n.ok) {
 				// El mismo relleno de alineacion que tolera el recorrido. Si no se tolerara
@@ -700,6 +747,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 	off_t skipped = 0;
 	const int MAX_REENGAGES = 10000;
 	uint32_t learned_max = 0;   // el tope se aprende una vez y sobrevive a las ventanas
+	bool aligned = false;       // idem: que el fichero alinea sus muestras (ver nalfind.h)
 
 	// EL SALTO APRENDIDO. Un fichero de camara entrelaza sus pistas con un ciclo REGULAR:
 	// medido byte a byte en un Canon, [PCM 192.192][tmcd 120][8 ceros][30 fotogramas] y
@@ -738,7 +786,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 		} catch (...) { stop = "no se pudo leer del fichero"; bad_at = at; break; }
 
 		AvcWalk w = avcWalk(buf.data(), want, at, sps.is_ok ? &sps : nullptr, length_size, 0,
-		                    20, &learned_max);
+		                    20, &learned_max, &aligned);
 
 		const bool at_eof = (at + (off_t)want >= total);
 		if (w.units.empty()) {
@@ -763,7 +811,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 				const size_t rel = (size_t)learned_gap;
 				if (cand < total && rel < want) {
 					const off_t v = avcFindStart(buf.data() + rel, want - rel, cand,
-					                             length_size, chain, learned_max);
+					                             length_size, chain, learned_max, aligned);
 					if (v == cand) { found = cand; predicho = true; }
 				}
 			}
@@ -775,7 +823,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 				const size_t from = 1;
 				found = (want > from)
 				        ? avcFindStart(buf.data() + from, want - from, at + (off_t)from,
-				                       length_size, chain, learned_max)
+				                       length_size, chain, learned_max, aligned)
 				        : -1;
 			}
 
@@ -856,6 +904,16 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 		     human((off_t)median), ", mayor ", human((off_t)biggest), "\n");
 		logg(I, "  primera: off ", units.front().off, " size ", units.front().size,
 		     units.front().keyframe ? " (keyframe)" : "", "\n");
+		// Con '-v', las primeras unidades una a una. Sin esto, cuando el recorrido se
+		// desalinea solo se ve el veredicto ("2 de 414") y hay que adivinar DONDE se torcio;
+		// con la lista al lado del indice se ve en un vistazo si falta una unidad, si sobra
+		// o si estan corridas. Es el dato que hizo falta cada vez que algo no cuadraba.
+		if (units.size() > 1) {
+			const size_t n = min<size_t>(units.size(), 8);
+			for (size_t k = 0; k < n; k++)
+				logg(V, "    unidad ", k, ": off ", units[k].off, " size ", units[k].size,
+				     " nals ", units[k].nals, units[k].keyframe ? " (keyframe)" : "", "\n");
+		}
 		if (total > 0 && at < total)
 			logg(I, "  sin recorrer al final: ", human(total - at), "\n");
 

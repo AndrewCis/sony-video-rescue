@@ -1127,6 +1127,43 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      vez —la tarjeta verde vacía— pero en las herramientas de desarrollo en vez de en el
      producto, que es donde más fácil se cuela porque nadie audita sus propios bancos.
 
+101. **El relleno más el prefijo siguiente forman a veces un NAL que se lee PERFECTAMENTE y no
+     existe.** Con la tolerancia al relleno puesta, la familia de 720p seguía en 1 muestra de
+     414. El motivo: en el offset 517127 el byte de relleno y el prefijo de longitud de la
+     muestra siguiente componían un NAL válido —tipo SPS, 295 bytes, todo plausible— que no
+     está en el fichero. Como se leía **sin fallar**, nunca se disparaba el salto de relleno;
+     la cadena seguía el falso, se rompía dos NALs más allá, y el comienzo BUENO quedaba
+     descartado. El resultado no era un error visible sino una muestra entera perdida y todo
+     lo posterior corrido una posición.
+
+     La regla que lo cierra: **cuando consta que el fichero alinea, la frontera manda sobre lo
+     que parezca leerse en medio.** O sea saltar el relleno ANTES de leer, no después de
+     fallar. Y "consta" hay que aprenderlo del propio fichero, igual que el tope de tamaño y
+     el salto del reenganche — en una cámara que NO alinea ese mismo NAL sería auténtico, así
+     que no se puede descartar por defecto. Hubo que enseñárselo a los tres sitios que miran
+     bytes (el recorrido, el validador de cadena y la búsqueda de reenganche): con dos de tres
+     el fichero pasó de 1 a 150 de 414, y **con los tres, a 414 de 414**.
+
+     De propina, la búsqueda mira ocho veces menos sitios cuando sabe que hay alineación.
+
+102. **"Fin de flujo" con 77 bytes de cuerpo: un tipo de NAL que no puede tener cuerpo.** Los
+     tipos 10 y 11 (fin de secuencia y fin de flujo) tienen RBSP **vacío** por norma: el NAL
+     entero es su byte de cabecera. El lector aceptaba cualquier longitud, así que el relleno
+     de una cámara producía un "NAL de tipo 11 de 77 bytes" que se tragaba dentro de la
+     muestra anterior — 345.640 bytes donde el índice declaraba 345.559, exactamente 81 de
+     más.
+
+     Y el daño de verdad no era ese byte de más: como el NAL falso **se leía sin fallar**, el
+     fichero no llegaba nunca a enterarse de que alineaba (trampa 101), así que la protección
+     no se activaba. Un fichero de 26.580 muestras se quedaba en **0**. Con la comprobación
+     puesta: **26.580 de 26.580**.
+
+     Y una sorpresa que confirma que la causa era esa: el Canon 70D, que llevaba todo el día
+     clavado en **11.519 de 11.520** —una sola muestra descuadrada de once mil, que parecía un
+     borde inevitable— pasó a **11.520 de 11.520** con este mismo arreglo. Un residuo que se
+     da por "ruido de borde" muchas veces es la misma causa raíz asomando pequeña en otro
+     sitio. **Vale la pena perseguir el uno de once mil.**
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—
