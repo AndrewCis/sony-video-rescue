@@ -1,0 +1,99 @@
+#ifndef NALFIND_H
+#define NALFIND_H
+
+#include <string>
+#include <vector>
+
+#include "common.h"
+
+class SpsInfo;
+
+// v0.4 paso 9 — SEGMENTADOR H.264 SIN MARCADORES AUD.
+//
+// Por que existe, con la premisa ya corregida (la mia estaba mal):
+//
+// El camino clasico de untrunc NO depende de los AUD y ya sabe recorrer NALs con
+// prefijo de longitud: NalInfo::parseNal lee los 4 bytes y getSizeAvc1 encadena hasta
+// que SliceInfo dice que empezo otra imagen. Lo que NO sabe hacer es BUSCAR el comienzo
+// de un fotograma: solo sabe CONFIRMAR uno que ya le den, y esa confirmacion es
+// debilisima (avc1 solo exige que el primer byte sea 0).
+//
+// El que si depende de los AUD es el camino Sony: para HEVC tiene findHevcAccessUnit-
+// Offsets, que recorre por longitud, pero para H.264 no tiene equivalente y cae siempre
+// en findAudOffsets, que busca literalmente el patron de 5 bytes. Y hay camaras enteras
+// que no escriben AUD — medido: un Canon EOS 70D no escribe NI UNO, ni en los ficheros
+// sanos ni en los rotos. Los sanos abren solo porque conservan su indice.
+//
+// Este modulo aporta las dos piezas que faltaban, y NADA MAS: recorrer y buscar. No
+// repara, no escribe y no toca el estado global. Nace aislado a proposito para poder
+// medirlo contra verdad conocida antes de dejarlo cerca del camino que produce el
+// fichero que se lleva el usuario.
+//
+// La medida que sostiene el diseno (barrido byte a byte dentro de video comprimido,
+// ventana de 258.948 B donde el unico comienzo verdadero es el fotograma siguiente):
+//
+//     cadena de 1 NAL  -> 3 falsos positivos en los primeros 6,7 KB
+//     cadena de 2 NALs -> CERO
+//     cadena de 3 NALs -> CERO
+//
+// Es la trampa 37 de la BITACORA por fin cuantificada: un solo NAL "bien formado" no
+// prueba nada, porque dentro de video comprimido hay bytes que valen como cabecera por
+// puro azar. Lo que no ocurre por azar es que la longitud del primero caiga EXACTAMENTE
+// donde empieza otro que tambien vale, tres veces seguidas.
+
+struct AvcUnit {
+	off_t off = 0;          // offset absoluto donde empieza la unidad de acceso
+	uint32_t size = 0;      // bytes de la unidad entera (todos sus NALs)
+	bool keyframe = false;  // contiene un slice IDR
+	int nals = 0;
+};
+
+struct AvcWalk {
+	std::vector<AvcUnit> units;
+	off_t consumed = 0;        // bytes recorridos sin un solo fallo desde el inicio
+	std::string stop;          // por que paro: "fin", "cabecera invalida", "longitud fuera de rango"...
+	int length_size = 4;
+	bool used_sps = false;     // false => se degrado a "1 NAL VCL = 1 unidad de acceso"
+	int bad_at_nal = -1;       // indice del NAL que rompio el recorrido, -1 si acabo limpio
+};
+
+// Recorre NALs por longitud desde data[0], que se ASUME comienzo de NAL, y agrupa en
+// unidades de acceso.
+//
+// 'sps' puede ser nullptr: entonces se degrada a "1 NAL VCL = 1 unidad", que es
+// exactamente lo que miden las dos familias de .MOV que quedaron sin recuperar. La
+// degradacion esta desde el principio y no como parche posterior, porque con un SPS de
+// OTRA camara SliceInfo puede partir de mas o de menos, y eso es peor que no partir.
+//
+// 'max_units' = 0 significa sin tope.
+AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
+                const SpsInfo* sps, int length_size = 4, size_t max_units = 0);
+
+// Busca hacia delante el proximo comienzo plausible de unidad de acceso, exigiendo una
+// cadena de 'chain' NALs encadenados por longitud. Devuelve el offset ABSOLUTO, o -1.
+//
+// Para que sirve: reengancharse despues de una region ilegible o despues de un trozo de
+// otra pista (audio PCM, timecode) sin tener ni indice ni marcadores. Medido: tras el
+// corte de un recorrido en un Canon real, exigiendo cadena de 3 aparece UN SOLO
+// candidato en 192.320 bytes de PCM+timecode+relleno, y es el sitio exacto.
+off_t avcFindStart(const uchar* data, size_t len, off_t base,
+                   int length_size = 4, int chain = 3);
+
+// lengthSizeMinusOne + 1 leido de un 'avcC'. 0 si no se pudo. El camino clasico lo tiene
+// FIJO a 4 y nunca lee ese byte (avc-config.cpp salta de la version al numero de SPS),
+// asi que hoy acierta por casualidad estructural, no por leerlo.
+int avcLengthSizeFromConfig(const uchar* avcc, size_t len);
+
+// DIAGNOSTICO ('-avc-walk'). Recorre un fichero entero y, cuando tiene 'moov', contrasta
+// lo que encuentra contra la tabla de muestras del propio fichero.
+//
+// Ese contraste es el punto: un segmentador solo vale si sobre un fichero SANO devuelve
+// los mismos offsets y los mismos tamanos que declara su indice — identicos, no
+// parecidos. Mientras no exista esa prueba, "parece que funciona" no significa nada.
+//
+// start_at < 0 = decidir solo (primera muestra del indice si lo hay; si no, buscar).
+// Devuelve 0 si el recorrido cuadra con la verdad conocida (o si no habia con que
+// comparar y el recorrido acabo limpio), 1 si no.
+int avcWalkReport(const std::string& path, off_t start_at, int chain);
+
+#endif // NALFIND_H

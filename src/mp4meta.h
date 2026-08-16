@@ -53,6 +53,27 @@ struct MediaMeta {
 	off_t payload_bytes = 0;
 	bool payload_known = false;   // false => no se pudieron leer las tablas; medir sobre todo el rango
 
+	// Tabla de muestras de la pista de VIDEO, muestra a muestra. Solo se rellena si se
+	// pide (readMediaMeta(..., true)); por defecto no, porque para poner nombre a 1015
+	// clips no hace falta y una grabacion larga son decenas de miles de filas.
+	//
+	// Para que sirve: es la VERDAD CONOCIDA con la que se contrasta el segmentador de
+	// NALs (v0.4 paso 9). Un segmentador que dice "aqui empieza un fotograma" solo vale
+	// si sobre un fichero sano acierta los mismos offsets y los mismos tamanos que
+	// declara su propio 'moov' — identicos, no parecidos.
+	struct SampleRow {
+		off_t off = 0;
+		uint32_t size = 0;
+	};
+	std::vector<SampleRow> vsamples;
+	std::vector<uint32_t> vkeyframes;   // indices 0-based de las muestras del 'stss'
+	bool vsamples_known = false;
+
+	// Prefijo de longitud de los NALs declarado en el 'avcC' (lengthSizeMinusOne + 1).
+	// 0 = no se pudo leer. Casi siempre 4, pero el estandar permite 1, 2 y 4 y el
+	// codigo clasico lo tenia FIJO a 4 sin leerlo nunca (avc-config.cpp salta ese byte).
+	int nal_length_size = 0;
+
 	// Etiqueta corta de camara para el nombre: modelo real si se conoce, si no la marca
 	// del ftyp traducida ("XAVC" -> "Sony").
 	std::string cameraLabel() const;
@@ -62,6 +83,9 @@ struct MediaMeta {
 
 // Lee los metadatos del fichero que ocupa [beg, end) dentro de la imagen ya abierta.
 // Nunca lanza: si no encuentra nada devuelve la ficha vacia.
-MediaMeta readMediaMeta(FileRead& img, off_t beg, off_t end);
+//
+// 'want_samples' pide ademas la tabla de muestras de video y el 'avcC' (ver MediaMeta).
+// Va apagado por defecto a proposito: es lo que consume memoria en un carving grande.
+MediaMeta readMediaMeta(FileRead& img, off_t beg, off_t end, bool want_samples = false);
 
 #endif // MP4META_H

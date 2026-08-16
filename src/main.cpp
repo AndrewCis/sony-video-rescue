@@ -33,6 +33,7 @@
 #include "rsv_ts.h"
 #include "mp4carve.h"
 #include "extract.h"
+#include "nalfind.h"
 #include "profile.h"
 
 using namespace std;
@@ -105,6 +106,10 @@ void usage() {
 	     << "-profile-match <dir> <broken> - show which profile of the library fits the broken file, and why\n"
 	     << "-profile-repair <dir> <broken> - pick the best profile automatically and repair with it\n"
 	     << "-fingerprint <file> - what can be told about a file (works without a moov: sniffs the data)\n"
+	     << "-avc-walk <file> - walk H.264 NALs by length prefix (NO AUD markers needed) and check the\n"
+	     << "        result against the file's own sample table. Diagnostic only (v0.4)\n"
+	     << "  -avc-at <offset>   start here instead of guessing\n"
+	     << "  -avc-chain <n>     NALs that must chain to accept a start when searching (default 3)\n"
 	     << "-no-check - skip the post-repair self check (frames recovered vs frames present, and a decode sample)\n"
 	     << "-ref-auto <dir_of_healthy> <broken> - rank the healthy files as candidate references (v0.3c)\n"
 	     << "-repair-auto <dir_of_healthy> <broken> - as '-ref-auto' but repairs with the winner and self-checks\n"
@@ -167,6 +172,9 @@ int main(int argc, char *argv[]) {
 	bool profile_match = false;
 	bool profile_repair = false;
 	bool fingerprint = false;
+	bool avc_walk = false;
+	off_t avc_at = -1;
+	int avc_chain = 3;
 	off_t arg_offset = -1;
 	int arg_step = -1;
 	int arg_range = -1;
@@ -178,6 +186,7 @@ int main(int argc, char *argv[]) {
 	string extra_refs;  // comma-separated extra reference files for -rsv-carve (mode matching)
 	// '-extract' (v0.3 pieza D)
 	int arg_dst_more = -1, arg_reserve = -1, arg_damage_map = -1, arg_map_origin = -1;
+	int arg_avc_at = -1, arg_avc_chain = -1;
 	string dst_more, damage_map;
 	off_t reserve_gb = 10, map_origin = -1;
 	bool dry_run = false;
@@ -198,6 +207,8 @@ int main(int argc, char *argv[]) {
 		if (arg_reserve == kExpectArg) {reserve_gb = stoll(arg); arg_reserve = -1; continue;}
 		if (arg_damage_map == kExpectArg) {damage_map = arg; arg_damage_map = -1; continue;}
 		if (arg_map_origin == kExpectArg) {map_origin = stoll(arg); arg_map_origin = -1; continue;}
+		if (arg_avc_at == kExpectArg) {avc_at = stoll(arg); arg_avc_at = -1; continue;}
+		if (arg_avc_chain == kExpectArg) {avc_chain = stoi(arg); arg_avc_chain = -1; continue;}
 		if (arg == "--version") printVersion();
 		if (arg[0] == '-') {
 			auto a = arg.substr(1);
@@ -260,6 +271,9 @@ int main(int argc, char *argv[]) {
 			else if (a == "reserve") arg_reserve = kExpectArg;
 			else if (a == "damage-map") arg_damage_map = kExpectArg;
 			else if (a == "map-origin") arg_map_origin = kExpectArg;
+			else if (a == "avc-walk") avc_walk = true;
+			else if (a == "avc-at") arg_avc_at = kExpectArg;
+			else if (a == "avc-chain") arg_avc_chain = kExpectArg;
 			else if (a == "dry-run") dry_run = true;
 			else if (a == "no-check") g_check_result = false;
 			else if (a == "selftest") { return rsvSelfTest() ? 0 : 1; }
@@ -393,6 +407,10 @@ int main(int argc, char *argv[]) {
 			printFingerprint(probeFingerprint(ok), ss("huella de ", ok));
 			return 0;
 		}
+		// v0.4 paso 9: recorrer NALs de H.264 por longitud, sin depender de los AUD, y
+		// contrastar contra el indice del propio fichero cuando lo tenga. Es diagnostico:
+		// no toca nada del camino que produce el fichero que se lleva el usuario.
+		if (avc_walk) return avcWalkReport(ok, avc_at, avc_chain);
 		if (profile_index) {indexProfileLibrary(ok); return 0;}
 		if (profile_match || profile_repair) {
 			chkC();   // <dir_de_perfiles> <fichero_roto>

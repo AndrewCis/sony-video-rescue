@@ -9,7 +9,9 @@
 > Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
 > **55 commits**. Hito más reciente: **v0.4 bloque 1** — once arreglos de corrección
 > salidos de dos revisiones multiagente adversariales, todos medidos (commit `d95bb3b`);
-> trampas 74-77. Antes: **v0.3c**, el programa se comprueba a sí mismo (autoverificación,
+> trampas 74-77 (y **78-87**: deuda de documentación saldada el mismo día, auditando el
+> transcripto completo del proyecto contra el repo — lecciones ya vividas que nunca se
+> habían escrito). Antes: **v0.3c**, el programa se comprueba a sí mismo (autoverificación,
 > `-verify`, `-ref-auto` / `-repair-auto`); **v0.3b**, rescate del medio (clonador +
 > extractor `-extract`, verificados sobre un disco real de 1015 clips); **v0.2 Fase 2**,
 > tolerancia genérica (`-tolerant` / `-tolerant-deep`), carving de MP4 genéricos
@@ -34,6 +36,47 @@ de puros ceros** (100% `0x00`, verificado con escaneo byte a byte de 79 archivos
 Diagnóstico: los datos ya estaban en ceros al momento de recuperar — TRIM de SSD /
 formateo con erase / o tarjeta counterfeit. **Esos archivos concretos eran
 irrecuperables** (ceros físicos, no degradación).
+
+### El medio: por qué esos ceros no se pueden leer, y dónde sí queda margen
+
+Juan aclaró después cuál era el medio: no era la tarjeta SD, era un **SSD del que se
+desconectó sin expulsar**. Eso no cierra el diagnóstico de arriba —siguen en pie el TRIM, el
+formateo con erase y la tarjeta counterfeit, y ninguna se comprobó—, pero sí explica el
+mecanismo, y **es lo que define el ALCANCE de esta herramienta**.
+
+**Quien devuelve los ceros no es el NAND, es el controlador.** El TRIM borra la entrada de
+la FTL (Flash Translation Layer); desde ahí el controlador ve "esto está sin mapear" y
+**fabrica los ceros al vuelo, sin siquiera leer las celdas**. Tiene nombre en la
+especificación: **RZAT / DZAT** ("Read Zero After TRIM"). No existe ningún comando SATA/NVMe
+que salte la FTL, así que ningún software ve detrás del controlador. Y ese TRIM lo puede
+emitir Windows solo, al reparar en silencio un sistema de ficheros que quedó dañado por la
+desconexión.
+
+La única vía teórica es el **chip-off forense**, y tiene tres muros: (1) la *garbage
+collection* borra físicamente los bloques inválidos en segundos u horas — ahí el dato
+desaparece de verdad; (2) el *scrambling* pseudoaleatorio previo a la escritura, con
+algoritmo propietario por controlador; (3) muchos SSD son *self-encrypting* aunque el
+usuario nunca haya puesto contraseña.
+
+**La asimetría que decide si vale la pena intentarlo.** Las tarjetas SD **no tienen TRIM**
+—ni en la cámara ni en un lector USB— y el formateo de la cámara es rápido: borra el índice,
+no los datos. Ahí el contenido sobrevive hasta que se graba encima, que es exactamente el
+caso que ataca esta herramienta. En un SSD con TRIM no hay nada que atacar. Por eso el
+alcance es: **HDD, tarjetas SD y sobrescrituras parciales — no ceros por TRIM**. El pendrive
+de §5 es la contrapartida: sin TRIM de por medio, tras un borrado y una sobrescritura
+parcial reales sobrevivieron 13 grabaciones.
+
+**Regla operativa, para la próxima:** si un SSD pierde datos importantes, **apágalo de
+inmediato**. No lo dejes conectado, no dejes que Windows lo repare, haz la imagen antes de
+cualquier escritura. En HDD y en SD hay mucho más margen.
+
+**Evidencia del patrón en este caso**: sobrevivió C7418 —el primer clip de la secuencia— y
+todos los XML de 2 KB; el resto quedó en ceros. Esa es la firma de **una copia que nunca
+terminó de escribirse**, no la de un borrado.
+
+(No confundir con la trampa 1 de DISENO-v0.3: allí un HDD moribundo devuelve ceros en vez de
+dar error cuando la lectura falla. Aquí no hay lectura fallida — el controlador contesta
+ceros correctamente, porque es lo único que le queda.)
 
 De ahí nació el objetivo real: una **herramienta de rescate de video** que trabaje
 con la información que *sí* sobrevive — archivos parcialmente sobrescritos,
@@ -745,6 +788,139 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     otro binario. El informe sale entero y con buena pinta, y mezcla dos versiones. La
     costumbre correcta: **copiar el `.exe` a otro sitio y pasarle esa copia al arnés**.
 
+### Deuda de documentación saldada (auditoría del historial, 2026-08-16)
+
+> Estas diez no salieron de código nuevo: son lecciones **ya vividas** —algunas hace más de
+> un mes— que nunca se escribieron. Salieron de auditar el transcripto completo del proyecto
+> contra el repo, con un verificador adversarial por hallazgo cuyo trabajo era refutarlo.
+> Cuando una cifra del chat no aparecía en ningún fichero, se quitó en vez de adornarla.
+
+78. **`Select-Object -First 1` mata la compilación a mitad y deja el binario viejo pasando
+    por nuevo.** Al canalizar la salida del build hacia `Select-Object -First 1`, PowerShell
+    cierra la tubería aguas arriba y aborta el `make` en marcha. El resultado es el fallo más
+    peligroso de este proyecto: el `.exe` anterior sigue en su sitio y todo lo que midas
+    después mide el binario obsoleto. Se pisó de verdad, y además explicó otro binario
+    caducado de la misma sesión que se había quedado sin causa. Es la misma familia que las
+    trampas 27, 28, 29 y 77 —"compilé y no compilé"— pero por un mecanismo distinto, y
+    `build.ps1` no te cubre: la tubería la pones tú al llamarlo. Si solo quieres la primera
+    línea, guarda la salida entera y córtala después
+    (`$out = .\build.ps1; $out | Select-Object -First 1`).
+
+79. **El doble de pérdida con la mitad de bytes destruidos: la unidad de pérdida es el GOP,
+    no el byte.** Es la medición del baseline que fijó las prioridades del roadmap. P1 (3
+    regiones de 8 MB = 5,2 % de bytes dañados) toca **5 GOPs** y recupera 837 de 912 frames
+    (91,8 %); P2 (20 regiones finas = 2,6 %, la MITAD de daño) toca **17 GOPs** y recupera 755
+    (82,8 %). La columna que lo explica —"GOPs tocados"— sí existe, en
+    `testbed/results/summary-baseline-nofill.md` y en `summary.md`, pero la lectura no estaba
+    escrita en ninguna parte, y la tabla de PROYECTO.md §8 pone las dos filas juntas sin ella
+    (con el binario de hoy: P1 832 y P2 686, o sea la brecha se abre más, porque las capas de
+    tolerancia descartan a propósito lo que decodifica a basura — trampa 29). De ahí la regla
+    de pronóstico que se usó todo el proyecto: **pocas regiones grandes sobrescritas = mejor
+    caso; corrupción fina esparcida = peor caso**, porque mata muchos GOPs con muy pocos
+    bytes. Sirve para decirle a alguien qué esperar antes de reparar nada.
+
+80. **El POC por-slice salió limpio pero no atrapó nada nuevo: el glitch lo mató el recorte
+    preventivo.** En `f12ed41` entraron dos capas a la vez y la cronología las dejó en una
+    sola línea, así que la eficacia quedó repartida a medias entre las dos. Medido por
+    separado: la validación POC por-slice **no produjo ni una captura nueva** sobre el banco
+    Sony —los headers ajenos ya caían en las capas anteriores—, porque lo que quedaba era daño
+    DENTRO del payload, invisible para cualquier chequeo de cabeceras (trampa 7). Lo que
+    eliminó el artefacto fue el recorte preventivo de un frame extra hacia atrás; Juan lo
+    verificó: *"ya no encontré glitch en ningún segundo"*. Su efecto en la suite: P0/P6
+    912/912 intactos, y P5 con 18 frames rozados convertidos en freeze (357 reales + 507
+    congelados). Importa porque DISENO-v0.2 conserva "POC por slice" como pieza del camino
+    genérico: consérvala si quieres, pero sabiendo que en el único banco donde se midió nunca
+    enseñó una captura.
+
+81. **El ratio de correlación NO decide el endianness; el `stsd` y el oído sí.** Buscando el
+    audio de C2490, sus chunks medidos en los offsets reales del `moov` daban leídos
+    big-endian |s|~135 (parecía casi-silencio) y leídos little-endian |s|~15601 con ratio 0,45
+    (parecía audio audible). La primera conclusión fue "C2490 tiene audio audible, pero es
+    little-endian; esto reencuadra todo". Se cayó al extraer el `stsd`: **ambos ficheros
+    declaran codec `twos`**, o sea PCM big-endian, y un PCM big-endian muy quedo leído al
+    revés produce exactamente esa firma. El desenlace lo confirmó: Juan escuchó el original y
+    el auto-reparado con `twos` y dijo *"AMBOS SUENAN BIEN"*. Dos lecciones: el estadístico de
+    amplitud/ratio separa PCM de ruido (§6) pero **no resuelve el endianness** —para eso está
+    el fourcc—, y hay preguntas que no cierra ningún byte más, las cierra el oído de Juan.
+
+82. **Medir con el patrón de acceso equivocado te equivoca el orden de magnitud y te hace
+    tirar el plan bueno.** La primera medición de velocidad del disco moribundo se hizo con
+    lecturas sueltas de 1 MB forzando un salto antes de cada una —el peor caso posible—:
+    **0,1 MB/s** en los primeros 32 MB y **3,7 MB/s** a partir de 100 GB. Con esa cifra,
+    clonar los 4 TB salía a 12 días y los ~600 GB útiles a 45 horas, y sobre eso se construyó
+    todo el plan: partir en trozos, procesar y borrar por tandas, disco de destino grande. Al
+    escribir el clonador y medir con bloques de 4 MB secuenciales salieron **98,94 MB/s**
+    —sospechoso de caché— y luego **100,29 MB/s** en una zona virgen nunca leída: no era
+    caché, el disco leía a velocidad normal. **27 veces más rápido.** Las 45 horas fueron
+    menos de dos; la corrida real acabó en 3,3 h para 592,6 GB. Un banco cuyo patrón de acceso
+    no es el de la carga real no mide de menos: **miente de orden de magnitud**. La misma
+    física da la regla operativa que tampoco estaba escrita: **no lances dos lecturas a la vez
+    sobre el mismo disco** — el cabezal salta entre dos zonas, las lecturas dejan de ser
+    secuenciales y la velocidad se desploma para las dos.
+
+83. **`Status: OK` no es SMART.** `Get-Disk` y `wmic` devolvieron `Status: OK` durante todo el
+    rescate mientras el disco se caía: ese campo es genérico de Windows. El dato real solo lo
+    dio `Get-PhysicalDisk`: `HealthStatus: Warning` / `OperationalStatus: Predictive Failure`
+    — y **apareció durante el propio rescate**, porque el 4 de agosto ese mismo disco daba
+    `Online / Healthy`. Peor: al empeorar dejó de entregar los contadores detallados de
+    fiabilidad, así que la única evidencia numérica que queda es el diagnóstico del principio
+    (`ReadErrorsTotal` 1318, `ReadErrorsUncorrected` 1318, `PowerOnHours` 524). Tres reglas:
+    no leas "OK" como salud; captura los contadores en el primer minuto y **cópialos a un
+    documento**, porque el fichero donde quedaron (`diag-disco5.txt`) está excluido de git y
+    ya no se pueden volver a pedir; y da por hecho que un medio puede degradarse de estado
+    mientras trabajas sobre él. (Detalle de entorno: `wmic` ya no existe en Windows 11.)
+
+84. **Un resultado negativo solo refuta la hipótesis que probaste.** Buscando los nombres de
+    fichero se barrieron registros `FILE0` (MFT de NTFS) en los primeros 25 GB de `datos.img`,
+    no salió ninguno y se concluyó "de nombres tenemos cero". Juan insistió y forzó la
+    corrección: un disco externo de 4 TB usado con cámaras es muy probablemente **exFAT**, y
+    exFAT **no tiene MFT** — guarda los nombres en entradas de directorio en UTF-16 repartidas
+    por el volumen, así que buscar `FILE0` no encuentra nada aunque los nombres estén
+    intactos. El tipo de sistema de archivos nunca llegó a confirmarse: el sector que lo dice,
+    el 2048, no se leyó nunca (trampa 85). Antes hubo otro error de la misma forma, también
+    corregido: se dio el índice por muerto porque el primer GB era ilegible, cuando NTFS no
+    pone el MFT al principio del volumen sino unos 3 GB adentro — o sea dentro de `datos.img`,
+    que ya estaba rescatado. En un rescate, **fija primero qué sistema de archivos es y
+    después decide dónde vive el índice**.
+
+85. **`rescatar-cabecera2.ps1` se detiene en el sector 2047, justo antes del único que
+    importaba.** El script sigue en el repo con `[int]$Sectores = 2048` y el bucle
+    `for ($s = 0; $s -lt $Sectores; $s++)`, o sea LBA 0..2047, y su propio comentario afirma
+    que cubre "la GPT entera y el inicio de la particion". El sector 2048 es donde empieza la
+    partición y donde vive el registro de arranque del volumen — el que identifica si el
+    sistema de archivos es NTFS o exFAT, que es exactamente la pregunta que quedó abierta
+    (trampa 84). El coste: una pasada entera de lecturas sector a sector sobre un disco que se
+    moría, para recuperar 3 sectores (1,5 KB) de los primeros 1152, sin llegar nunca al sector
+    que habría cambiado la estrategia. Si escribes un lector de rango, escribe **por qué** ese
+    rango y comprueba que el dato que buscas cae dentro.
+
+86. **Entropía 7,96 no es cifrado: es vídeo comprimido.** Sobre una ventana de 1 GB leída a
+    100 GB de offset, los tres censos (Sony, MP4, TS) dieron cero y la entropía salió 7,96
+    bits/byte con los 256 valores presentes. Primera conclusión: "datos cifrados". Falsa:
+    H.264/HEVC da exactamente **7,9-8,0 bits/byte**, y en medio de un fichero grande no hay
+    ninguna cabecera —`ftyp` y `moov` viven en los extremos—, así que una ventana dentro de un
+    vídeo de 21 GB da justo ese perfil. Segunda conclusión, también falsa: "no es Sony XAVC,
+    porque un GB dentro de un XAVC tendría ~55.000 balizas rtmd y salieron cero"; el censo
+    posterior encontró **174 clips de marca XAVC** — la ventana simplemente cayó dentro del
+    fichero de otra cámara. Y la aritmética que evita tomar ruido por hallazgo: en 1 GB una
+    secuencia concreta de 3 bytes aparece **~64 veces por azar** (salieron 74 "JPEG") y una de
+    4 bytes como `ftyp` **~0,25 veces** (salió 1). **Un muestreo de una ventana no caracteriza
+    una biblioteca de 600 GB**, y una zona no se da por muerta con un solo sondeo.
+
+87. **Dónde NO están los nombres, y cómo se distingue un índice real del ruido.** El rescate
+    agotó cuatro sitios; queda escrito para no repetir la búsqueda: (1) el índice en el disco
+    — muerto, 3 sectores legibles de 1152; (2) registros MFT dentro de los 592 GB ya clonados
+    — 0; (3) nombres UTF-16 de exFAT dentro de la imagen (`strings -e l`) — 0 en lo escaneado;
+    (4) dentro de los propios vídeos — se probó la hipótesis de que muchas cámaras escriben el
+    nombre original del clip dentro del archivo, y sobre un clip real **no había ninguno**; sí
+    la fecha exacta (`com.apple.quicktime.creationdate`, junto a un `creation_time` distinto).
+    Eso es lo que cerró el frente y lo que justifica que `-extract` nombre por la fecha
+    interna. El discriminador que evitó el falso positivo: aparecieron **95 coincidencias de
+    "FILE" en 25 GB** cuando por azar saldrían ~6 — por encima del ruido (trampa 86) y aun así
+    irrelevantes, porque **un índice real son miles de registros SEGUIDOS, no 95 sueltos**.
+    Ojo: `analizar-inicio.ps1` conserva la regla contraria (`if ($n -gt 0)` → "el indice
+    SOBREVIVIO"); con 95 habría cantado un hallazgo que no existe.
+
 ---
 
 ## 4. Auditoría multi-agente y hardening (2026-07-06)
@@ -773,11 +949,48 @@ de 7 pacientes byte-idéntica. El selftest quedó como test de regresión perman
 
 ---
 
+### Regla de trabajo: los agentes en paralelo rinden PENSANDO, no editando
+
+Cuando Juan preguntó si varios agentes acelerarían el desarrollo, el límite quedó claro: **el
+cuello de botella de este proyecto no es paralelizable.** Casi todo el código propio vive en
+un solo fichero (`rsv.cpp`), la compilación produce un solo binario y es serial, y la
+verificación final es el ojo y el oído de Juan, que no se paraleliza. Varios agentes editando
+el mismo fichero dan conflictos de merge, no velocidad. Y hay un solo árbol de compilación:
+dos agentes compilando a la vez corrompen el arnés (trampa 77).
+
+Donde sí rinden es en el trabajo de PENSAR con ficheros **disjuntos**: investigación por
+formato (un agente por marca), auditoría adversarial del código (revisores con lentes
+distintas más un escéptico independiente que intente **refutar** cada hallazgo antes de
+reportarlo) y paneles de diseño. La evidencia es del propio proyecto: la auditoría de este §4
+dio 11 hallazgos confirmados y 3 refutados; `DISENO-v0.2.md` salió de 5 investigadores + 3
+diseñadores + síntesis; y las dos corridas de agosto (19 + 13 agentes) encontraron un crash
+que mataba el proceso y una fuga de descriptores, las dos en código escrito el día anterior.
+En cambio el arreglo de `-refs` se hizo en serie, con arnés de regresión, y así debía ser.
+
+**Y el corolario que cuesta más recordar:** un informe de agente es una **afirmación**, no una
+prueba. En la tanda de agosto el trabajo corrigió a los agentes tres veces — dieron por
+bloqueada una pieza que no lo estaba, presentaron como decisión de producto algo que no
+cambiaba ni un nombre, y el único hallazgo que no se pudo reproducir se aceptó por lectura y
+quedó anotado como tal. Verifica tú lo que vayas a usar.
+
+---
+
 ## 5. Test de medio real — el pendrive de Juan (2026-07-07)
 
 Juan preparó un pendrive REAL (E: "Flash multi", 28.9GB exFAT): formateó → copió
 clips Sony → los borró → copió videos nuevos encima (sobrescritura parcial real, NO
-solo borrado — importante por el TRIM). Se hizo una **imagen cruda** del volumen
+solo borrado — importante por el TRIM).
+
+**Antes de imaginar 28,9 GB, se midieron 2 GB.** Sobre el volumen crudo se leyeron los
+primeros 2 GB y se miraron dos cosas: **89,1 % de bytes no-cero** (o sea, el medio NO fue
+borrado a ceros, al contrario que los originales de Juan) y **6.600 firmas rtmd de Sony**.
+Solo con ese doble sí se decidió imaginar el volumen entero, que tardó **317 s**. El criterio
+es reutilizable y responde a la pregunta que abre todo rescate: si la sonda sale en ceros, no
+hay nada que clonar y te ahorras la imagen completa; si además aparecen firmas del formato que
+buscas, la imagen vale la pena. Es la contrapartida barata del caso de origen (79 cáscaras
+100 % `0x00`), donde la imagen completa no habría aportado nada.
+
+Se hizo entonces la **imagen cruda** del volumen
 (`\\.\E:`, solo lectura, sin admin issue) → `testbed/carving/flashE.img` (28.9GB).
 
 **Censo (`-rsv-scan`)**: 13 grabaciones supervivientes, ~21GB / ~57 min de video.

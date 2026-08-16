@@ -162,6 +162,7 @@ string trim(const string& s) {
 struct Ctx {
 	MediaMeta* m;
 	bool tables_broken = false;   // alguna pista tenia tablas ilegibles: no fiarse del payload
+	bool want_samples = false;    // rellenar m->vsamples / vkeyframes / nal_length_size
 	// Apple/GoPro/DJI guardan los metadatos en moov/meta con nombres largos: el box
 	// 'keys' lista los nombres y cada item de 'ilst' se identifica por su POSICION en
 	// esa lista. Sin cruzar las dos tablas los valores no significan nada.
@@ -203,6 +204,41 @@ bool chunkRanges(const vector<off_t>& stco, const vector<uint32_t>& stsz_tab,
 	return !out->empty();
 }
 
+// Igual que chunkRanges pero MUESTRA A MUESTRA, no trozo a trozo. Es la verdad conocida
+// contra la que se mide el segmentador de NALs: dentro de un trozo las muestras van
+// pegadas una detras de otra, asi que el offset de cada una es el del trozo mas la suma
+// de las anteriores DE ESE trozo.
+bool sampleRows(const vector<off_t>& stco, const vector<uint32_t>& stsz_tab,
+                uint32_t stsz_const,
+                const vector<array<uint32_t, 2>>& stsc,
+                vector<MediaMeta::SampleRow>* out) {
+	if (stco.empty() || stsc.empty()) return false;
+	if (stsz_const == 0 && stsz_tab.empty()) return false;
+
+	size_t sample = 0;
+	size_t sc_i = 0;
+	for (size_t ch = 0; ch < stco.size(); ch++) {
+		uint32_t chunk_no = (uint32_t)ch + 1;
+		while (sc_i + 1 < stsc.size() && stsc[sc_i + 1][0] <= chunk_no) sc_i++;
+		uint32_t spc = stsc[sc_i][1];
+		if (spc == 0 || spc > 1000000) return false;
+		off_t at = stco[ch];
+		for (uint32_t k = 0; k < spc; k++) {
+			uint32_t sz;
+			if (stsz_const) {
+				sz = stsz_const;
+			} else {
+				if (sample >= stsz_tab.size()) break;
+				sz = stsz_tab[sample];
+			}
+			sample++;
+			out->push_back({at, sz});
+			at += sz;
+		}
+	}
+	return !out->empty();
+}
+
 void walkStbl(const Box& stbl, Ctx& c, const string& handler, int* samples) {
 	vector<off_t> stco;
 	vector<uint32_t> stsz_tab;
@@ -219,6 +255,28 @@ void walkStbl(const Box& stbl, Ctx& c, const string& handler, int* samples) {
 			string fmt((const char*)b.body + 12, 4);
 			if (handler == "vide" && c.m->vcodec.empty()) c.m->vcodec = fmt;
 			else if (handler == "soun" && c.m->acodec.empty()) c.m->acodec = fmt;
+			// El byte que el camino clasico nunca lee. Se busca 'avcC' dentro del stsd
+			// y se coge su quinto byte: 6 bits reservados a 1 + lengthSizeMinusOne.
+			if (c.want_samples && handler == "vide" && c.m->nal_length_size == 0) {
+				for (size_t k = 12; k + 9 <= b.len; k++) {
+					if (memcmp(b.body + k, "avcC", 4) != 0) continue;
+					const uchar* cfg = b.body + k + 4;
+					if (cfg[0] != 1) break;              // configurationVersion
+					if ((cfg[4] & 0xFC) != 0xFC) break;  // los 6 bits reservados van a 1
+					c.m->nal_length_size = (cfg[4] & 0x03) + 1;
+					break;
+				}
+			}
+		} else if (b.type == "stss" && b.len >= 8) {
+			if (c.want_samples && handler == "vide") {
+				uint32_t n = be32(b.body + 4);
+				if (n <= 4u * 1024 * 1024 && 8 + (size_t)n * 4 <= b.len) {
+					for (uint32_t k = 0; k < n; k++) {
+						uint32_t s = be32(b.body + 8 + 4 * k);
+						if (s > 0) c.m->vkeyframes.push_back(s - 1);   // el stss es 1-based
+					}
+				}
+			}
 		} else if (b.type == "stsz" && b.len >= 12) {
 			stsz_const = be32(b.body + 4);
 			stsz_count = be32(b.body + 8);
@@ -255,6 +313,14 @@ void walkStbl(const Box& stbl, Ctx& c, const string& handler, int* samples) {
 		c.m->payload.insert(c.m->payload.end(), r.begin(), r.end());
 	else
 		c.tables_broken = true;
+
+	if (c.want_samples && handler == "vide" && c.m->vsamples.empty()) {
+		vector<MediaMeta::SampleRow> rows;
+		if (sampleRows(stco, stsz_tab, stsz_const, stsc, &rows)) {
+			c.m->vsamples.swap(rows);
+			c.m->vsamples_known = true;
+		}
+	}
 }
 
 void walkTrak(const Box& trak, Ctx& c) {
@@ -380,9 +446,10 @@ void walkUdta(const Box& udta, Ctx& c) {
 	});
 }
 
-void walkMoov(const vector<uchar>& moov, MediaMeta& m) {
+void walkMoov(const vector<uchar>& moov, MediaMeta& m, bool want_samples) {
 	Ctx c;
 	c.m = &m;
+	c.want_samples = want_samples;
 	int64_t mvhd_unix = 0;
 
 	forEachChild(moov.data(), moov.size(), [&](const Box& b) {
@@ -473,7 +540,7 @@ string MediaMeta::extension() const {
 	return ".MP4";
 }
 
-MediaMeta readMediaMeta(FileRead& img, off_t beg, off_t end) {
+MediaMeta readMediaMeta(FileRead& img, off_t beg, off_t end, bool want_samples) {
 	MediaMeta m;
 	// Un moov de camara son cientos de KB; el tope evita que una cabecera corrupta que
 	// declare 4 GB nos haga reservar 4 GB.
@@ -510,7 +577,7 @@ MediaMeta readMediaMeta(FileRead& img, off_t beg, off_t end) {
 					img.seek(pos + hdr);
 					img.readChar((char*)buf.data(), (size_t)body);
 					m.has_moov = true;
-					walkMoov(buf, m);
+					walkMoov(buf, m, want_samples);
 				} catch (...) {
 					// moov ilegible: se devuelve lo poco que se supo (marca del ftyp)
 				}

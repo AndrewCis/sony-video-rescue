@@ -22,10 +22,24 @@ endianness, y que el problema era el emparejamiento de referencia.
   contenido de un GOP en bloques de 128KB, clasificando cada uno (video / PCM /
   ceros). Revela el layout real: `[video][audio][padding]`.
 
+> ## ⚠️ Aviso (2026-08-16): lo que estos dos scripts "revelaron" era un espejismo
+>
+> `chk-c2490-audio.ps1` y `diag-find-audio.ps1` se escribieron persiguiendo la idea de que
+> C2490 "lee audible en little-endian". **Es falsa.** Ambos ficheros declaran codec `twos`
+> en su `stsd` — PCM **big-endian** — y un PCM big-endian muy quedo leído al revés produce
+> exactamente esa firma (|s|~135 en BE frente a |s|~15601 con ratio 0,45 en LE). Lo zanjó
+> el oído de Juan: original y auto-reparado con `twos`, *"AMBOS SUENAN BIEN"*.
+>
+> La regla correcta: el ratio `|delta|/|amplitud|` **separa PCM de ruido, NO resuelve el
+> endianness**. Para eso está el fourcc del `stsd`. Ver BITACORA trampa 81.
+>
+> Los scripts siguen reproduciendo la trampa sin anotarla: si los usas, léelos con este
+> aviso delante.
+
 - **`diag-find-audio.ps1`** `-Start <off> [-MB <n>] [-Img <img>]` — escanea una
   región amplia clasificando cada bloque de 16KB, **chequeando ambos endianness**
-  (PCM_be vs PCM_le). Fue el que confirmó que clip 3 no tiene audio y que hay que
-  mirar little-endian.
+  (PCM_be vs PCM_le). Sirvió para confirmar que clip 3 no tiene audio. Su conclusión
+  sobre el endianness **no vale** (ver el aviso de arriba).
 
 - **`diag-interleave.ps1`** `-Start <off> [-Img <img>]` — localiza los bloques rtmd
   de un clip y mide el interleave (rtmd → video → audio → next rtmd).
@@ -34,14 +48,18 @@ endianness, y que el problema era el emparejamiento de referencia.
   video (último NAL start code) y caracteriza la cola (candidata a audio).
 
 - **`chk-c2490-audio.ps1`** — (hardcodeado a C2490) lee el audio en sus offsets reales
-  del moov y reporta amplitud/ratio en BE y LE. El que reveló que C2490 lee audible
-  en little-endian.
+  del moov y reporta amplitud/ratio en BE y LE. ⚠️ Su conclusión histórica —"C2490 lee
+  audible en little-endian"— quedó **descartada**: el `stsd` dice `twos` (big-endian).
+  Ver el aviso de arriba y BITACORA trampa 81.
 
 ## Firma estadística usada para clasificar audio
 
 - **Ceros / padding**: >90% de muestras en 0.
 - **PCM real**: ratio `mean|delta| / mean|amplitud|` **< ~0.9** (muestras
-  correlacionadas). El ENDIANNESS correcto es el que da ratio bajo.
+  correlacionadas). ⚠️ Este estadístico separa **PCM de ruido**, y nada más:
+  **NO decide el endianness** (decía lo contrario hasta el 2026-08-16; ver el aviso
+  del principio y BITACORA trampa 81). El endianness lo dice el fourcc del `stsd`
+  (`twos` = big-endian, `sowt` = little-endian).
 - **Video comprimido / ruido**: ratio **> ~1.3** (alta entropía, sin correlación).
 - El motor usa este mismo estadístico en `audioLooksLikePcmS16be` (rsv.cpp) para
   silenciar chunks que no son audio real, pero con cortes propios: acepta como PCM

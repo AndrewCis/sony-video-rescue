@@ -406,7 +406,24 @@ El resto es el untrunc heredado (parser de átomos MP4, tracks, escritura).
 - [ ] **Biblioteca comunitaria de perfiles de cámara**: el motor ya está (`-profile-save`
   + `-profile-index` + `-profile-match` + `-profile-repair`, verificados). Falta la parte
   no técnica: **alojar** decenas de MB de vídeo real por cámara y modo, y decidir bajo qué
-  licencia se aportan.
+  licencia se aportan. Los números medidos que acotan la decisión (y que faltaban aquí):
+  - **Tamaño**: un perfil útil pesa **~60-120 MB** (genérico de 108 MB → 63 MB; Sony C2490
+    de 128 MB → 59-64 MB; Sony C7418 de 512 MB → 118 MB). Y es por cámara **Y modo de
+    grabación**, no por cámara: con 5-20 modos útiles salen **0,5-2 GB por modelo**.
+  - **Dónde NO cabe**: GitHub corta en **100 MB por fichero** y los perfiles caen justo en
+    ese borde. GitHub Releases (2 GB por fichero, gratis) sirve; Git LFS es de pago pasando
+    1 GB.
+  - **Licencia**: la GPL heredada cubre el **código**, no el material. Un perfil aportado
+    necesita algo tipo **CC0** y material neutro (una pared, una carta de ajuste) con los
+    metadatos limpiados — no metraje personal de nadie.
+  - **Lo que evita trabajo inútil**: si la descarga es **manual**, no hace falta ni una
+    línea de código nueva — `-profile-repair` ya funciona sobre una carpeta y un perfil se
+    pasa como referencia (trampa 34). untrunc hoy no tiene NADA de red, y añadirla es
+    superficie de ataque nueva. La descarga automática es una decisión aparte, no un
+    requisito.
+  - **Falta una convención de nombres legible** ("Sony A7S III — XAVC S-I 4K 25p"): el
+    emparejador va por firmas técnicas, pero quien navega la biblioteca necesita el nombre.
+    Hoy `profile.cpp` toma el nombre del fichero menos 13 caracteres.
 - [ ] Documentación para público general (guía de usuario, no solo técnica).
 
 ---
@@ -493,15 +510,22 @@ se comprueba con `dist\untrunc.exe -V` + un `-h` que liste los comandos nuevos.
   `testbed/carving`. Copias en las carpetas OneDrive de Juan — ver BITACORA.md §8.)
 
 ### Resultados actuales del banco (última corrida)
-| Paciente | Daño | Frames reales | Congelados | Sync | Peso |
-|---|---|---|---|---|---|
-| P0 control | 0% | 912 | 0 | exacta | 463.8 MB |
-| P1 ceros 3×8MB | 5.2% | 832 | 80 | exacta | 425 MB |
-| P2 ceros disperso | 2.6% | 686 | 227 | ±41ms | 356.6 MB |
-| P3 video ajeno | 3.5% | 847 | 65 | exacta | 433.7 MB |
-| P4 texto | 1.3% | 846 | 66 | exacta | 432.3 MB |
-| P5 pesado | 15.8% | 357 | 507 | exacta | 193.5 MB |
-| P6 moov destruido | índice | 912 | 0 | exacta | 463.8 MB |
+| Paciente | Daño | **GOPs tocados** | Frames reales | Congelados | Sync | Peso |
+|---|---|---|---|---|---|---|
+| P0 control | 0% | 0 | 912 | 0 | exacta | 463.8 MB |
+| P1 ceros 3×8MB | 5.2% | **5** | 832 | 80 | exacta | 425 MB |
+| P2 ceros disperso | 2.6% | **17** | 686 | 227 | ±41ms | 356.6 MB |
+| P3 video ajeno | 3.5% | 4 | 847 | 65 | exacta | 433.7 MB |
+| P4 texto | 1.3% | 5 | 846 | 66 | exacta | 432.3 MB |
+| P5 pesado | 15.8% | 30 | 357 | 507 | exacta | 193.5 MB |
+| P6 moov destruido | 0.09% | 0 | 912 | 0 | exacta | 463.8 MB |
+
+> **Léela por la columna del medio.** P2 tiene **la mitad** de bytes dañados que P1 y pierde
+> **el doble** de vídeo, porque lo que importa es cuántos GOPs tocas, no cuántos bytes: **la
+> unidad de pérdida es el GOP** (bitácora, trampa 79). De ahí la regla de pronóstico que se
+> usó todo el proyecto: pocas regiones grandes sobrescritas = mejor caso; corrupción fina
+> esparcida = peor caso. Sirve para decirle a alguien qué esperar **antes** de reparar nada.
+> (La columna sale de `testbed/results/summary.md`, que la calcula el propio arnés.)
 
 ---
 

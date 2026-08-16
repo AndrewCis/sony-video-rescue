@@ -43,13 +43,16 @@ enumerarlo, no porque la estructura estuviera rota.
 | | |
 |---|---|
 | Clonado (1→600 GB) | **592,6 GB en 3,3 h**; 136 MB fallados, 6.400 MB saltados |
-| Vídeos encontrados | **1015** · 538,4 GB |
-| Perfectos | **992** |
+| Vídeos encontrados | 1015 en el censo, **1.010 reales** (5 eran `mdat` fantasma) · 538,4 GB |
+| Perfectos | **993** |
 | Sin índice (datos íntegros) | 11 |
-| Con huecos internos | 7 |
+| Con huecos internos | 6 |
 | Ambas cosas | 5 |
 | **Perdido de verdad** | **1,16 GB de 538 → 0,2 %** |
 | Nombres originales | **perdidos** (la región del índice tenía 3 sectores vivos de 1152) |
+
+> Cifras corregidas el 2026-08-16: 993/6 en vez de 992/7 (medida del daño dentro de las
+> muestras, no en bruto), y 1.010 vídeos reales en vez de 1015 (cinco fantasmas). Ver §7.
 
 ---
 
@@ -68,9 +71,17 @@ porque hay precedentes parciales y sobrevender esto no ayudaría a nadie:
 sistema de archivos, y cruzarlo con el mapa del clonado para decidir por qué sectores vale
 la pena pelear y en qué orden.
 
-Es una franja estrecha, pero es exactamente la del caso real: el MFT estaba muerto (3
+Es una franja estrecha, pero es exactamente la del caso real: el índice estaba muerto (3
 sectores legibles de 1152), así que `ddru_ntfsfindbad` no habría podido ayudar. El censo
 de vídeos sí, porque las balizas de los archivos están repartidas por todo el disco.
+
+> ⚠️ **Premisa NUNCA verificada (anotado el 2026-08-16).** Este documento da NTFS por hecho
+> aquí y en §2, y el argumento competitivo de §2 se apoya entero en ello. Nunca se confirmó:
+> un disco externo de 4 TB usado con cámaras es muy probablemente **exFAT**, que **no tiene
+> MFT** —guarda los nombres en entradas de directorio UTF-16 repartidas por el volumen—, así
+> que el barrido de registros `FILE0` que salió a cero no prueba que el índice muriera:
+> prueba que no era NTFS, o que no estaba donde se buscó. El sector que lo habría zanjado,
+> el **2048**, no se leyó nunca. Ver BITACORA trampas 84 y 85.
 
 > ⚠️ Antes de publicar esta afirmación en cualquier sitio, **verifícala**: el panorama de
 > herramientas cambia y esta comparación se escribió de memoria, sin revisar el estado del
@@ -415,11 +426,28 @@ comprobar que el resultado tiene sentido:
 | Tramos en el mapa | 214.806 |
 | Copiado bueno | 596,3 GB |
 | Pendiente final | 6.467,1 MB |
-| Recuperado en las pasadas 2 | 68,9 MB |
+| Recuperado en las pasadas 2 | 68,9 MB — **66,5 MB la pasada "equivocada" y solo 2,4 MB la dirigida** (ver abajo) |
 | Clips en el censo | 1015 · 538,4 GB · el mayor de 8,8 GB |
 | Reparto por marca | `mp42` 432, `qt  ` 285, `XAVC` 174, `isom` 78, `crx ` 21, `mp41` 20 |
-| Veredictos | limpio 992 · estructura incompleta 11 · con huecos 7 · DAÑADO 5 |
+| Veredictos | **limpio 993 · estructura incompleta 11 · con huecos 6 · DAÑADO 5** |
 | MB rotos dentro de vídeos | 1.160,1 de 6.536 |
+| Vídeos REALES | **1.010** — 5 del censo eran `mdat` fantasma (trampas 63-66) |
+
+> **Veredictos corregidos el 2026-08-16.** Esta tabla decía *992 limpios / 7 con huecos*, y
+> §1 lo mismo. Tras corregir la medida de daño —contar solo lo que reclaman `stco`/`co64` +
+> `stsc` + `stsz`, trampa 41 de la bitácora— el clip 1001 (0,09 MB) pasó a limpio: todos sus
+> bytes ilegibles caían en **relleno** del `mdat`. Importa porque esta es la tabla "datos de
+> referencia para validar": quien reconstruya las piezas B/D con el código correcto y la
+> comparara contra el número viejo concluiría que le falla.
+
+> **Y un contradato medido contra la regla central de este diseño.** De los 68,9 MB
+> recuperados en las pasadas 2, **66,5 MB los sacó la pasada "equivocada"** —la que por el
+> bug del mapa (trampa 5) releía los 592 GB buenos y de paso tocaba tramos pendientes
+> repartidos— y solo **2,4 MB** la pasada dirigida a las tres zonas de mayor valor. La zona
+> con más valor teórico (clip 1014, 461 MB) estaba **físicamente muerta** y no soltó nada,
+> mientras los tramos sueltos por zona sana sí rindieron. La **pieza C** (`-recovery-plan`)
+> ordena por valor: debe contemplar una **pasada barata de barrido sobre lo pendiente
+> disperso** antes o en paralelo al ataque dirigido, no solo el ataque dirigido.
 
 Un clip de muestra verificado de punta a punta: **índice 7**, marca `XAVC`, offset
 2.425.880.576, 588 MB → H.264 1920×1080 a 59,94 fps + PCM 48 kHz + pista `rtmd`, 94,1 s,

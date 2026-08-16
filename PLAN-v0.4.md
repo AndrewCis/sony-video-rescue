@@ -194,8 +194,23 @@ Sustituir `clonar.ps1`. Requiere un medio real que se porte mal para probarse de
 |---|---|---|
 | **Validar H.264 con un XAVC S real** | ~10 min | Toda la videoteca es HEVC. Cierra la paridad de v0.2. MENU→Formato→XAVC S |
 | Verificar en VLC los 2 clips del Nivel A sintético | minutos | Su ojo/oído es el estándar de oro |
+| **Comprobar la detección automática de la GUI** | minutos | Nunca se ha observado funcionando. Caso concreto: elegir `C7418.MP4` como dañado → debe aparecer *"Detectando el formato…"* → luego *"Detectado: Sony XAVC · hevc 3840x2160 23.976 fps · modo ~12460 KB por bloque"* → la casilla de tolerancia se apaga sola → el comando pasa a `-rsv-ben` en vez de `-s -tolerant` |
+| Verificar en VLC `PRUEBA-clip7.mp4` (el que validó el extractor) | minutos | Está verificado **por decodificador**, no por su ojo/oído, y el ciclo del proyecto exige lo segundo |
 | Re-carvear c888 desde `H:\rescate\datos.img` | — | `ftyp` en offset no alineado: el fichero no empieza ahí (trampa 70) |
 | Limpieza: `testbed/carving/flashE.img` (28.9 GB) + `flashE-out/` (~2.9 GB) | — | No están en git, solo ocupan |
+| **Mirar el disco `P:`** | — | El IronWolf de 4 TB donde viven hoy los vídeos rescatados reportó **bloques defectuosos cinco veces la misma tarde** durante el rescate. Podría ser la fuente de alimentación o la controladora USB. Se avisó de palabra y nunca se registró |
+
+## Trabajo prometido y no hecho (lo destapó la auditoría del historial)
+
+**Los 6 clips "con huecos" nunca pasaron por `-tolerant`.** Cuando Juan preguntó *"y el resto
+de vídeos, los 7 con huecos y los 5 dañados, podemos hacerlos reproducibles?"*, la respuesta
+fue que sí y se describió el tratamiento: la pasada de tolerancia descarta las muestras
+dañadas hasta el siguiente fotograma sano y congela la línea de tiempo, para que el clip se
+reproduzca de principio a fin con un congelado de uno o dos segundos.
+
+Luego solo se trabajaron los 16 de `para-reparar/` (estructura rota). Los "con huecos" se
+extrajeron con el sufijo `_huecos-Npct` y **ahí se quedaron**. No necesita el disco dañado:
+solo los ficheros ya extraídos y una referencia sana.
 
 ---
 
