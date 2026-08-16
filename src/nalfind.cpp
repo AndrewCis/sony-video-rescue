@@ -338,7 +338,7 @@ string human(off_t b) {
 
 }  // namespace
 
-int avcWalkReport(const string& path, off_t start_at, int chain) {
+int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* out) {
 	unique_ptr<FileRead> fp;
 	try {
 		fp.reset(new FileRead(path));
@@ -540,6 +540,17 @@ int avcWalkReport(const string& path, off_t start_at, int chain) {
 		// justo en el ultimo tramo, que es donde estan los trozos de audio entrelazados.
 		// Quien decide el final es 'while (at < total)'.
 		win = WIN0;   // la ventana vuelve a su tamano normal tras un fotograma gigante
+	}
+
+	// Lo encontrado, para quien quiera CONSTRUIR con ello y no solo mirarlo. Se entrega
+	// antes de imprimir nada: asi la reparacion trabaja con lo mismo que el usuario ve.
+	if (out) {
+		out->units = units;
+		out->start = start;
+		out->reengages = reengages;
+		out->skipped = skipped;
+		out->stop = stop;
+		out->length_size = length_size;
 	}
 
 	off_t bytes = 0;

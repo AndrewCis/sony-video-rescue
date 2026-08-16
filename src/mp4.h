@@ -92,6 +92,11 @@ public:
 	void repair(const std::string& filename);
 	void repairRsvBen(const std::string& filename, off_t range_start = 0, off_t range_end = -1,
 	                  const std::string& out_tag = "");
+	// v0.4 paso 10: reconstruye un H.264 LEYENDO su indice del propio fichero (recorrido de
+	// NALs por longitud) en vez de adivinarlo con las estadisticas de la referencia. Para los
+	// .MOV sin 'moov' y sin marcadores AUD, donde el camino clasico se atraganta en el
+	// 0,01 %. Ver src/avcrebuild.cpp.
+	void repairAvcWalk(const std::string& filename, int chain = 3);
 	// MPEG-TS (v0.2): demuxea el TS y sintetiza un MP4 reproducible usando la
 	// referencia como plantilla de stsd/hvcC. Ver DISENO-v0.2.md Fase 1, paso 1.4.
 	void repairTs(const std::string& filename, off_t range_start = 0, off_t range_end = -1,

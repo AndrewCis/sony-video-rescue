@@ -111,6 +111,9 @@ void usage() {
 	     << "        result against the file's own sample table. Diagnostic only (v0.4)\n"
 	     << "  -avc-at <offset>   start here instead of guessing\n"
 	     << "  -avc-chain <n>     NALs that must chain to accept a start when searching (default 3)\n"
+	     << "-avc-rebuild <ok.mp4> <broken> - rebuild an H.264 file by READING its index from the file\n"
+	     << "        itself (NAL walk) instead of guessing it from the reference's statistics. For .MOV\n"
+	     << "        with no moov and no AUD markers, where the classic path chokes at 0.01%. VIDEO ONLY\n"
 	     << "-check <file> [orig] - run the post-repair self check on ANY file: does it open, how many\n"
 	     << "        frames, does a sample decode clean. Answers 'is this clip ok?' without repairing it\n"
 	     << "-check-full <file> - as '-check' but decodes the WHOLE file. Slower (minutes on multi-GB),\n"
@@ -181,6 +184,7 @@ int main(int argc, char *argv[]) {
 	bool profile_repair = false;
 	bool fingerprint = false;
 	bool avc_walk = false;
+	bool avc_rebuild = false;
 	bool check_only = false;
 	bool check_full = false;
 	bool recovery_plan = false;
@@ -283,6 +287,7 @@ int main(int argc, char *argv[]) {
 			else if (a == "damage-map") arg_damage_map = kExpectArg;
 			else if (a == "map-origin") arg_map_origin = kExpectArg;
 			else if (a == "avc-walk") avc_walk = true;
+			else if (a == "avc-rebuild") avc_rebuild = true;
 			else if (a == "check") check_only = true;
 			else if (a == "check-full") { check_only = true; check_full = true; }
 			else if (a == "recovery-plan") recovery_plan = true;
@@ -925,6 +930,11 @@ int main(int argc, char *argv[]) {
 		else if (analyze) mp4.analyze();
 		else if (analyze_offset) mp4.analyzeOffset(corrupt.empty() ? ok : corrupt, arg_offset);
 		else if (ts_repair) { chkC(); mp4.repairTs(corrupt); }
+		// v0.4 paso 10: se pide a proposito, no se despacha solo. El recorrido acierta en
+		// los 14 ficheros sanos probados, pero eso son 14 ficheros y no una ley; meterlo en
+		// el despacho automatico convertiria un acierto sin demostrar en el comportamiento
+		// normal.
+		else if (avc_rebuild) { chkC(); mp4.repairAvcWalk(corrupt, avc_chain); }
 		else if (corrupt.size()) mp4.repair(corrupt);
 	}
 	catch (const char* e) {return cerr << e << '\n', 1;}

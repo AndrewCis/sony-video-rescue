@@ -114,6 +114,19 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 // asi que hoy acierta por casualidad estructural, no por leerlo.
 int avcLengthSizeFromConfig(const uchar* avcc, size_t len);
 
+// Lo que el recorrido de un fichero entero encontro. Se devuelve para que la REPARACION
+// pueda construir el indice con EXACTAMENTE lo mismo que enseña el diagnostico: si fueran
+// dos recorridos distintos, lo que mide '-avc-walk' dejaria de decir nada util sobre lo que
+// hace la reparacion en cuanto uno de los dos cambiara.
+struct AvcFileWalk {
+	std::vector<AvcUnit> units;
+	off_t start = 0;          // por donde se empezo de verdad
+	int reengages = 0;
+	off_t skipped = 0;        // bytes saltados (otras pistas entrelazadas, relleno)
+	std::string stop;
+	int length_size = 4;
+};
+
 // DIAGNOSTICO ('-avc-walk'). Recorre un fichero entero y, cuando tiene 'moov', contrasta
 // lo que encuentra contra la tabla de muestras del propio fichero.
 //
@@ -124,6 +137,10 @@ int avcLengthSizeFromConfig(const uchar* avcc, size_t len);
 // start_at < 0 = decidir solo (primera muestra del indice si lo hay; si no, buscar).
 // Devuelve 0 si el recorrido cuadra con la verdad conocida (o si no habia con que
 // comparar y el recorrido acabo limpio), 1 si no.
-int avcWalkReport(const std::string& path, off_t start_at, int chain);
+//
+// 'out' (opcional) recibe lo encontrado, para que la reparacion pueda construir el indice
+// con el mismo recorrido que el diagnostico acaba de enseñar por pantalla.
+int avcWalkReport(const std::string& path, off_t start_at, int chain,
+                  AvcFileWalk* out = nullptr);
 
 #endif // NALFIND_H
