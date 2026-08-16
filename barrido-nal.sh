@@ -19,6 +19,7 @@ EXE="${2:-./untrunc-60.exe}"
 ok=0
 total=0
 fallos=""
+danados=""
 
 for f in "$DIR"/*.MP4 "$DIR"/*.MOV "$DIR"/*.mp4 "$DIR"/*.mov; do
 	[ -f "$f" ] || continue
@@ -29,18 +30,38 @@ for f in "$DIR"/*.MP4 "$DIR"/*.MOV "$DIR"/*.mp4 "$DIR"/*.mov; do
 	line=$(echo "$out" | grep "contraste con el indice:" | head -1)
 	[ -n "$line" ] || continue
 
+	base=$(basename "$f")
+	cifras=$(echo "$line" | sed 's/.*indice: //; s/ (offset.*//')
+
+	# Los clips DANADOS del rescate real viven en esta misma carpeta y llevan '_huecos' en
+	# el nombre. NO son fallos del segmentador: son los pacientes, les faltan bytes de
+	# verdad. Contarlos en el denominador de "sanos" hundia la cifra sin motivo — y al
+	# reves, esconderlos seria peor. Se listan aparte.
+	case "$base" in
+		*_huecos*)
+			danados="$danados$base :: $cifras
+"
+			continue
+			;;
+	esac
+
 	total=$((total + 1))
 	if echo "$line" | grep -q "CUADRA"; then
 		ok=$((ok + 1))
 	else
-		cifras=$(echo "$line" | sed 's/.*indice: //; s/ (offset.*//')
-		fallos="$fallos$(basename "$f") :: $cifras
+		fallos="$fallos$base :: $cifras
 "
 	fi
 done
 
-echo "H.264 sanos en $DIR ==> $ok de $total cuadran muestra a muestra"
+echo "H.264 SANOS en $DIR ==> $ok de $total cuadran muestra a muestra"
 if [ -n "$fallos" ]; then
 	echo "los que no:"
 	printf '%s' "$fallos"
+fi
+if [ -n "$danados" ]; then
+	echo
+	echo "y aparte, los clips DANADOS (con '_huecos' en el nombre): no cuentan como fallo,"
+	echo "les faltan bytes de verdad. Aqui estan por si el numero dice algo del dano:"
+	printf '%s' "$danados"
 fi

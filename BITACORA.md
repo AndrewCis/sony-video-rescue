@@ -8,8 +8,9 @@
 >
 > Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
 > **60 commits**. Hito más reciente: **v0.4 bloque 2 y la GUI al día** — segmentador H.264
-> sin AUD (⚠️ el "14 de 14" era una muestra sesgada: sobre los 434 sanos de verdad eran 189;
-> ver trampas 96-98), `-recovery-plan`, `-check`/`-check-full`, y
+> sin AUD (**374 de 434** ficheros sanos exactos muestra a muestra; ⚠️ el "14 de 14" que se
+> daba antes era una muestra sesgada y eran 189 — ver trampas 96-102),
+> `-recovery-plan`, `-check`/`-check-full`, y
 > los DIEZ modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
 > **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
 > adversariales, todos medidos (commit `d95bb3b`);
@@ -1040,6 +1041,14 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     La regla no es sobre vídeo: **una muestra elegida por comodidad hereda el sesgo de la
     comodidad.** Los catorce primeros por nombre están correlacionados con todo —cámara, fecha,
     resolución, ajustes— precisamente porque el nombre lleva la fecha dentro.
+
+    Con las cuatro familias arregladas (trampas 97 a 102) el barrido completo da **374 de 434**
+    exactos, y 392 dentro de dos muestras de miles. Lo que queda es la limitación que ya
+    estaba: cada reenganche es una oportunidad de caer en un comienzo falso. Y hay un hilo que
+    une todo lo que se arregló ese día: **datos falsos que se leen sin dar error.** Un camino
+    de código apagado devuelve el resultado del otro; un SPS mal decodificado no se queja; el
+    relleno forma un NAL perfectamente válido que no existe. Ninguno producía un fallo:
+    producían un resultado plausible y equivocado, que es lo caro de encontrar.
 
 97. **El separador de imágenes estaba escrito, probado y APAGADO — y el campo bueno decía
     `//unused`.** El recorrido tenía un camino entero para preguntar a la cabecera del slice si

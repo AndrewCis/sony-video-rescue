@@ -23,11 +23,16 @@
 // hay que rescatar es el que no lo sabe. Por eso se le pide a la referencia, y por eso la
 // referencia tiene que ser de la MISMA camara, no solo del mismo formato.
 //
-// POR QUE ES UN COMANDO APARTE Y NO EL CAMINO POR DEFECTO. Porque el recorrido acierta
-// muestra a muestra en 14 de 14 ficheros sanos probados, pero eso son 14 ficheros, no una
-// ley. Mientras no haya mas evidencia, quien lo use lo pide a proposito y compara; meterlo
-// en el despacho automatico convertiria un acierto sin demostrar en el comportamiento
-// normal, y este proyecto ya ha pagado una vez por eso.
+// POR QUE ES UN COMANDO APARTE Y NO EL CAMINO POR DEFECTO. Porque el recorrido NO acierta
+// siempre: medido sobre la biblioteca entera, cuadra muestra a muestra en 374 de 434
+// ficheros sanos (392 si se admite un margen de dos muestras sobre miles). Es mucho, y no es
+// todo. Lo que falla es conocido y no se ha cerrado: cada reenganche sobre otra pista
+// entrelazada es una oportunidad de caer en un comienzo falso, y desde ahi el recorrido
+// sigue produciendo unidades de tamano creible que ya no cuadran — el error que no se ve.
+//
+// Asi que quien use esto lo pide a proposito y compara. Meterlo en el despacho automatico
+// convertiria en comportamiento normal algo que acierta el 86 % de las veces, y este
+// proyecto ya ha pagado una vez por eso.
 
 #include <memory>
 #include <string>

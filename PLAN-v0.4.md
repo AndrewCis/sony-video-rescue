@@ -93,12 +93,12 @@ Copiado del informe de revisión, sin suavizar:
 - ✅ **Ya está conectado a la reparación** (`-avc-rebuild`, paso 10): c0876 pasa de 0 % a
   1767 MB y 148 s de 4K, verificado decodificando el fichero **entero**. Lo que sigue
   abierto ahí es el **audio**: ese camino solo reconstruye vídeo.
-- ⚠️ **El "14 de 14" era una muestra sesgada.** Sobre la biblioteca ENTERA (434 ficheros
-  H.264 sanos) eran **189**. Los catorce anteriores eran los catorce primeros por orden
-  alfabético, o sea todos de la misma cámara. Ver el recuadro del paso 9: los fallos venían
-  por familias, dos de las tres quedaron arregladas (el Sony 1080p pasa de **0 de 1.560 a
-  1.560 de 1.560**) y la de 720p sigue abierta. El barrido ya es reproducible:
-  `sh barrido-nal.sh`.
+- ⚠️ **El "14 de 14" era una muestra sesgada** — los catorce primeros por orden alfabético, o
+  sea todos de la misma cámara. Sobre la biblioteca ENTERA (434 ficheros H.264 sanos) eran
+  **189**. Los fallos venían por familias, se arreglaron las cuatro, y el barrido completo da
+  ahora **374 de 434** exactos (**392 dentro de dos muestras**). Reproducible con
+  `sh barrido-nal.sh`. Lo que queda abierto sigue siendo lo mismo de siempre: **cada
+  reenganche es una oportunidad de caer en un comienzo falso.**
 - ⚠️ **Sin `moov` no hay SPS, y sin SPS el recorrido no sabe trocear.** Es justo el caso en
   el que se repara. Por eso `-avc-rebuild` se lo pide ahora a la REFERENCIA — y por eso la
   referencia tiene que ser de la **misma cámara**, no solo del mismo formato. Con una cámara
@@ -138,7 +138,7 @@ Copiado del informe de revisión, sin suavizar:
 
 | paso | qué | estado |
 |---|---|---|
-| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ⚠️ **el "14 de 14" era una muestra sesgada: 189 de 434** — ver abajo |
+| 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ✅ **374 de 434** sanos exactos (el "14 de 14" era muestra sesgada: eran 189) |
 | 10 | Conectarlo a la reparación | ✅ **`-avc-rebuild`**: c0876 pasa de 0 % a 1767 MB, verificado decodificando entero |
 | 11 | `src/census.{h,cpp}` | ✅ hecho (movimiento puro, `-verify` da los mismos 456) |
 | 12 | `-recovery-plan` (pieza C) | ✅ **hecho y reproduce el caso real** |
@@ -169,15 +169,46 @@ Lo que salvó el diagnóstico es que los 245 fallos **no eran ruido, eran estruc
 | parciales | 24 | reenganches |
 
 Cuando los fallos se agrupan por cámara no hay que afinar nada: hay que ir a mirar qué hace
-distinto esa cámara. Las tres causas están en las trampas **96, 97 y 98** de la BITÁCORA, y
-las dos primeras familias quedaron arregladas:
+distinto esa cámara. Las causas están en las trampas **96 a 102** de la BITÁCORA, y hay un
+hilo que las une: **datos falsos que se leen sin dar error**. Un camino de código apagado que
+devuelve el resultado del otro; un SPS que se decodifica mal y no se queja; relleno que forma
+un NAL perfectamente válido y que no existe. Ninguna de las cuatro cosas producía un fallo:
+producían un resultado plausible y equivocado.
 
-- **Sony 1080p `c0623`: de 0 de 1.560 a 1.560 de 1.560.**
-- **Canon 70D `c0967`: 11.519 de 11.520, sin cambio** (no había que romper lo que iba bien).
-- **720p `c0765`: de 23 unidades reconocidas a 371 de 414 — mejora mucho pero NO cuadra.**
-  Sigue abierto.
+Después de arreglarlas, **las cuatro familias cuadran**:
 
-El barrido ahora es reproducible y está en el repo: `sh barrido-nal.sh`.
+| fichero | antes | ahora |
+|---|---|---|
+| Sony 1080p `c0623` | 0 de 1.560 | **1.560 de 1.560** ✅ |
+| 720p `c0692` | 0 de 26.580 | **26.580 de 26.580** ✅ |
+| 720p `c0765` | 1 de 414 | **414 de 414** ✅ |
+| Canon 70D `c0967` | 11.519 de 11.520 | **11.520 de 11.520** ✅ |
+
+Ese último es el que más enseña: llevaba todo el día en 11.519 de 11.520 y se estaba dando
+por un borde inevitable. Era la misma causa raíz asomando pequeña. **Vale la pena perseguir
+el uno de once mil.**
+
+### El barrido completo, con el segmentador arreglado
+
+**374 de 434 ficheros sanos cuadran muestra a muestra** (eran 189). El barrido es
+reproducible: `sh barrido-nal.sh`.
+
+De los 60 que aún no cuadran:
+
+| | cuántos | |
+|---|---|---|
+| les falta 1 o 2 muestras **de miles** | 17 | prácticamente exactos |
+| cuadran todas pero sobra/falta una unidad | 1 | |
+| se pierden pronto (≤30 muestras) | 9 | el recorrido se desalinea en un reenganche |
+| parciales | 33 | |
+
+O sea **392 de 434 dentro de dos muestras**. Lo que queda es la limitación conocida desde el
+principio y que sigue sin cerrarse: **cada reenganche es una oportunidad de caer en un
+comienzo falso**, y desde ahí el recorrido sigue produciendo unidades de tamaño creíble que
+ya no cuadran — el error que no se ve.
+
+⚠️ Los cinco clips `_huecos` de la carpeta **no cuentan**: son los pacientes dañados del
+rescate real, les faltan bytes de verdad. El script los lista aparte a propósito.
 
 ---
 
@@ -217,7 +248,7 @@ su propio índice — muestras **idénticas**, mismo offset y mismo tamaño, no 
 | c0963 (1080p) | 6426 | **214** | 1890 de 6426 ❌ |
 | c0996 (Canon 70D 1080p) | 5148 | **214** | 72 de 5148 ❌ |
 
-### ✅ Cerrado: 14 de 14 tras predecir el reenganche
+### ✅ Cerrado: 14 de 14 tras predecir el reenganche *(sobre la muestra sesgada — ver el recuadro de arriba)*
 
 La tabla de arriba es de **antes**. La verificación cruzada destapó que con muchos
 reenganches el recorrido se desalineaba, y la causa se midió exacta:
@@ -239,6 +270,8 @@ haya visto el salto — por eso basta una observación, y exigir tres tenía un 
 protección se activaba justo después del fallo que debía evitar.
 
 **Resultado: 7 de 9 → 14 de 14.** `c0963` pasó de 1890 de 6426 a **6426 de 6426**.
+*(El arreglo es real y sigue en pie; la cifra medía una muestra sesgada. La de verdad, sobre
+los 434 sanos, era 189 — y hoy es 374.)*
 
 ---
 
