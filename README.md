@@ -1,6 +1,19 @@
 Untrunc
 =======
 
+> **⚠️ Este repo NO es el untrunc de siempre.** Es un fork de **rescate forense de vídeo**
+> con un motor propio construido encima: Sony XAVC/RSV, MPEG-TS/AVCHD, MP4/MOV genérico,
+> *carving* de imágenes de disco crudas, perfiles de cámara y autoverificación
+> (desglose medido de la autoría en `PROYECTO.md` §1).
+>
+> **La documentación del proyecto está en español y empieza en
+> [`LEEME-PRIMERO.md`](LEEME-PRIMERO.md)** → [`PROYECTO.md`](PROYECTO.md) (el qué y el
+> porqué) → [`BITACORA.md`](BITACORA.md) (hallazgos y trampas) →
+> [`PLAN-v0.4.md`](PLAN-v0.4.md) (qué sigue y en qué orden).
+>
+> Lo que viene a continuación es el README heredado del upstream, que sigue siendo válido
+> para el uso básico.
+
 Restore a damaged (truncated) mp4, m4v, mov, 3gp video. Provided you have a similar not broken video. And some luck.
 
 You need:

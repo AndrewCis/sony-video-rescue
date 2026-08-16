@@ -7,9 +7,16 @@
 > **Si retomas el proyecto desde cero**, lee antes `LEEME-PRIMERO.md` → `PROYECTO.md` →
 > `BITACORA.md`. Este documento asume que ya conoces el motor.
 >
-> **Estado a 2026-08-05:** la pieza A (clonador) existe, funciona y está verificada. Las
-> piezas B, C, D y E están especificadas aquí pero **no construidas**. La D es la que más
-> falta hace.
+> **Estado a 2026-08-16.** (La cabecera anterior decía 08-05 y ya no era cierta:
+> contradecía a su propio cuerpo, donde B y D salen marcadas como hechas.)
+>
+> | Pieza | Qué es | Estado |
+> |---|---|---|
+> | **A** | Clonador (`clonar.ps1`) | ✅ hecha y verificada sobre un disco real |
+> | **B** | Informe de daño | ✅ hecha, **como subproducto de la D** (`<imagen>.extract.csv`) |
+> | **C** | Plan de recuperación por valor | ⬜ **abierta** → paso 12 de `PLAN-v0.4.md`. Ya tiene caso de regresión real y *offline* en `casos/rescate-2026-08/`: los 6.491,1 MB de zonas sin `+` se reproducen hasta el decimal |
+> | **D** | Extractor con nombres (`-extract`) | ✅ hecha y verificada sobre el disco real (1015 clips, 538,4 GB entregados) |
+> | **E** | Clonador en C++ | ⬜ **abierta** → paso 15. Necesita un medio real que se porte mal para probarse de verdad |
 
 ---
 

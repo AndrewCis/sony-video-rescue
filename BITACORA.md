@@ -6,14 +6,18 @@
 > Claude), **lee esto junto con PROYECTO.md**. Aquí está el "por qué" detrás de
 > cada línea de código no obvia.
 >
-> Última actualización: 2026-08-08. Repo: `AndrewCis/sony-video-rescue` (privado), ~46
-> commits. Hitos recientes: **v0.2 Fase 2 cerrada** — tolerancia genérica (`-tolerant`),
-> restauración de huecos de la línea de tiempo, validación por decodificador
-> (`-tolerant-deep`), carving de MP4 genéricos (`-mp4-scan` / `-mp4-carve`) y perfiles
-> de cámara (`-profile-save`). Antes: MPEG-TS completo (`-ts-*`), auto-emparejamiento de
-> referencia (`-refs`) y audio verificado por oído sobre datos reales. Después: biblioteca
-> de perfiles + emparejador (`-profile-repair`), GUI con los cuatro modos y detección
-> automática, audio **AC-3** en MPEG-TS, y v0.3b (clonador + extractor `-extract`).
+> Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
+> **55 commits**. Hito más reciente: **v0.4 bloque 1** — once arreglos de corrección
+> salidos de dos revisiones multiagente adversariales, todos medidos (commit `d95bb3b`);
+> trampas 74-77. Antes: **v0.3c**, el programa se comprueba a sí mismo (autoverificación,
+> `-verify`, `-ref-auto` / `-repair-auto`); **v0.3b**, rescate del medio (clonador +
+> extractor `-extract`, verificados sobre un disco real de 1015 clips); **v0.2 Fase 2**,
+> tolerancia genérica (`-tolerant` / `-tolerant-deep`), carving de MP4 genéricos
+> (`-mp4-scan` / `-mp4-carve`), perfiles de cámara (`-profile-save` / `-profile-repair`),
+> MPEG-TS completo con audio AAC y **AC-3**, auto-emparejamiento de referencia (`-refs`),
+> GUI con los cuatro modos, y audio verificado por oído sobre datos reales.
+>
+> **Qué sigue y en qué orden: `PLAN-v0.4.md`.**
 >
 > **Para compilar: `.\build.ps1`** (no `make` a secas — ver trampas 27 y 28).
 > **Para la regresión: `testbed\run-harness.ps1 -Exe ...\untrunc-60.exe`** (el `-Exe` es
@@ -675,6 +679,23 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
 
 ### El bloque de correcciones v0.4 (2026-08-16)
 
+> **Dónde está la lista completa.** Este bloque son **once arreglos**, todos medidos: el
+> detalle de los once, con sus cifras de antes/después, está en el mensaje del commit
+> `d95bb3b` y resumido en **`PLAN-v0.4.md`**. Aquí abajo van solo las **lecciones** que
+> valen para el futuro (trampas 74-77). Cuando estas trampas dicen "el arreglo N de este
+> bloque", se refieren a esa numeración del 1 al 11.
+>
+> Dos anotaciones de honestidad sobre el propio registro:
+> - **El mensaje del commit se salta el número 4.** El arreglo existe y está en el código
+>   (`profile.cpp`, `printRepairCheck`): la comprobación ahora **dice** "no se pudo
+>   estimar cuántos había" en vez de imprimir media comprobación que se lee como
+>   completa. Se perdió al redactar, no al programar. Detectado al auditar los documentos
+>   contra el código el mismo día.
+> - **Lo que NO se comprobó** está listado en `PLAN-v0.4.md`. Lo importante: el arreglo 8
+>   (guardián de globales) se aceptó por lectura, sin medir; y **el arnés solo ejercita
+>   Sony HEVC**, así que los caminos genérico, TS, `-extract`, `-verify` y perfiles salen
+>   byte-idénticos **sin estar probados**.
+
 74. **Cambiar un stream RAII por un `FILE*` crudo es cambiar "se cierra solo" por "se
     cierra si te acuerdas en TODOS los caminos".** Al pasar `mp4ExtractRange` de `ofstream`
     a `my_open` (para arreglar las rutas con tilde) los dos `catch` quedaron saliendo sin
@@ -711,7 +732,8 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
 76. **Dejar de mentir en 13 sitios puede convertirse en mentir en 780.** Si `keyframes_`
     queda vacío, `Track::saveKeyframes` PODA el `stss` entero, y un MP4 sin esa tabla
     declara **todas** las muestras como punto de sincronismo. La regla nueva de keyframe
-    (trampa 6 de este bloque) abre esa puerta en un caso estrecho —que sobreviva
+    (arreglo 6 de este bloque: el `stss` dejó de declarar sincronismos falsos) abre esa
+    puerta en un caso estrecho —que sobreviva
     prácticamente un único bloque de vídeo que además arranque a mitad de GOP; medido: con
     3 bloques contiguos ocurre, con 7 ya salen 2 keyframes honestos—. Suelo: si no se
     confirmó ninguno pero sí salieron muestras, se declara la primera y se dice por
@@ -839,19 +861,35 @@ Nota: solo sobrevivieron ~66s de los ~8.4min de timecode de esa grabación (el r
 pisaron los videos nuevos = los 2 huecos internos eran grandes) — es lo que físicamente
 quedó, correcto.
 
-**Otros frentes del roadmap** (ver PROYECTO.md §6 para el detalle):
-- Validar H.264 con un clip XAVC S real (toda la videoteca de Juan es HEVC; falta
-  que grabe uno en MENU→Formato→XAVC S).
+**Otros frentes del roadmap** — ⚠️ **la lista viva y ordenada está en `PLAN-v0.4.md`**;
+esto es solo el estado resumido (ver también PROYECTO.md §9):
+- ⬜ **Paso 9: segmentador H.264 sin AUD** — lo siguiente. Cierra la limitación más gorda
+  del camino genérico (trampa 59) y explica 4 de los 16 clips no recuperados del rescate
+  real. Verificable sin el disco dañado.
+- ⬜ Validar H.264 con un clip XAVC S real (toda la videoteca de Juan es HEVC; falta
+  que grabe uno en MENU→Formato→XAVC S). *10 min de Juan.*
 - ✅ Publicar en GitHub — hecho (repo privado AndrewCis/sony-video-rescue).
 - ✅ Salto multi-marca — hecho en v0.2: MPEG-TS con `-ts-*` y genérico con la
   tolerancia sobre el camino clásico (no hizo falta una segunda estrategia de
   navegación: medir antes de construir demostró que el camino clásico ya servía).
-- Verificaciones VLC pendientes de Juan: los 2 clips del Nivel A sintético
+- ✅ v0.4 bloque 1 — once arreglos de corrección, todos medidos (commit `d95bb3b`).
+- ⬜ Verificaciones VLC pendientes de Juan: los 2 clips del Nivel A sintético
   (`testbed/carving/image2-frag.bin_..._clip0/1.MP4`).
+- ⬜ Re-carvear c888 desde `H:\rescate\datos.img` (su `ftyp` cae en offset no alineado:
+  el fichero no empieza ahí — trampa 70).
 
 **Limpieza pendiente**: `testbed/carving/flashE.img` (28.9GB) y `testbed/carving/
 flashE-out/` (~2.9GB) y `testbed/audio-test/` ocupan disco; borrar cuando ya no se
 necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/original).
+
+**Dónde está el material del rescate real** (2026-08-16, para no buscarlo a ciegas):
+- **`H:`** ("Disco 750") tiene `datos.img`, la clonación de 599 GB. Antes montaba como `E:`.
+- **`Z:` ya no existe**: Juan cambió el disco de 300 GB por uno nuevo de 1 TB. **Los 559
+  vídeos rescatados (284 GB) están en ese disco desconectado** — no se perdieron.
+- **El WD40NPZZ dañado reporta `Predictive Failure`: se queda apagado.** Solo se conecta
+  si un paso lo exige Y Juan lo autoriza; ningún paso del bloque 2 lo necesita.
+- `casos/rescate-2026-08/` (en git, 5 MB) es el material de regresión que sustituye al
+  disco para todo lo que no sea leer bytes nuevos.
 
 ---
 

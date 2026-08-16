@@ -23,7 +23,7 @@ en vez de ruido) que fingir magia.
 
 ---
 
-## Estado actual (2026-08-08)
+## Estado actual (2026-08-16)
 
 - **Motor** (`git log` para la cifra exacta de commits): las tres familias completas.
   - **v0.1 Sony**: de punta a punta, auditado multi-agente, validado sobre un
@@ -40,9 +40,18 @@ en vez de ruido) que fingir magia.
     reparación, `-verify` de la biblioteca, `-ref-auto`/`-repair-auto` para elegir la
     referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
     fallos reales del rescate: ver BITACORA §3 trampas 57-69.
+  - **v0.4 bloque 1 ✅** (2026-08-16, commit `d95bb3b`): **once arreglos de corrección**
+    salidos de dos revisiones multiagente adversariales, todos medidos. Cuatro mataban o
+    falseaban una corrida entera, dos corrompían el fichero de salida, y tres los encontró
+    la revisión — dos de ellos regresiones del mismo diff. El más caro: una fuga de
+    descriptores que convertía "unos clips ilegibles" en **"a partir del clip N no se
+    salva nada"** (medido: 507 ficheros, los 507 de 0 bytes). Trampas 74-77.
 - **GUI**: los cuatro modos, detección automática de formato y biblioteca de
   perfiles. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
-- **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs).
+  ⚠️ Todavía **no expone** `-extract`, `-verify` ni `-repair-auto` (paso 14 del plan).
+- **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs). ⚠️ **No se
+  actualiza solo**: llegó a servir un binario de siete versiones atrás sin que nadie lo
+  notara. Cada tanda que toque el motor termina copiando el `.exe` a `dist/`.
 
 ---
 
@@ -55,6 +64,10 @@ en vez de ruido) que fingir magia.
    hallazgos, las decisiones, y las **trampas técnicas** que se aprendieron por las
    malas (léelas antes de tocar código). Este documento reemplaza la "memoria" que
    antes vivía fuera del repo.
+4. **`PLAN-v0.4.md`** — el AHORA: qué está cerrado, qué sigue y **en qué orden**, con
+   los criterios de por qué ese orden. Si vas a ponerte a trabajar, este es el que dice
+   por dónde empezar. Incluye una sección de **lo que NO se comprobó**; léela antes de
+   fiarte de un "✅".
 
 También: `README_RSV_PATCH.md` (referencia técnica de los modos),
 `testbed/tools/README.md` (herramientas forenses de diagnóstico a nivel de bytes),
@@ -154,11 +167,12 @@ Se apaga con `-no-check`.
 
 1. Lee este archivo, luego `PROYECTO.md`, luego `BITACORA.md`. Con eso tienes TODO
    el contexto (no hay memoria externa que te falte).
-2. El trabajo abierto son las piezas **C** (plan de recuperación por valor) y **E**
-   (clonador en C++) de `DISENO-v0.3-RESCATE-MEDIO.md` §4, más los pendientes que
-   dependen de Juan (validar H.264 con un clip XAVC S real; alojar la biblioteca de
-   perfiles). El auto-emparejamiento (`-refs`) y todo v0.2 YA están hechos — no los
-   rehagas.
+2. **El trabajo abierto está en `PLAN-v0.4.md`, no lo deduzcas.** Lo siguiente es el
+   **paso 9: el segmentador H.264 sin AUD** (verificable sin el disco dañado). Después
+   vienen las piezas **C** (plan por valor) y **E** (clonador en C++) de
+   `DISENO-v0.3-RESCATE-MEDIO.md` §4, más lo que depende de Juan (validar H.264 con un
+   clip XAVC S real; alojar la biblioteca de perfiles). El auto-emparejamiento (`-refs`),
+   todo v0.2 y el bloque 1 de v0.4 YA están hechos — **no los rehagas**.
 3. Antes de tocar `src/rsv.cpp`, lee las **trampas técnicas** en BITACORA.md §3 —
    son bugs no obvios que ya se pisaron una vez.
 4. Ciclo de trabajo del proyecto (respétalo): implementar → compilar → correr el

@@ -9,8 +9,21 @@ Esta subcarpeta `gui/` es **la interfaz gráfica** del proyecto. Envuelve el mot
 ../LEEME-PRIMERO.md    ← EMPIEZA AQUÍ
 ../PROYECTO.md         ← visión, roadmap, arquitectura, build de la GUI (§8)
 ../BITACORA.md         ← hallazgos, decisiones, trampas técnicas
+../PLAN-v0.4.md        ← qué está cerrado y qué sigue, en orden
 ../DISENO-v0.2.md      ← plan del salto multi-marca
 ```
+
+## ⚠️ Deuda pendiente de esta carpeta (paso 14 del plan)
+
+El motor ya sabe hacer cosas que **esta GUI todavía no expone**: `-extract` (censo →
+biblioteca con nombres reales), `-verify` (comprobar la biblioteca por tamaño) y
+`-repair-auto` (elegir la referencia sola y autocomprobarse). Hasta el 2026-08-16 ni
+siquiera estaban en el binario que sirve `../dist/`, que llevaba **siete versiones de
+retraso**. El binario ya se actualizó; falta la interfaz.
+
+Además, del informe de auditoría: el modo Escanear con un motor "huérfano" de otro modo
+censa una sola familia con el combo desactivado, y los censos TS/MP4 solo salen como
+resumen en el log, sin visor propio como el que sí tiene el mapa Sony.
 
 ## Contenido de esta carpeta
 

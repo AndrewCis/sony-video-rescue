@@ -1,11 +1,12 @@
 # Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
-> Documento vivo. Última actualización: 2026-08-08.
+> Documento vivo. Última actualización: 2026-08-16.
 > Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto privado: github.com/AndrewCis/sony-video-rescue.
 > Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
 >
 > **Para retomar el proyecto desde cero: empieza por `LEEME-PRIMERO.md`, luego este
 > documento (el qué/por qué/roadmap) y `BITACORA.md` (el cómo/hallazgos/trampas).**
+> El trabajo abierto HOY está en **`PLAN-v0.4.md`** (bloque 1 cerrado; bloques 2 y 3 abiertos).
 
 ---
 
@@ -58,13 +59,21 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 | **v0.3 — Entrada universal** | Archivo/fragmento/imagen por la misma tubería; MPEG-TS | ✅ ~90% (las tres entradas — fichero, rango, imagen — con las tres familias: Sony `-rsv-*`, MPEG-TS `-ts-*`, genérico `-mp4-*`) |
 | **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
 | **v0.3c — El programa se comprueba solo** | Autoverificación tras reparar, `-verify`, elección automática de referencia, firma de MODO | ✅ **Completa** (cada pieza nace de un fallo real del rescate; arnés byte-idéntico + banco de censo propio) |
+| **v0.4 — Endurecido** | Bloque 1: once arreglos de corrección salidos de dos revisiones multiagente adversariales | ⚠️ ~40% (**bloque 1 ✅ completo y medido** — commit `d95bb3b`; bloques 2 y 3 abiertos, ver `PLAN-v0.4.md`) |
 | **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia— y exponer `-extract`/`-repair-auto` en la GUI) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
 caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona
-de punta a punta. El camino a v1.0 pasa por **un solo desafío grande**
-(generalizar más allá de las balizas Sony) + dos trámites (validar H.264 con un
-clip XAVC S real, publicar en GitHub).
+de punta a punta. Publicar en GitHub ya está hecho (repo privado). El camino a
+v1.0 pasa hoy por **un solo desafío grande** —el segmentador H.264 sin AUD, que
+es lo que impide generalizar de verdad más allá de las balizas Sony (paso 9 de
+`PLAN-v0.4.md`)— más un trámite de 10 minutos de Juan: validar H.264 con un clip
+XAVC S real.
+
+**Y una advertencia que conviene no maquillar:** el arnés solo ejercita Sony HEVC.
+Cuando un cambio sale "byte-idéntico", eso significa *"no rompí lo que el banco
+mira"*, **no** *"está verificado"*. Los caminos genérico, TS, `-extract`, `-verify`
+y perfiles no tienen banco propio todavía.
 
 ---
 
@@ -450,6 +459,13 @@ cmake --build C:\work\untrunc-master\gui\build-cli
 `C:\work\untrunc-master\dist\` = UntruncGui.exe + untrunc.exe (estático) + DLLs
 de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
 
+⚠️ **`dist/` no se actualiza solo, y nadie avisa cuando se queda atrás.** El
+2026-08-16 se descubrió que servía un binario de **hace siete versiones**: sin
+`-ref-auto`, `-repair-auto`, `-verify` ni `-no-check`. O sea que todo v0.3b y
+v0.3c estaba construido, verificado y commiteado… y la GUI no podía llamarlo.
+**Regla: cada tanda que toque el motor termina copiando el `.exe` a `dist/`**, y
+se comprueba con `dist\untrunc.exe -V` + un `-h` que liste los comandos nuevos.
+
 ### Banco de pruebas (`testbed/`)
 - `make-patients.ps1` — 7 pacientes dañados desde C7418 + mapa de GOPs.
 - `run-harness.ps1` — corre la reparación sobre todos y emite tabla comparativa.
@@ -484,38 +500,50 @@ de Qt (vía windeployqt). Acceso directo en escritorio: "Untrunc Rescate NUEVO".
 
 ## 9. Próximos pasos recomendados (orden sugerido)
 
-1. **Auto-emparejamiento de referencia por modo** — ✅ IMPLEMENTADO (flag `-refs`,
-   commit tras e2c90be). Cada clip se empareja con la referencia de su modo por tamaño
-   de GOP. Verificado: clip 3 (GOP ~7.1MB) elige C2490 (~6.7MB) sobre C7418 (~12.5MB).
-   **PENDIENTE: prueba de oídos de Juan** con un clip del censo que tenga audio (mode B,
-   con C2490 como ref) — clip 3 no sirve porque no tiene audio propio. Sugeridos: clip 2
-   (3.4GB/8.5min) o clip 1 (con audio + 2 huecos). Comando:
-   `untrunc -n -rsv-carve -carve-only 1 -refs <C2490> -dst <out> <C7418> <flashE.img>`.
-2. **Validar H.264** — Juan graba un clip corto en XAVC S; se monta el banco AVC
-   y se cierra la paridad (v0.2 al 80%→100% de ese punto). *10 min de Juan.*
-3. ✅ **Publicar en GitHub** — hecho: repo privado `AndrewCis/sony-video-rescue`.
-4. ✅ **Salto multi-marca** — hecho en v0.2 entero: MPEG-TS (`-ts-*`, audio AAC y
-   AC-3), genérico (`-tolerant`, `-mp4-scan/-carve`) y perfiles de cámara
-   (`-profile-repair`). El trabajo abierto real hoy: piezas C y E de
-   `DISENO-v0.3-RESCATE-MEDIO.md` §4, y la biblioteca comunitaria de perfiles.
+> **El plan detallado, con los criterios de orden y las medidas de cada paso, está en
+> `PLAN-v0.4.md`.** Aquí queda solo el resumen y lo que ya se cerró.
 
-### Deuda de la auditoría 2026-08-08 (hallazgos SIN arreglar, en orden de interés)
+**Hecho y cerrado** (no lo rehagas):
+1. ✅ **Auto-emparejamiento de referencia por modo** (`-refs`). Verificado: clip 3
+   (GOP ~7.1MB) elige C2490 (~6.7MB) sobre C7418 (~12.5MB). **Prueba de oídos de Juan
+   ✅ hecha** (2026-07-08, clip 1 del pendrive: *"funciona el audio perfecto"*).
+2. ✅ **Publicar en GitHub** — repo privado `AndrewCis/sony-video-rescue`.
+3. ✅ **Salto multi-marca** — v0.2 entero: MPEG-TS (`-ts-*`, AAC y AC-3), genérico
+   (`-tolerant`, `-mp4-scan/-carve`) y perfiles de cámara (`-profile-repair`).
+4. ✅ **v0.4 bloque 1** — once arreglos de corrección, todos medidos (commit `d95bb3b`).
+
+**Abierto, por orden:**
+5. **Paso 9 — segmentador H.264 sin AUD** *(el siguiente)*. Cierra la limitación más
+   gorda del camino genérico y explica 4 de los 16 clips no recuperados del rescate real.
+   Verificable hoy, sin el disco dañado.
+6. **Paso 10 — conectarlo a la reparación.** ⚠️ El paso más arriesgado del plan: toca el
+   camino que produce el fichero que el usuario se lleva.
+7. **Pasos 11-13** — `src/census.{h,cpp}`, `-recovery-plan` (pieza C) y la limpieza de
+   huella/emparejador.
+8. **Pasos 14-15** — GUI y clonador en C++ (pieza E). No verificables sin Juan / sin un
+   medio real que se porte mal.
+9. **Validar H.264** con un XAVC S real — *10 min de Juan*, cierra la paridad de v0.2.
+
+### Deuda de la auditoría 2026-08-08 (estado a 2026-08-16)
 
 La segunda auditoría multi-agente (14 agentes: 9 confirmados y arreglados — trampas
-50-56 de BITACORA — y 24 sin verificar, de los que se arreglaron los 7 baratos). Queda
-abierto, honesto y por prioridad:
+50-56 de BITACORA — y 24 sin verificar, de los que se arreglaron los 7 baratos):
 
-- **GUI**: el modo Escanear con un motor "huérfano" de otro modo
-  censa una sola familia con el combo desactivado; los censos TS/MP4 solo salen como
-  resumen en el log (sin visor propio como el mapa Sony).
-- **profile-save**: las dos reparaciones del banco comparten flags globales
-  (`g_use_chunk_stats`, modo XAVC) — riesgo bajo porque ambas usan la misma familia,
-  pero es contaminación real; y los `remove()` de temporales multi-GB ignoran el
-  resultado (puede quedar basura grande sin aviso).
-- **Menores**: casts sin acotar al leer números de fichas de perfil; `mute()` del
-  fingerprint silencia menos de lo que pretende; el solape del sniffer puede contar dos
-  veces un SPS en la costura (inofensivo: se vota por mayoría); `-mp4-carve` con
-  `-dst` apuntando a un fichero (no carpeta) colapsa las salidas en una sola ruta.
+- ✅ **profile-save / flags globales compartidos** — cerrado en v0.4 con
+  `GlobalStateGuard` (RAII sobre 12 globales; salvar tres a mano no bastaba, porque
+  `parseOk` enciende otras cinco según la marca y `Codec::twos_is_sowt` es un static de
+  clase). ⚠️ **Aceptado por lectura de código, NO medido**: no se consiguió reproducir el
+  síntoma exacto que lo motivaba. Sigue siendo el arreglo más débil del bloque.
+- ⬜ **GUI**: el modo Escanear con un motor "huérfano" de otro modo censa una sola
+  familia con el combo desactivado; los censos TS/MP4 solo salen como resumen en el log
+  (sin visor propio como el mapa Sony). → paso 14.
+- ⬜ **Temporales**: los `remove()` de ficheros multi-GB ignoran el resultado (puede
+  quedar basura grande sin aviso).
+- ⬜ **Menores** → paso 13: casts sin acotar al leer fichas de perfil (dejan anchura
+  **negativa**); `mute()` del fingerprint silencia menos de lo que pretende; el solape
+  del sniffer puede contar dos veces un SPS en la costura (inofensivo: se vota por
+  mayoría); `-mp4-carve` con `-dst` apuntando a un fichero (no carpeta) colapsa las
+  salidas en una sola ruta.
 
 ### Verificaciones VLC pendientes de Juan
 - Los 2 clips del Nivel A sintético: `testbed/carving/image2-frag.bin_..._clip0/1.MP4`.
