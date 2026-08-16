@@ -1,9 +1,10 @@
 # PLAN v0.4 — De "no perder" a "ganar capacidad"
 
 > Documento vivo. Última actualización: **2026-08-16**.
-> Estado: **bloque 1 cerrado y verificado** (`d95bb3b`). **Bloque 2: pasos 9, 11, 12 y 13
-> hechos**; el 10 a medias (la válvula puesta, el camino nuevo no). **La GUI ✅**, con nueve
-> modos y un banco que la ejecuta sin pantalla.
+> Estado: **bloque 1 ✅** (`d95bb3b`). **Bloque 2 ✅** — los cinco pasos, incluido el 10, que
+> era el más arriesgado: `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. **La GUI ✅**, con
+> nueve modos y un banco que la ejecuta sin pantalla. Queda el clonador en C++ (paso 15) y
+> lo que solo puede cerrar Juan mirando.
 >
 > Este plan nace del rescate real de 2026-08-05/16 (1015 clips de un disco moribundo,
 > 538.4 GB entregados) y de **dos revisiones multiagente con verificación adversarial**
@@ -89,9 +90,9 @@ Copiado del informe de revisión, sin suavizar:
 
 ### ⚠️ Y lo que no se comprobó del bloque 2 *(se adelanta aquí a propósito: si vas a leer una sola sección de este documento, que sean las dos juntas)*
 
-- **El segmentador no está conectado a la reparación** (paso 10). Que recorra 1,72 GB de
-  c0876 significa que los fotogramas están ahí y se sabe dónde — **no** que salga un MP4
-  reproducible.
+- ✅ **Ya está conectado a la reparación** (`-avc-rebuild`, paso 10): c0876 pasa de 0 % a
+  1767 MB y 148 s de 4K, verificado decodificando el fichero **entero**. Lo que sigue
+  abierto ahí es el **audio**: ese camino solo reconstruye vídeo.
 - ✅ **Ya acierta siempre en lo probado: 14 de 14 ficheros sanos** tras predecir el salto
   del reenganche en vez de buscarlo a ciegas. Antes eran 7 de 9, y fallaba justo en los que
   exigen muchos reenganches. Lo que sigue sin comprobarse es la biblioteca ENTERA: el
@@ -127,12 +128,12 @@ Copiado del informe de revisión, sin suavizar:
 
 ---
 
-## Bloque 2 — Capacidad ⚠️ CASI (verificable sin el disco dañado)
+## Bloque 2 — Capacidad ✅ COMPLETO (verificable sin el disco dañado)
 
 | paso | qué | estado |
 |---|---|---|
 | 9 | Segmentador H.264 sin AUD (módulo aislado + `-avc-walk`) | ✅ **exacto en 14 de 14** ficheros sanos tras la predicción del reenganche |
-| 10 | Conectarlo a la reparación | ⚠️ **medio**: la válvula de `avc1` puesta (tapón 2); falta el camino que construye el índice desde el recorrido |
+| 10 | Conectarlo a la reparación | ✅ **`-avc-rebuild`**: c0876 pasa de 0 % a 1767 MB, verificado decodificando entero |
 | 11 | `src/census.{h,cpp}` | ✅ hecho (movimiento puro, `-verify` da los mismos 456) |
 | 12 | `-recovery-plan` (pieza C) | ✅ **hecho y reproduce el caso real** |
 | 13 | Limpieza de huella y emparejador | ✅ hecho (3 de 4; falta el colapso de `-dst`) |
@@ -253,7 +254,38 @@ es el paso 10.
 > Y un bug latente que cae dentro de este paso: **`lengthSizeMinusOne` nunca se lee** —
 > `AvcConfig::decode` hace `start += 4` y hoy acierta por casualidad estructural.
 
-### Paso 10 — Conectar el segmentador a la reparación ⚠️ a medias
+### Paso 10 — Conectar el segmentador a la reparación ✅
+
+**`-avc-rebuild <ok.mp4> <roto>`** (`src/avcrebuild.cpp`). El índice ya no se adivina: se
+**lee** del propio fichero recorriendo sus NALs. La referencia solo aporta lo que el roto
+perdió de verdad —el `avcC` y la escala de tiempo—, que vivían en el `moov`.
+
+| clip | camino clásico | `-avc-rebuild` | duración | decodificado ENTERO |
+|---|---|---|---|---|
+| **c0876** | **2,2 MB (0 %)** | 4447 muestras · **1767 MB** | 2min 28s | **4447/4447**, 1 error |
+| c0877 | 128 MB (13 %) | 2549 muestras · **1012,88 MB** | 1min 25s | **2549/2549**, 1 error |
+| c0887 | 1728 MB (68 %) | 6242 muestras · **2480,35 MB** | 3min 28s | 6233/6242, 2 errores |
+
+c0876 es el que importa: pasa de **nada** a 148 segundos de 4K. Y no es "abre y ya": los
+tres se decodificaron **enteros** con `-check-full`, no por muestra. Los 9 fotogramas que le
+faltan a c0887 son su 3 % de daño real.
+
+**Un fallo que casi se cuela, y de los que no se ven.** La primera versión decía "abre y
+decodifica limpio" y anunciaba **19,953 s para 4447 fotogramas** — o sea 223 fps, siete
+veces más rápido. La duración se había quedado la de la *referencia* (598 muestras) porque
+ni se reiniciaba `duration_` ni se llamaba a `fixTimes()`. El fichero pasaba la
+autocomprobación igual: **decodificar limpio no dice nada sobre la línea de tiempo.**
+
+**Por qué es un comando aparte y no el camino por defecto:** el recorrido acierta muestra a
+muestra en 14 de 14 ficheros sanos probados, y eso son 14 ficheros, no una ley. Meterlo en
+el despacho automático convertiría un acierto sin demostrar en el comportamiento normal.
+
+⚠️ **Solo vídeo.** Este camino no reconstruye el audio, y lo dice al terminar. Para estos
+tres da igual —la familia A no tiene pista de audio— pero no es una propiedad del camino.
+
+*(Lo que sigue es el estado anterior, conservado por el análisis:)*
+
+### Paso 10 — el tapón 2, que se quitó antes
 
 **Hecho: el tapón 2.** `avc1` no tenía la válvula de escape que `hvc1` sí tiene
 (`g_allow_large_sample`), así que con la referencia correcta el primer fotograma salía

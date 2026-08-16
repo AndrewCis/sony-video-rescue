@@ -40,12 +40,15 @@ en vez de ruido) que fingir magia.
     reparación, `-verify` de la biblioteca, `-ref-auto`/`-repair-auto` para elegir la
     referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
     fallos reales del rescate: ver BITACORA §3 trampas 57-69.
-  - **v0.4 bloque 2 ⚠️** (2026-08-16): el **segmentador H.264 sin AUD** (`-avc-walk`), que
+  - **v0.4 bloque 2 ✅** (2026-08-16): el **segmentador H.264 sin AUD** (`-avc-walk`), que
     recorre los fotogramas sin necesitar marcadores y acierta **muestra a muestra en 7 de 9
     ficheros sanos** (los dos que falla exigen 214 reenganches; ver el límite en
     `PLAN-v0.4.md`); el **plan por valor** (`-recovery-plan`), que reproduce el caso real;
-    `src/census.{h,cpp}`; y los diagnósticos `-check` / `-check-full`. Falta conectar el
-    segmentador a la reparación (paso 10).
+    `src/census.{h,cpp}`; y los diagnósticos `-check` / `-check-full`. Y **`-avc-rebuild`**,
+    que lo conecta a la reparación: reconstruye un `.MOV` leyendo su índice del propio
+    fichero. Medido sobre los tres clips que quedaron sin recuperar del rescate real —
+    **c0876 pasa de 2,2 MB (0 %) a 1767 MB**, y los tres se verificaron decodificándolos
+    ENTEROS, no por muestra.
   - **v0.4 bloque 1 ✅** (2026-08-16, commit `d95bb3b`): **once arreglos de corrección**
     salidos de dos revisiones multiagente adversariales, todos medidos. Cuatro mataban o
     falseaban una corrida entera, dos corrompían el fichero de salida, y tres los encontró
@@ -173,6 +176,13 @@ untrunc -recovery-plan [-damage-map <mapa>] <imagen>
 # Elegir la referencia sin ayuda (v0.3c)
 untrunc -ref-auto    <dir_de_sanos> <dañado>        # lista ordenada de referencias
 untrunc -repair-auto <dir_de_sanos> <dañado>        # repara con la mejor y se autocomprueba
+
+# Reconstruir un H.264 sin índice ni marcadores AUD (v0.4, paso 10)
+untrunc -n -avc-rebuild <sano_misma_camara.MOV> <roto.MOV>
+      # Lee el índice DEL PROPIO fichero recorriendo sus NALs, en vez de adivinarlo con las
+      # estadísticas de la referencia. Para los .MOV donde el camino clásico se atraganta en
+      # el 0,01 %. Medido: c0876 pasa de 2,2 MB (0 %) a 1767 MB y 148 s de 4K.
+      # OJO: solo VÍDEO — este camino no reconstruye el audio, y lo dice al terminar.
 
 # Diagnóstico (v0.4) — miden, no tocan nada
 untrunc -check      <fichero>                       # ¿este clip está bien? (muestra corta)

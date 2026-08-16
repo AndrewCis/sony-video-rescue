@@ -12,7 +12,7 @@
 > los nueve modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
 > **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
 > adversariales, todos medidos (commit `d95bb3b`);
-> trampas 74-93 (las 78-87 son deuda de documentación saldada auditando el
+> trampas 74-95 (las 78-87 son deuda de documentación saldada auditando el
 > transcripto completo del proyecto contra el repo — lecciones ya vividas que nunca se
 > habían escrito). Antes: **v0.3c**, el programa se comprueba a sí mismo (autoverificación,
 > `-verify`, `-ref-auto` / `-repair-auto`); **v0.3b**, rescate del medio (clonador +
@@ -995,6 +995,31 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     y aun así no se sabe qué offset era), y **acertar el veredicto no basta si el motivo es
     inventado** — marcar la fila sospechosa era correcto, pero la etiqueta decía "sin
     alinear", que afirma algo sobre una alineación que nadie pudo mirar.
+
+94. **"Decodifica limpio" no dice NADA sobre la línea de tiempo.** Al reconstruir un `.MOV`
+    leyendo su índice del propio fichero, la primera versión salió con las 4447 muestras
+    correctas, el vídeo íntegro, cero errores de decodificación y la autocomprobación
+    diciendo *"el resultado abre y decodifica limpio"*. Y anunciaba **19,953 s para 4447
+    fotogramas**: 223 fps, siete veces más rápido de lo que debe. La duración se había
+    quedado la de la **referencia** (598 muestras) porque ni se reiniciaba `duration_` ni se
+    llamaba a `fixTimes()`, que es quien convierte `times_` en el `stts` y pone al día las
+    cabeceras.
+
+    Lo que lo hace peligroso es que **todas las comprobaciones automáticas lo aprobaban**: el
+    decodificador solo mira si los bytes de cada muestra son vídeo válido, y lo eran. La
+    aritmética fue lo único que lo cazó — 4447 × 1001/30000 = 148,38 s, no 19,95. Cuando se
+    reconstruye un contenedor hay que comprobar **las dos cosas por separado**: que los
+    fotogramas estén, y que el tiempo cuadre. Un fichero puede tener todos los fotogramas
+    del mundo y ser inservible porque va acelerado.
+
+95. **Un `.ps1` de PowerShell puede destruir un fichero fuente sin decir nada.** Empalmando
+    `nalfind.cpp` con un script que leía, transformaba y reescribía el fichero, el sandbox
+    abortó a mitad por una cadena que le pareció una ruta protegida — y el fichero quedó en
+    **2 líneas**. La siguiente ejecución leyó esas 2 líneas como si fueran el original y
+    escribió encima. Se recuperó con `git checkout` porque estaba commiteado veinte minutos
+    antes; sin eso se habrían perdido 646 líneas. **Para reestructurar código, ediciones
+    normales, no scripts que reescriben el fichero entero** — y si hay que hacerlo, commitear
+    justo antes.
 
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
