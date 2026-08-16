@@ -12,11 +12,22 @@ COMPILAR Y DESPLEGAR (lo hace todo un script):
 USAR:
 
   1. Abre dist\UntruncGui.exe.
-  2. Elige el Modo:
+  2. Elige el Modo (nueve; los cinco ultimos entraron en v0.4):
        - Reparar un video danado
        - Escanear imagen o disco (censo, sin referencia)
        - Rescatar imagen completa (todos los clips)
        - Crear un perfil de camara (desde un video sano)
+       - Sacar los videos con su nombre y su fecha      -> -extract
+       - Comprobar que salio todo                       -> -verify
+       - Buscar la mejor referencia y reparar           -> -repair-auto
+       - Plan: que merece la pena releer del disco      -> -recovery-plan
+       - ¿Este video esta bien?                         -> -check / -check-full
+
+     Los tres primeros de esos cinco trabajan sobre una imagen YA ESCANEADA: necesitan
+     el censo GENERICO (<imagen>.mp4map.json), que se hace una vez con el modo Escanear.
+     Si falta, la GUI lo dice y te lleva a escanear, en vez de dejar que el motor falle
+     con un mensaje que no ayuda. Ojo: el censo de la familia Sony (.clipmap.json) NO
+     sirve para esto, aunque de la sensacion de que ya escaneaste.
   3. En "Reparar": elige de donde sale la referencia — un clip sano de la misma
      camara, o una carpeta con perfiles (la biblioteca elige sola y explica por que).
   4. Elige el video danado (.mp4, .mov, .rsv, .ts, .m2ts...). Al elegirlo, la GUI
@@ -32,3 +43,27 @@ NOTAS:
     deja bien colocado; si mueves la GUI, mueve el motor con ella.
   - El "Mapa del dano" pinta el report.json de cada reparacion; el log resume la
     tolerancia (muestras descartadas, huecos restaurados, GOPs validados).
+  - En "Sacar los videos", la casilla de ENSAYO viene MARCADA de fabrica. Ese modo
+    puede escribir cientos de GB en discos ajenos, y escribir 500 GB sin querer no se
+    deshace. Ojo con una cosa: el ensayo no es "no toca nada" — si escribe el CSV con
+    el plan al lado de la imagen.
+  - En "¿Este video esta bien?", la comprobacion rapida mira una muestra del PRINCIPIO.
+    Para un video con danos EN MEDIO eso dice "limpio" y se queda tan ancho: medido
+    sobre cinco clips reales, cuatro pasaban la rapida y uno tenia 9.084 fotogramas
+    rotos de 10.014. Marca "comprobar entero" cuando la respuesta importe.
+
+PARA QUIEN TOQUE ESTE CODIGO:
+
+  Hay un banco de pruebas que corre SIN PANTALLA (gui\tests\preview_dump.cpp, objetivo
+  PreviewDump). Compila los MISMOS fuentes que la aplicacion y solo cambia el main();
+  con "-platform offscreen" crea las ventanas de verdad sin pintarlas, y vuelca el
+  comando que genera CADA combinacion de modo y opciones, mas si cada control esta
+  visible y habilitado.
+
+      cmake --build gui\build
+      gui\build\PreviewDump.exe -platform offscreen > despues.txt
+      fc gui\tests\comandos-esperados.txt despues.txt
+
+  Es lo que hace verificable esta parte del proyecto: el contrato entre la interfaz y
+  el motor es el COMANDO GENERADO, y eso es texto que se compara. Lo que NO comprueba
+  es como se VE — eso sigue necesitando ojos.

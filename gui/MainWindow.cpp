@@ -448,13 +448,35 @@ void MainWindow::handleDetectFinished(int, QProcess::ExitStatus exitStatus)
 
 void MainWindow::browseReference()
 {
-    // Con biblioteca de perfiles lo que se elige es una CARPETA, no un fichero.
-    if (currentMode() == ModeRepair && currentRefSource() == RefLibrary) {
+    // Este campo es "el segundo camino" y NO significa lo mismo en todos los modos. Si el
+    // dialogo no cambia con el modo, hay campos que sencillamente no se pueden rellenar:
+    // un selector de ficheros no deja elegir una carpeta, y quien busca una carpeta con
+    // 559 videos sanos se queda mirando la pantalla.
+    const Mode mode = currentMode();
+
+    const bool wantsFolder = (mode == ModeRefAuto)
+        || (mode == ModeRepair && currentRefSource() == RefLibrary);
+    if (wantsFolder) {
+        const QString title = (mode == ModeRefAuto)
+            ? "Carpeta con vídeos SANOS donde buscar la referencia"
+            : "Seleccionar la carpeta con los perfiles de cámara";
         const QString dir = QFileDialog::getExistingDirectory(
-            this, "Seleccionar la carpeta con los perfiles de cámara",
-            ui->editReferencePath->text());
+            this, title, ui->editReferencePath->text());
         if (!dir.isEmpty())
             ui->editReferencePath->setText(dir);
+        return;
+    }
+
+    // En los modos que trabajan sobre una imagen, este campo es el MAPA DEL CLONADO: un
+    // .txt, no un vídeo. Con el filtro de vídeos no aparecería en la lista.
+    if (mode == ModeExtract || mode == ModeVerify || mode == ModePlan) {
+        const QString sugerido = ui->editDamagedPath->text().trimmed().isEmpty()
+            ? QString() : ui->editDamagedPath->text().trimmed() + ".mapa.txt";
+        const QString path = QFileDialog::getOpenFileName(
+            this, "Seleccionar el mapa del clonado (opcional)", sugerido,
+            "Mapa del clonado (*.txt *.mapa.txt);;Todos los archivos (*.*)");
+        if (!path.isEmpty())
+            ui->editReferencePath->setText(path);
         return;
     }
 
@@ -480,6 +502,14 @@ void MainWindow::browseDamaged()
     case ModeProfile:
         title = "Seleccionar un vídeo SANO de esa cámara";
         filter = "Vídeos (*.mp4 *.MP4 *.mov *.MOV);;Todos los archivos (*.*)";
+        break;
+    case ModeRefAuto:
+        title = "Seleccionar el vídeo dañado";
+        filter = "Vídeos (*.mp4 *.MP4 *.mov *.MOV *.rsv *.RSV);;Todos los archivos (*.*)";
+        break;
+    case ModeCheck:
+        title = "Seleccionar el vídeo que quieres comprobar";
+        filter = "Vídeos (*.mp4 *.MP4 *.mov *.MOV *.ts *.TS *.m2ts *.M2TS);;Todos los archivos (*.*)";
         break;
     default:
         title = "Seleccionar imagen o blob";
@@ -736,8 +766,9 @@ void MainWindow::startRepair()
     const QString outputDir = ui->editOutputPath->text().trimmed();
     const Mode mode = currentMode();
 
-    const bool needsRef = (mode == ModeRepair || mode == ModeCarve);
-    const bool needsOut = (mode == ModeRepair || mode == ModeCarve);
+    const bool needsRef = (mode == ModeRepair || mode == ModeCarve || mode == ModeRefAuto);
+    const bool needsOut = (mode == ModeRepair || mode == ModeCarve || mode == ModeRefAuto
+                           || mode == ModeExtract || mode == ModeVerify);
 
     if (damaged.isEmpty()) {
         QMessageBox::warning(this, "Datos incompletos", "Debes seleccionar el archivo o imagen de entrada.");
@@ -776,6 +807,42 @@ void MainWindow::startRepair()
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
         if (answer != QMessageBox::Yes)
             return;
+    }
+
+    // Los modos que trabajan sobre una imagen ya censada necesitan el censo GENERICO
+    // (<imagen>.mp4map.json) y no el de Sony. Si falta, el motor aborta con un mensaje
+    // correcto pero que no ayuda; aqui se puede ofrecer la salida, que es escanear.
+    //
+    // La distincion importa y cuesta verla: '-extract' y '-verify' consumen el censo de
+    // '-mp4-scan'. Llegar aqui con un '.clipmap.json' de Sony al lado da la sensacion de
+    // que ya se escaneo, y no sirve.
+    if (mode == ModeExtract || mode == ModeVerify || mode == ModePlan) {
+        const QString censo = damaged + ".mp4map.json";
+        if (!QFileInfo::exists(censo)) {
+            const auto answer = QMessageBox::question(this, "Falta el censo",
+                "Este modo trabaja sobre el censo de la imagen, y no lo encuentro:\n\n" + censo +
+                "\n\nEl censo se hace una vez y se reutiliza. ¿Quieres escanear la imagen ahora?"
+                "\n\n(Ojo: hace falta el censo de MP4/MOV genérico. Si solo escaneaste la "
+                "familia Sony, ese no vale para esto.)",
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+            if (answer != QMessageBox::Yes) return;
+            ui->comboMode->setCurrentIndex(ModeScan);
+            ui->comboEngine->setCurrentIndex(EngineGeneric);
+            appendLog("Falta el censo: se cambia a «Escanear» con MP4/MOV genérico. "
+                      "Cuando termine, vuelve a este modo.");
+            return;
+        }
+    }
+    // El mapa del clonado es opcional en todos los sitios donde aparece, pero si lo
+    // escribes mal no se avisa por ningun lado: el motor sigue y mide el dano sobre el
+    // rango entero, que es peor y no lo dice.
+    if ((mode == ModeExtract || mode == ModePlan) && !reference.isEmpty()
+        && !QFileInfo::exists(reference)) {
+        QMessageBox::warning(this, "No encuentro el mapa del clonado",
+            "Pusiste un mapa del clonado que no existe:\n\n" + reference +
+            "\n\nDéjalo vacío si no lo tienes. Con mapa se mide el daño real de cada clip; "
+            "sin él, se mide sobre el rango entero y sale peor de lo que es.");
+        return;
     }
 
     const QString program = buildProgram();
