@@ -46,20 +46,28 @@ struct Box {
 // acota la lectura.
 template <bool check_type = true, class F>
 void forEachChild(const uchar* p, size_t len, F fn) {
+	if (len < 8) return;
 	size_t off = 0;
 	int guard = 0;
-	while (off + 8 <= len && ++guard < 4096) {
+	while (off <= len - 8 && ++guard < 4096) {
 		uint64_t size = be32(p + off);
 		int hdr = 8;
 		if (check_type && !printable4(p + off + 4)) break;
 		if (size == 1) {
-			if (off + 16 > len) break;
+			if (len - off < 16) break;
 			size = be64(p + off + 8);
 			hdr = 16;
 		} else if (size == 0) {
 			size = len - off;             // "hasta el final del contenedor"
 		}
-		if (size < (uint64_t)hdr || off + size > len) break;
+		// RESTA, nunca suma. Con 'off + size > len' un largesize de 64 bits cercano a
+		// 2^64 hace que la suma DE LA VUELTA, la comprobacion pase, y b.len salga enorme:
+		// el siguiente que lea el box se sale del buffer y mata el proceso. Y lo mata en
+		// '-dry-run', el modo que presume de no tocar nada: un solo clip con el moov
+		// pisado tumbaba la extraccion de los otros 1014. Un fichero corrupto es hostil
+		// por definicion y sus campos de tamano son lo primero que hay que desconfiar.
+		// Asi es como ya estaba escrito en mp4carve.cpp:129.
+		if (size < (uint64_t)hdr || size > (uint64_t)(len - off)) break;
 		Box b;
 		b.type.assign((const char*)p + off + 4, 4);
 		b.body = p + off + hdr;

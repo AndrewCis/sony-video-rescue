@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <map>
+#include <sstream>
 
 #include "file.h"
 #include "mp4carve.h"
@@ -61,12 +61,35 @@ struct CensusClip {
 	off_t gap_bytes = 0;
 };
 
+// Parte un texto en lineas SIN usar streams. Aguanta \n y \r\n, y devuelve tambien la
+// ultima linea aunque no acabe en salto — un mapa de clonado interrumpido a mitad de
+// escritura termina asi, y perder esa linea seria perder el ultimo tramo del disco.
+vector<string> splitLines(const string& s) {
+	vector<string> out;
+	size_t a = 0;
+	while (a <= s.size()) {
+		size_t b = s.find('\n', a);
+		if (b == string::npos) {
+			if (a < s.size()) out.push_back(s.substr(a));
+			break;
+		}
+		size_t end = b;
+		if (end > a && s[end - 1] == '\r') end--;
+		out.push_back(s.substr(a, end - a));
+		a = b + 1;
+	}
+	return out;
+}
+
 vector<CensusClip> readCensus(const string& path, off_t* image_bytes) {
 	vector<CensusClip> out;
-	ifstream in(path.c_str());
-	if (!in) return out;
-	string line;
-	while (getline(in, line)) {
+	// readWholeFile y no ifstream: en Windows los streams de MinGW abren con el fopen
+	// ESTRECHO y una ruta con tilde o eñe falla en silencio. Es la trampa 51, ya arreglada
+	// en el resto del proyecto y reintroducida aqui. Medido: con el MISMO censo byte a
+	// byte, 'imagen.img' leia 1 clip y 'imagén.img' respondia "no se pudo leer el censo".
+	string doc;
+	if (!readWholeFile(path, doc)) return out;
+	for (const string& line : splitLines(doc)) {
 		long long v = 0;
 		if (image_bytes && jsonNum(line, "image_bytes", &v)) *image_bytes = (off_t)v;
 		if (line.find("\"index\":") == string::npos || line.find("\"off\":") == string::npos) continue;
@@ -98,12 +121,11 @@ struct BadRange { off_t beg, end; };
 
 vector<BadRange> readDamageMap(const string& path, off_t* origin_io) {
 	vector<BadRange> bad;
-	ifstream in(path.c_str());
-	if (!in) return bad;
+	string doc;
+	if (!readWholeFile(path, doc)) return bad;   // trampa 51: nunca por stream estrecho
 	off_t min_off = -1;
 	vector<pair<off_t, off_t>> raw;
-	string line;
-	while (getline(in, line)) {
+	for (const string& line : splitLines(doc)) {
 		long long a = 0, b = 0;
 		char st = 0;
 		if (sscanf(line.c_str(), "%lld %lld %c", &a, &b, &st) != 3) continue;
@@ -200,7 +222,7 @@ string buildName(const CensusClip& c, const MediaMeta& m, const Verdict& v) {
 
 off_t freeBytes(const string& dir) {
 	std::error_code ec;
-	auto s = fs::space(fs::path(dir), ec);
+	auto s = fs::space(fs::u8path(dir), ec);
 	if (ec) return 0;
 	return (off_t)s.available;
 }
@@ -222,10 +244,16 @@ string libraryTag(const fs::path& p) {
 	const string name = p.filename().string();
 	size_t q = name.find("_c");
 	while (q != string::npos) {
-		if (q + 6 <= name.size() && isdigit((unsigned char)name[q + 2]) &&
-		    isdigit((unsigned char)name[q + 3]) && isdigit((unsigned char)name[q + 4]) &&
-		    isdigit((unsigned char)name[q + 5]))
-			return name.substr(q + 1, 5);
+		// Se leen TODOS los digitos, no cinco caracteres fijos. idxTag escribe "c%04d",
+		// que son CUATRO MINIMO, no cuatro exactos: a partir del clip 10000 escribe
+		// "c10000" y un substr(.,5) devolvia "c1000", que no casa nunca. El sintoma seria
+		// '-verify' diciendo FALTA sobre ficheros que estan, y —peor— la reanudacion de
+		// '-extract' sin reconocerlos y volviendo a extraer 2 GB que ya estaban bien.
+		// Para 0..9999 el resultado es identico al de antes, asi que no cambia ningun
+		// nombre existente.
+		size_t d = q + 2;
+		while (d < name.size() && isdigit((unsigned char)name[d])) d++;
+		if (d - (q + 2) >= 4) return name.substr(q + 1, d - (q + 1));
 		q = name.find("_c", q + 1);
 	}
 	return "";
@@ -282,7 +310,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	}
 	for (const string& d : dests) {
 		std::error_code ec;
-		fs::create_directories(fs::path(d), ec);
+		fs::create_directories(fs::u8path(d), ec);
 		if (!isdir(d)) { logg(E, "el destino no existe y no se pudo crear: ", d, "\n"); return 1; }
 	}
 
@@ -324,8 +352,8 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		for (const string& d : dests) { scan.push_back(d + "/para-reparar"); scan.push_back(d + "/sospechosos"); }
 		for (const string& d : scan) {
 			std::error_code ec;
-			if (!fs::exists(fs::path(d), ec)) continue;
-			for (const auto& e : fs::directory_iterator(fs::path(d), ec)) {
+			if (!fs::exists(fs::u8path(d), ec)) continue;
+			for (const auto& e : fs::directory_iterator(fs::u8path(d), ec)) {
 				if (ec) break;
 				if (!e.is_regular_file()) continue;
 				string tag = libraryTag(e.path());
@@ -344,7 +372,10 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	FileRead img(image);
 	if (image_bytes == 0) image_bytes = img.length();
 
-	ofstream csv((image + ".extract.csv").c_str(), ios::binary);
+	// Se compone en memoria y se escribe al final con writeWholeFile (trampa 51: un
+	// ofstream sobre una ruta con tilde falla en silencio y el informe no aparece).
+	// Son ~200 KB para 1015 clips: no hay razon para complicarlo.
+	ostringstream csv;
 	if (csv) {
 		// Decimales con PUNTO a proposito: en cultura espanola una coma decimal hace que
 		// al releer el CSV "3,910.2" se convierta en 39102 (nos paso con estado-videos.csv).
@@ -427,7 +458,7 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 			// tiempo: en el caso real, 5 de los 16 "rotos" no eran ficheros sino la
 			// palabra 'mdat' salida por azar, y se intentaron reparar durante horas.
 			dir += (c.note.find("SOSPECHOSO") != string::npos) ? "/sospechosos" : "/para-reparar";
-			if (!opts.dry_run) { std::error_code ec; fs::create_directories(fs::path(dir), ec); }
+			if (!opts.dry_run) { std::error_code ec; fs::create_directories(fs::u8path(dir), ec); }
 		}
 		string out_path = dir + "/" + name;
 
@@ -484,7 +515,10 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		if (failed)   logg(W, "  fallaron      : ", failed, "\n");
 		if (no_space) logg(W, "  sin espacio   : ", no_space, "  <- anade un destino y relanza\n");
 	}
-	logg(I, "  informe       : ", image, ".extract.csv\n");
+	if (writeWholeFile(image + ".extract.csv", csv.str()))
+		logg(I, "  informe       : ", image, ".extract.csv\n");
+	else
+		logg(W, "  no se pudo escribir el informe ", image, ".extract.csv\n");
 	return no_space > 0 ? 1 : 0;
 }
 
@@ -505,8 +539,8 @@ int verifyLibrary(const string& image, const vector<string>& dirs) {
 	for (const string& d : dirs) { scan.push_back(d + "/para-reparar"); scan.push_back(d + "/sospechosos"); }
 	for (const string& d : scan) {
 		std::error_code ec;
-		if (!fs::exists(fs::path(d), ec)) continue;
-		for (const auto& e : fs::directory_iterator(fs::path(d), ec)) {
+		if (!fs::exists(fs::u8path(d), ec)) continue;
+		for (const auto& e : fs::directory_iterator(fs::u8path(d), ec)) {
 			if (ec) break;
 			if (!e.is_regular_file()) continue;
 			string tag = libraryTag(e.path());

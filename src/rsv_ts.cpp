@@ -1183,7 +1183,7 @@ void Mp4::repairTs(const string& filename, off_t range_start, off_t range_end, c
 	saveVideo(out_name);
 	// El programa se comprueba a si mismo. El fichero roto solo vale como referencia de
 	// "cuantos habia" si se demuxeo entero; en carving es un trozo de una imagen.
-	if (g_check_result) {
+	if (g_check_result && !g_dont_write) {
 		const bool whole_file = (range_start == 0 && range_end <= 0);
 		printRepairCheck(verifyRepairOutput(out_name, whole_file ? filename : string()));
 	}

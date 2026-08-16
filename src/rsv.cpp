@@ -1838,6 +1838,10 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 	// Process file GOP by GOP
 	off_t pos = range_start;
 	int gop_count = 0;
+	// Desfase de la fase de bloques, corregido con la evidencia cuando la prediccion por
+	// contador se demuestra invertida (ver el reenganche mas abajo). Con
+	// poc_chunk_ratio == 1 no se usa nunca.
+	int gop_phase_off = 0;
 	int total_video_frames = 0;
 	int total_audio_chunks = 0;
 	int total_rtmd_packets = 0;
@@ -2013,7 +2017,7 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 			expected_frames_this_gop = rtmd_count * video_samples_per_rtmd;
 		}
 		// Con poc_chunk_ratio == 1 (el caso normal) esto es siempre true y nada cambia.
-		const bool gop_starts_at_keyframe = (poc_chunk_ratio <= 1) || (gop_count % poc_chunk_ratio == 0);
+		const bool gop_starts_at_keyframe = (poc_chunk_ratio <= 1) || ((gop_count + gop_phase_off) % poc_chunk_ratio == 0);
 		int audio_samples_this_gop = audio_samples_per_chunk;
 		if (audio_samples_per_video_sample > 0) {
 			audio_samples_this_gop = expected_frames_this_gop * audio_samples_per_video_sample;
@@ -2483,7 +2487,39 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 				logg(W, "GOP ", gop_count, ": unexpected keyframe at sample ", f, " (foreign splice suspected), truncating GOP here\n");
 				break;
 			}
-			bool is_keyframe = (f == 0) || (keyframe_guess == KeyframeGuess::Yes);
+			// El 'stss' del fichero de salida sale de aqui, asi que una mentira aqui se la
+			// lleva el usuario: buscar en VLC un punto de sincronismo que no lo es
+			// decodifica basura.
+			//
+			// El fallo era asumir que el primer fotograma de CADA bloque es keyframe. Solo
+			// es cierto si el bloque empieza en GOP, y cuando el GOP real dura mas que un
+			// bloque rtmd (poc_chunk_ratio > 1) eso pasa una vez de cada dos. Medido sobre
+			// tres reparaciones reales: c0023 declaraba 58 sincronismos de los que 28 eran
+			// slices P; c0024, 50 falsos de 100; c0844, 13 de 26. Justo la mitad.
+			//
+			// Regla nueva, por orden de fiabilidad: primero la CERTEZA (el analizador dice
+			// que si), y solo cuando NO se sabe se recurre a la suposicion — y entonces se
+			// exige ademas que la fase diga que aqui empieza GOP. Nunca es peor que antes:
+			// donde el analizador acierta manda el, y donde calla se comporta como siempre.
+			//
+			// NO simplificar a 'keyframe_guess == Yes' a secas: si el analizador devuelve
+			// Unknown en todo el fichero, keyframes_ queda vacio, track.cpp poda el 'stss'
+			// entero, y un MP4 sin stss declara TODAS las muestras como sincronismo — que
+			// es peor que declarar la mitad.
+			bool is_keyframe = (keyframe_guess == KeyframeGuess::Yes)
+			                || (f == 0 && keyframe_guess == KeyframeGuess::Unknown && gop_starts_at_keyframe);
+
+			// La fase se AUTOCORRIGE con la evidencia. 'gop_count' se incrementa en cinco
+			// sitios distintos, asi que basta un bloque contado de mas o de menos para que
+			// la prediccion quede invertida... y se quede invertida el resto del fichero.
+			// Si el analizador afirma que ESTE bloque empieza en keyframe y la prediccion
+			// decia lo contrario, manda la evidencia y se reengancha.
+			if (poc_chunk_ratio > 1 && f == 0 && keyframe_guess == KeyframeGuess::Yes &&
+			    !gop_starts_at_keyframe) {
+				gop_phase_off = (poc_chunk_ratio - (gop_count % poc_chunk_ratio)) % poc_chunk_ratio;
+				logg(W, "GOP ", gop_count, ": la fase de bloques estaba invertida; reenganchada "
+					"con el keyframe encontrado aqui\n");
+			}
 
 			Track& video_track = tracks_[video_track_idx];
 			video_track.num_samples_++;
@@ -2683,6 +2719,26 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		}
 	}
 
+	// Suelo del 'stss': si no se pudo confirmar NI UN fotograma clave pero si salieron
+	// muestras, se declara la primera. No es un capricho — si keyframes_ queda vacio,
+	// Track::saveKeyframes poda la tabla entera (track.cpp:459-462) y un MP4 SIN 'stss'
+	// declara TODAS las muestras como punto de sincronismo. O sea que el resultado de
+	// dejar de mentir en 13 sitios seria mentir en los 780.
+	//
+	// La ventana es estrecha —hace falta que sobreviva practicamente un unico bloque de
+	// video que ademas arranque a mitad de GOP; medido: con 3 bloques contiguos ocurre,
+	// con 7 ya salen 2 keyframes honestos— pero el desenlace es tan malo que compensa el
+	// suelo. Declarar UN sincronismo dudoso esta acotado; declararlos todos, no.
+	if (video_track_idx >= 0 && video_track_idx < (int)tracks_.size()) {
+		Track& vt = tracks_[video_track_idx];
+		if (vt.keyframes_.empty() && !vt.sizes_.empty()) {
+			vt.keyframes_.push_back(0);
+			logg(W, "no se confirmo ningun fotograma clave: se declara el primero como punto de "
+			        "sincronismo, para no dejar el fichero SIN tabla (que equivale a declararlos "
+			        "todos)\n");
+		}
+	}
+
 	// Fix track timing
 	for (auto& track : tracks_) track.fixTimes();
 
@@ -2767,7 +2823,7 @@ void Mp4::repairRsvBen(const string& filename, off_t range_start, off_t range_en
 		// El programa se comprueba a si mismo. Solo se le pasa el fichero roto para
 		// estimar "cuantos habia" cuando se reparo ENTERO: en modo carving el rango es un
 		// trozo de una imagen y el tamano total no dice nada de este clip.
-		if (g_check_result) {
+		if (g_check_result && !g_dont_write) {
 			const bool whole_file = (range_start == 0 && range_end <= 0);
 			printRepairCheck(verifyRepairOutput(filename_fixed, whole_file ? filename : string()));
 		}

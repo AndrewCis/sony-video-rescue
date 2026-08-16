@@ -344,12 +344,41 @@ bool mp4ExtractRange(const string& image, off_t beg, off_t end, const string& ou
 	// lectura (sector ilegible de una imagen de disco moribundo — el caso de uso
 	// central), y sin este catch la excepcion se saltaba al driver y abortaba la
 	// extraccion de TODOS los clips restantes, no solo la de este.
+	// El FILE* va en un guardia RAII y NO suelto, y esto costo una regresion medida: al
+	// cambiar 'ofstream' (que se cierra solo al desenrollar la pila) por un FILE* crudo
+	// abierto dentro del try, los dos catch de abajo salian SIN cerrarlo. Cada clip
+	// ilegible fugaba un descriptor, y al llegar a ~507 el my_open empieza a devolver NULL
+	// y el rescate deja de escribir NADA — ni siquiera los clips que estan en zona
+	// perfectamente legible. Es decir: "unos cuantos clips no se pudieron leer" se
+	// convierte en "a partir del clip N no se salva nada", justo en el flujo de 1015
+	// clips de un disco moribundo. Se declara ANTES del buffer de 16 MB para cubrir
+	// tambien un bad_alloc de la reserva.
+	// Ademas BORRA el fichero a medias si la extraccion no llega a buen puerto. Si no, al
+	// fallar queda un fichero de 0 bytes con la etiqueta 'cNNNN' correcta, y esa etiqueta
+	// es la que usan la reanudacion de '-extract' y '-verify' (trampas 49 y 73): un resto
+	// vacio tapando al video de verdad.
+	struct FileGuard {
+		FILE* f = nullptr;
+		std::string path;
+		bool committed = false;
+		~FileGuard() {
+			if (f) fclose(f);
+			if (!committed && !path.empty()) remove(path.c_str());
+		}
+		int close() { int r = f ? fclose(f) : 0; f = nullptr; return r; }
+	} out;
+	out.path = out_path;
+
 	try {
 		if (end <= beg) return false;
 		FileRead in(image);
 		if (beg < 0 || end > in.length()) return false;
-		ofstream out(out_path.c_str(), ios::binary);
-		if (!out) return false;
+		// my_open y no ofstream: en Windows los streams de MinGW abren con el fopen
+		// ESTRECHO, asi que extraer a una carpeta con tilde o eñe fallaba EN SILENCIO —
+		// y esta funcion es la que escribe los videos, o sea que el rescate entero se
+		// perdia sin un error claro. Trampa 51.
+		out.f = my_open(out_path.c_str(), "wb");
+		if (!out.f) return false;
 
 		const size_t CHUNK = 16 * 1024 * 1024;
 		vector<char> buf(CHUNK);
@@ -358,10 +387,13 @@ bool mp4ExtractRange(const string& image, off_t beg, off_t end, const string& ou
 			size_t n = to_size_t(min<off_t>((off_t)CHUNK, end - pos));
 			in.seek(pos);
 			in.readChar(buf.data(), n);
-			out.write(buf.data(), (streamsize)n);
-			if (!out) return false;
+			if (fwrite(buf.data(), 1, n, out.f) != n) return false;
 			pos += to_int64(n);
 		}
+		// El cierre se comprueba: con un disco lleno el fallo puede aparecer AQUI, al
+		// vaciar el ultimo bloque, y no en ninguna escritura anterior.
+		if (out.close() != 0) return false;
+		out.committed = true;
 		return true;
 	} catch (const std::exception& e) {
 		logg(W, "extraccion fallida (", e.what(), "): ", out_path, "\n");

@@ -1,0 +1,2 @@
+indice,offset,bytes,MB,fecha,origen_fecha,camara,resolucion,vcodec,acodec,segundos,muestras_video,marca_ftyp,MB_ilegible,pct_ilegible,MB_ilegible_bruto,MB_datos,veredicto,fichero
+0,0,2097256,2,"","","",0x0,"","",0,0,"mp42",0,"0.0pct",0,0,"limpio","sin-fecha_c0000.MP4"

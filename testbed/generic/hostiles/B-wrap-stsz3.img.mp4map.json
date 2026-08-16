@@ -1,0 +1,9 @@
+{
+  "image": "C:/Users/usuario/AppData/Local/Temp/claude/G--Claude/29a9858d-0830-433e-9b3f-99a69a99445c/scratchpad/verif/B-wrap-stsz3.img",
+  "image_bytes": 2097256,
+  "ftyp_hits": 1,
+  "beacons": 3,
+  "clips": [
+    {"index": 0, "off": 0, "end": 2097256, "bytes": 2097256, "brand": "mp42", "has_moov": true, "has_mdat": true, "mdat_bytes": 2097152, "truncated": false, "boxes": 3, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": "completo: deberia abrirse tal cual"}
+  ]
+}

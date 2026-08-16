@@ -673,7 +673,51 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     etiqueta quedarse con **el mayor** — el pequeño siempre es un acompañante o un resto a
     medias, nunca el vídeo bueno.
 
-74. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
+### El bloque de correcciones v0.4 (2026-08-16)
+
+74. **Cambiar un stream RAII por un `FILE*` crudo es cambiar "se cierra solo" por "se
+    cierra si te acuerdas en TODOS los caminos".** Al pasar `mp4ExtractRange` de `ofstream`
+    a `my_open` (para arreglar las rutas con tilde) los dos `catch` quedaron saliendo sin
+    `fclose`. Cada clip ilegible fugaba un descriptor. Medido de punta a punta con una
+    imagen y un bloqueo de rango de Windows: a los ~507 descriptores el `my_open` empieza a
+    devolver `NULL` y **el rescate deja de escribir NADA — ni siquiera los clips que están
+    en zona perfectamente legible.** Es decir, "unos cuantos clips no se pudieron leer" se
+    convierte en "a partir del clip N no se salva nada", justo en una pasada de 1015 clips
+    sobre un disco que se muere.
+
+    | | antes | después |
+    |---|---|---|
+    | fallos reportados | 507 (y se paraba) | 600 |
+    | ficheros con contenido | **0** | **10** |
+
+    Arreglo: guardia RAII declarado **antes** del buffer de 16 MB (así cubre también un
+    `bad_alloc` de la reserva) que además **borra el fichero a medias**: si no, queda un
+    resto de 0 bytes con la etiqueta `cNNNN` correcta tapando al vídeo (trampas 49 y 73).
+
+75. **`abort()` no es una excepción, así que ningún `catch` lo salva.** `parseTracksOk`
+    hacía `mdats.front()` sin comprobar el vector vacío, y quien decide ese contenido es el
+    FICHERO. Basta un sector de 512 bytes a ceros encima de la cabecera del `mdat` —la
+    avería típica de un disco moribundo— para dejarlo vacío **con el `moov` intacto**:
+    medido sobre una copia de un fichero real de la biblioteca, `exit 3`. Un solo fichero
+    así entre los candidatos de `-ref-auto` mataba la corrida entera, que es exactamente el
+    agujero que se cerró el mismo día por otro lado. Con un `throw`, los dos `catch` que ya
+    existían descartan el candidato y siguen.
+
+    Matiz que acota la población expuesta: los Sony XAVC llevan el `mdat` DELANTE, así que
+    el sector a ceros les rompe el recorrido antes de llegar al `moov` y degradan limpio.
+    Hace falta un fichero **moov-first con un separador en medio** — y eso son 4 de los 6
+    primeros `.MP4` de la biblioteca real, más todo lo que repara el propio programa.
+
+76. **Dejar de mentir en 13 sitios puede convertirse en mentir en 780.** Si `keyframes_`
+    queda vacío, `Track::saveKeyframes` PODA el `stss` entero, y un MP4 sin esa tabla
+    declara **todas** las muestras como punto de sincronismo. La regla nueva de keyframe
+    (trampa 6 de este bloque) abre esa puerta en un caso estrecho —que sobreviva
+    prácticamente un único bloque de vídeo que además arranque a mitad de GOP; medido: con
+    3 bloques contiguos ocurre, con 7 ya salen 2 keyframes honestos—. Suelo: si no se
+    confirmó ninguno pero sí salieron muestras, se declara la primera y se dice por
+    consola. Declarar UN sincronismo dudoso está acotado; declararlos todos, no.
+
+77. **No recompiles mientras corre el arnés.** Tarda ~12 minutos y llama al ejecutable una
     vez por paciente, así que entre paciente y paciente el `.exe` NO está bloqueado: un
     `build.ps1` cuela, se enlaza, y a partir de ahí los pacientes que quedan corren con
     otro binario. El informe sale entero y con buena pinta, y mezcla dos versiones. La

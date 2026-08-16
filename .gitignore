@@ -47,3 +47,6 @@ estado-videos.csv
 censo-datos.log
 clonar*.log
 .harness-bin/
+# los ficheros hostiles SI se versionan: son la evidencia de un crash (6 MB)
+!testbed/generic/hostiles/
+!testbed/generic/hostiles/*

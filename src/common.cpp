@@ -1,4 +1,5 @@
 #include "common.h"
+#include "codec.h"
 
 #include <iostream>
 #include <iomanip>  // setprecision
@@ -607,4 +608,36 @@ bool writeWholeFile(const string& path, const string& content) {
 	bool ok = (n == content.size()) && fflush(f) == 0;
 	fclose(f);
 	return ok;
+}
+
+// --- GlobalStateGuard ---------------------------------------------------------------
+// Ver la explicacion en common.h. Se implementa aqui y no en una cabecera para no
+// arrastrar codec.h a todo el que incluya common.h.
+GlobalStateGuard::GlobalStateGuard()
+    : strict_nal(g_strict_nal_frame_check),
+      ignore_kf_mismatch(g_ignore_keyframe_mismatch),
+      skip_filler(g_skip_nal_filler_data),
+      ignore_forbidden(g_ignore_forbidden_nal_bit),
+      allow_large(g_allow_large_sample),
+      chunk_stats(g_use_chunk_stats),
+      dont_write(g_dont_write),
+      search_mdat(g_search_mdat),
+      check_result(g_check_result),
+      rsv_ben(g_rsv_ben_mode),
+      tolerant(g_tolerant),
+      twos_sowt(Codec::twos_is_sowt) {}
+
+GlobalStateGuard::~GlobalStateGuard() {
+	g_strict_nal_frame_check = strict_nal;
+	g_ignore_keyframe_mismatch = ignore_kf_mismatch;
+	g_skip_nal_filler_data = skip_filler;
+	g_ignore_forbidden_nal_bit = ignore_forbidden;
+	g_allow_large_sample = allow_large;
+	g_use_chunk_stats = chunk_stats;
+	g_dont_write = dont_write;
+	g_search_mdat = search_mdat;
+	g_check_result = check_result;
+	g_rsv_ben_mode = rsv_ben;
+	g_tolerant = tolerant;
+	Codec::twos_is_sowt = twos_sowt;
 }

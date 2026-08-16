@@ -106,15 +106,28 @@ bool isAudioCodec(const string& n) {
 // sabores vistos de verdad: AVCC (longitud delante) y Annex-B (start code), para H.264 y
 // para HEVC. Un AUD marca el principio de un fotograma, asi que contarlos da fotogramas
 // sin necesidad de entender el flujo ni de tener indice.
+// La CARGA del AUD tiene forma obligatoria y es lo que separa un marcador de verdad de
+// una coincidencia: son 3 bits de primary_pic_type, luego el bit de parada a 1 y ceros.
+// O sea (tipo << 5) | 0x10, y por tanto los cinco bits bajos valen SIEMPRE 0x10.
+inline bool audPayloadOk(uchar b) { return (b & 0x1F) == 0x10; }
+
 size_t countAudMarkers(const uchar* p, size_t len) {
 	size_t n = 0;
-	for (size_t i = 0; i + 5 <= len; i++) {
+	for (size_t i = 0; i + 7 <= len; i++) {
 		if (p[i] || p[i + 1] || p[i + 2]) continue;      // los tres primeros son cero
 		const uchar a = p[i + 3], b = p[i + 4];
-		if (a == 0x02 && b == 0x09) n++;                 // H.264 AVCC: longitud 2, NAL tipo 9
-		else if (a == 0x01 && b == 0x09) n++;            // H.264 Annex-B
-		else if (a == 0x03 && b == 0x46) n++;            // HEVC AVCC: longitud 3, NAL tipo 35
-		else if (a == 0x01 && b == 0x46) n++;            // HEVC Annex-B
+		// Sin validar la carga esto contaba basura como fotogramas, y no poco: medido
+		// sobre C2490 (Sony HEVC), en una ventana de 4 MB salian 48 supuestos AUD de
+		// H.264 Annex-B —CERO de ellos con carga valida— frente a los 14 HEVC reales.
+		// Resultado: 66 KB por fotograma declarados contra 305 KB reales, y con eso la
+		// autocomprobacion gritaba "solo se recuperaron 432 de ~1994" sobre una
+		// reparacion PERFECTA. Un aviso que salta siempre se aprende a ignorar, y
+		// entonces ya no avisa del caso de verdad.
+		if (a == 0x02 && b == 0x09) { if (audPayloadOk(p[i + 5])) n++; }        // H.264 AVCC
+		else if (a == 0x01 && b == 0x09) { if (audPayloadOk(p[i + 5])) n++; }   // H.264 Annex-B
+		// En HEVC la cabecera de NAL son DOS bytes (0x46 0x01), asi que la carga va en +6
+		else if (a == 0x03 && b == 0x46) { if (audPayloadOk(p[i + 6])) n++; }   // HEVC AVCC
+		else if (a == 0x01 && b == 0x46) { if (audPayloadOk(p[i + 6])) n++; }   // HEVC Annex-B
 	}
 	return n;
 }
@@ -753,7 +766,11 @@ void printRepairCheck(const RepairCheck& c) {
 	// printFingerprint).
 	string s = "comprobacion: ";
 	if (c.expected_frames > 0) s += ss(c.frames_declared, " fotogramas de ~", c.expected_frames, " que habia; ");
-	else if (c.frames_declared > 0) s += ss(c.frames_declared, " fotogramas; ");
+	// Se DICE que no se pudo estimar, en vez de callar la mitad de la comprobacion. Pasa
+	// de verdad: si el flujo no lleva suficientes marcadores de fotograma en la ventana
+	// muestreada no hay con que comparar, y una comprobacion a medias que no se anuncia
+	// se lee como una comprobacion completa.
+	else if (c.frames_declared > 0) s += ss(c.frames_declared, " fotogramas (no se pudo estimar cuantos habia); ");
 	s += ss("decodificados ", c.frames_decoded, (c.frames_decoded >= 60 ? "+ (muestra)" : ""),
 		", errores ", c.decode_errors);
 	logg(I, s, "\n");
@@ -773,7 +790,12 @@ void printRepairCheck(const RepairCheck& c) {
 // huellas, si la referencia no vale no salen fotogramas. Es cara —lee el fichero roto
 // entero— asi que solo se usa cuando la huella no ha sabido decidir.
 static int trialRepairFrames(const string& ref, const string& broken) {
-	const bool old_dw = g_dont_write, old_sm = g_search_mdat, old_check = g_check_result;
+	// Guardar TRES banderas a mano no bastaba: parseOk enciende otras cinco segun la marca
+	// del fichero (CAEP, XAVC), needDynStats pega g_use_chunk_stats por su cortocircuito y
+	// Codec::twos_is_sowt es un static de clase. Con eso, el resultado de "la unica prueba
+	// que no se puede falsear" dependia del ORDEN en que se probaran los candidatos — y las
+	// banderas se filtraban despues a la reparacion de verdad.
+	GlobalStateGuard guard;
 	int frames = -1;
 	try {
 		g_dont_write = true;
@@ -782,7 +804,22 @@ static int trialRepairFrames(const string& ref, const string& broken) {
 		Mp4 m;
 		g_mp4 = &m;
 		mute();
-		m.parseOk(ref);
+		// accept_unhealthy = true, y NO es un capricho: sin el, parseOk llama a
+		// logg(ET,...) (mp4.cpp:186) cuando la referencia no tiene moov, y ET termina con
+		// exit(1). exit NO es una excepcion, asi que el catch(...) de abajo ni se entera:
+		// UN solo fichero sin moov en el directorio de sanos mataba '-ref-auto' y
+		// '-repair-auto' enteros. Y la biblioteca real esta llena de ellos POR
+		// CONSTRUCCION — la trampa 49 documenta que un fallo de escritura de '-extract'
+		// deja el fichero a medias con su etiqueta correcta.
+		m.parseOk(ref, true);
+		if (!m.has_moov_) {
+			// sin indice no ensena patrones: no sirve de referencia, pero se descarta
+			// diciendolo en vez de tumbar el proceso
+			unmute();
+			g_mp4 = nullptr;
+
+			return -1;
+		}
 		m.repair(broken);
 		unmute();
 		frames = 0;
@@ -792,9 +829,9 @@ static int trialRepairFrames(const string& ref, const string& broken) {
 		unmute();
 	}
 	g_mp4 = nullptr;
-	g_dont_write = old_dw;
-	g_search_mdat = old_sm;
-	g_check_result = old_check;
+
+
+
 	return frames;
 }
 

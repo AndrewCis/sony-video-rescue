@@ -265,8 +265,27 @@ void FileWrite::copyN(FileRead& fin, size_t start_off, size_t n) {
 }
 
 bool isdir(const string& path) {
+#ifdef _WIN32
+	// El 'stat' estrecho de MinGW interpreta la ruta en la pagina de codigos ANSI, asi que
+	// una carpeta con tilde o eñe que EXISTE responde "no existe" — y quien llama concluye
+	// lo contrario de la verdad. Medido: '-extract -dst .../Diseño' contestaba "el destino
+	// no existe y no se pudo crear" con la carpeta delante. Es la trampa 51 aplicada
+	// tambien aqui: en este codigo NUNCA se consulta una ruta por la API estrecha.
+	//
+	// Consecuencia menos obvia y peor: rewriteDestination (mp4.cpp) usa isdir para decidir
+	// si '-dst' es carpeta o fichero. Si contesta que no es carpeta, TODOS los clips de un
+	// carving escriben en la MISMA ruta y se pisan unos a otros.
+	// Se usa _wstat y NO windows.h a proposito: incluir windows.h aqui rompe la
+	// compilacion, porque rpcndr.h define un 'byte' que choca con el std::byte de C++17
+	// estando 'using namespace std' en este fichero. La variante ancha de stat hace el
+	// mismo trabajo sin arrastrar media API de Windows.
+	std::wstring w = to_utf16(path.c_str());
+	struct _stat st;
+	return (_wstat(w.c_str(), &st) == 0) && (st.st_mode & S_IFDIR);
+#else
 	struct stat st;
 	return (stat(path.c_str(), &st) == 0) && (st.st_mode & S_IFDIR);
+#endif
 }
 
 string myBasename(string path) {

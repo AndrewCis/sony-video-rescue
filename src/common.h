@@ -258,10 +258,38 @@ protected:
 void argv_as_utf8(int argc, char* argv[]);
 FILE* _my_open(const char* path, const wchar_t* mode);
 #define my_open(path, mode) _my_open(path, L ## mode)
+// Se declara aqui porque ya no la usa solo my_open: isdir() tambien necesita consultar
+// rutas por la API ANCHA (una carpeta con tilde no existe para la estrecha).
+std::wstring to_utf16(const char* utf8);
 #else
 #define argv_as_utf8(...);
 #define my_open fopen
 #endif
+
+// Salva y restaura el estado GLOBAL que una reparacion deja encendido.
+//
+// El problema, medido: parseOk enciende banderas segun la MARCA del fichero de referencia
+// (mp4.cpp:158-177: 'CAEP' apaga g_strict_nal_frame_check y enciende otras dos; 'XAVC'
+// apaga dos y enciende g_allow_large_sample), y nadie las apaga despues. Ademas
+// g_use_chunk_stats se pega por el cortocircuito de needDynStats (mp4.cpp:1799) y
+// Codec::twos_is_sowt es un static de clase que ni un Mp4 nuevo limpia.
+//
+// Donde duele: '-ref-auto' prueba varias referencias en el mismo proceso, asi que "la
+// unica prueba que no se puede falsear" pasaba a depender del ORDEN en que se probaran.
+// Medido en una biblioteca mixta: el primer candidato imprime "unknown track twos ->
+// fallback to dynamic stats" UNA vez y los tres siguientes ya dicen "using dynamic stats".
+// Y luego esas banderas se filtran a la reparacion de verdad, donde mp4.cpp anade '-dyn'
+// al nombre de salida y rompe la ruta que espera '-skip'.
+//
+// OJO: esto va SOLO alrededor de reparaciones de prueba y del banco de perfiles. NUNCA
+// alrededor del despacho de main.cpp, que enciende g_rsv_ben_mode a proposito para que lo
+// vea el bloque de mas abajo.
+struct GlobalStateGuard {
+	bool strict_nal, ignore_kf_mismatch, skip_filler, ignore_forbidden, allow_large,
+	     chunk_stats, dont_write, search_mdat, check_result, rsv_ben, tolerant, twos_sowt;
+	GlobalStateGuard();
+	~GlobalStateGuard();
+};
 
 void showStacktrace();
 std::vector<std::string> splitAndTrim(const std::string &str);

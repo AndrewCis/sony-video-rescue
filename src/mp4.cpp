@@ -192,6 +192,21 @@ void Mp4::parseTracksOk() {
 	if (mdats.size() > 1)
 		logg(W, "multiple mdats detected, see '-ia'\n");
 
+	// Se comprueba el vector VACIO, y lanza en vez de tocar front(). Quien decide el
+	// contenido de ese vector es el FICHERO, y aqui los ficheros son hostiles: basta un
+	// sector de 512 bytes a ceros encima de la cabecera del 'mdat' —la averia tipica de un
+	// disco moribundo— para que quede vacio con el 'moov' intacto. Medido sobre una copia
+	// de un fichero real de la biblioteca: front() sobre un vector vacio ABORTA el proceso
+	// con exit 3.
+	//
+	// Y abortar es peor que fallar: abort() NO es una excepcion, asi que no lo ven ni el
+	// catch de trialRepairFrames ni el de probeFingerprint. Un solo fichero asi entre los
+	// candidatos de '-ref-auto' mataba la corrida entera — exactamente el agujero que se
+	// cerro por otro lado hoy mismo, entrando por la puerta de al lado. Con un throw, los
+	// dos catch que YA existen descartan ese candidato y siguen.
+	if (mdats.empty())
+		throw string("no 'mdat' atom found (¿cabecera pisada?): no se puede reparar con este fichero");
+
 	orig_mdat_start_ = mdats.front()->start_;
 
 	auto traks = root_atom_->atomsByName("trak");
@@ -2424,6 +2439,14 @@ void Mp4::repair(const string& filename) {
 
 	saveVideo(filename_fixed);
 	// El programa se comprueba a si mismo: ¿salio todo, y se ve? Ver profile.h.
-	if (g_check_result) printRepairCheck(verifyRepairOutput(filename_fixed, filename));
+	//
+	// El '!g_dont_write' NO es redundante: con '-dw' saveVideo sale sin escribir
+	// (mp4.cpp:530) y la comprobacion se ejecutaba igual. Y fallaba en las DOS
+	// direcciones: sin fichero gritaba "el resultado NO se puede abrir" (falsa alarma), y
+	// con una salida de una corrida ANTERIOR en disco —la ruta es la misma, getOutputSuffix
+	// no marca '-dw'— medía el fichero viejo y declaraba "abre y decodifica limpio" un
+	// trabajo del que no escribio un byte. Un instrumento que miente en los dos sentidos
+	// invalida cualquier medida hecha con el. Mismo arreglo en rsv.cpp y rsv_ts.cpp.
+	if (g_check_result && !g_dont_write) printRepairCheck(verifyRepairOutput(filename_fixed, filename));
 }
 
