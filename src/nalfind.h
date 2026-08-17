@@ -137,8 +137,23 @@ int avcLengthSizeFromConfig(const uchar* avcc, size_t len);
 // pueda construir el indice con EXACTAMENTE lo mismo que enseña el diagnostico: si fueran
 // dos recorridos distintos, lo que mide '-avc-walk' dejaria de decir nada util sobre lo que
 // hace la reparacion en cuanto uno de los dos cambiara.
+// Un trozo del fichero que el recorrido SALTO. Casi siempre es la otra pista entrelazada,
+// o sea EL AUDIO — y por eso esto no es un residuo del diagnostico sino un dato:
+//
+// El audio PCM no se puede buscar. No tiene cabeceras ni marcadores; cualquier secuencia de
+// bytes es PCM valido, asi que no hay nada que reconocer. La unica forma de encontrarlo es
+// saber donde NO esta el video, y eso es exactamente lo que el recorrido acaba de medir
+// byte a byte. Medido en un .MOV real: 94 huecos de ~95.400 bytes, uno cada 30 fotogramas
+// — y 96.000 bytes son medio segundo de 48 kHz estereo de 16 bits.
+struct AvcGap {
+	off_t off = 0;
+	off_t size = 0;
+	int after_units = 0;   // cuantas unidades de video se llevaban recorridas al llegar aqui
+};
+
 struct AvcFileWalk {
 	std::vector<AvcUnit> units;
+	std::vector<AvcGap> gaps;  // lo que se salto, para que la reparacion pueda ir a por el audio
 	off_t start = 0;          // por donde se empezo de verdad
 	int reengages = 0;
 	off_t skipped = 0;        // bytes saltados (otras pistas entrelazadas, relleno)

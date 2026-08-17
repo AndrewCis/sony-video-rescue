@@ -37,6 +37,28 @@ USAR:
      la referencia tiene que ser de la MISMA camara, no solo del mismo formato. El log lo
      dice en cada corrida: "cabecera de slice: si/NO" y de donde salio el SPS.
 
+     Y desde 2026-08-16 tambien RECUPERA EL AUDIO, cuando lo hay. La idea: el PCM no se
+     puede buscar (no tiene marcadores, cualquier byte vale como PCM), pero si se puede
+     saber donde NO esta el video, y eso el recorrido lo mide byte a byte. Los huecos que
+     salta SON la pista de audio. Medido en un .MOV real: huecos de 96.096 bytes, uno cada
+     30 fotogramas, que son exactamente 0,50050 s de 48 kHz estereo — lo mismo que duran
+     30 fotogramas a 59,94 fps.
+
+     TRES COSAS QUE HAY QUE MIRAR EN EL LOG DEL AUDIO:
+
+       - "N de M huecos reconstruidos". Si M es 0 o el mensaje dice que sale mudo, ese
+         fichero no llevaba audio entrelazado y no hay nada que hacer.
+       - "agujero(s) del medio se taparon". Cuando falta el audio de un bloque EN MEDIO, se
+         rellena con el trozo mas flojo del propio clip para NO perder el sincronismo. Ahi
+         oiras un momento de ambiente en vez del sonido original. Es a proposito: la
+         alternativa es que todo lo que viene detras quede corrido.
+       - "OJO, EL SONIDO IRA CORRIDO". Eso si es malo: no se pudo tapar y el audio se
+         desplaza respecto a la imagen a partir de ese punto.
+
+     Y una que el programa NO puede comprobar: si la voz cuadra con los labios. Eso se
+     ESCUCHA. El programa mide que las duraciones cuadren y que los bytes correlacionen
+     como PCM; que suene bien es tu oido, igual que en la saga del audio de julio.
+
      Los tres primeros de los modos de imagen trabajan sobre una imagen YA ESCANEADA: necesitan
      el censo GENERICO (<imagen>.mp4map.json), que se hace una vez con el modo Escanear.
      Si falta, la GUI lo dice y te lleva a escanear, en vez de dejar que el motor falle

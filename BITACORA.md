@@ -1173,6 +1173,55 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      da por "ruido de borde" muchas veces es la misma causa raíz asomando pequeña en otro
      sitio. **Vale la pena perseguir el uno de once mil.**
 
+103. **El audio no se busca: se deduce de dónde NO está el vídeo.** `-avc-rebuild` recuperaba
+     el vídeo y dejaba el clip mudo, y parecía que faltaba escribir un buscador de audio. No
+     existe tal cosa: el PCM **no tiene marcadores ni cabeceras**, y cualquier secuencia de
+     bytes es PCM sintácticamente válido. No hay absolutamente nada que reconocer.
+
+     Lo que sí se puede saber es dónde no está el vídeo, y eso el recorrido ya lo estaba
+     midiendo byte a byte sin que nadie se diera cuenta de que era un dato: **los
+     "reenganches" que solo se contaban SON la pista de audio.** La aritmética lo cerró de
+     forma redonda — los huecos de un `.MOV` real miden **96.096 bytes clavados**, uno cada 30
+     fotogramas; 96.096 / 4 son 24.024 muestras de 48 kHz estéreo = **0,50050 s**; y 30
+     fotogramas a 59,94 fps duran **0,50050 s**. Dos caminos independientes al mismo número.
+
+     Tres iteraciones, y las tres las cazó la comprobación propia, no una prueba externa:
+
+     - **Dimensionar por fotogramas cuando la cámara escribe bloques de tamaño FIJO.** Si el
+       fichero empieza a mitad de bloque —29 fotogramas en vez de 30— el cálculo recortaba
+       3.200 bytes de audio que sí estaban. Se arregla midiendo la **moda** de los huecos y
+       contrastándola contra la geometría; coincidieron exactamente.
+     - **Confundir "falta al final" con "falta en medio".** La duración total dice lo mismo en
+       los dos casos y son cosas opuestas: al final el sonido acaba antes y ya está; en medio
+       **todo lo que viene detrás se adelanta medio segundo y no vuelve a cuadrar**. Yo mismo
+       leí mal unos offsets y di por buena la versión inofensiva; había huecos 14 MB más allá.
+     - **Rellenar el agujero con el tamaño del hueco.** Un hueco sale pequeño justamente donde
+       la región está destruida, que es donde MÁS audio falta: uno de 14.790 B cubría 19
+       fotogramas y necesitaba 60.876 B. El relleno se dimensiona por **fotogramas**.
+
+     Y para tapar hace falta apuntar a bytes que ya sean silencio — no se pueden inventar. Si
+     no hay ceros en el fichero (medido: este clip no tenía ni una región de 4 KB), se usa el
+     bloque de audio **más flojo del propio clip**: amplitud media 12 sobre 32.768, inaudible.
+     No es silencio y el programa lo dice; pero medio segundo de ambiente repetido es
+     infinitamente mejor que perder el sincronismo del resto.
+
+104. **Un hueco puede llevar dentro DOS pistas, y la guarda que protege también ciega.** La
+     primera versión exigía que el hueco midiera lo mismo que el audio y, si no, se declaraba
+     muda. Eso protegía de tragarse una región destruida (68 MB de una tacada en un clip roto)
+     pero dejaba fuera a toda la familia Sony, cuyos huecos miden **126.816 B** para 96.096 de
+     audio: los 30.720 de sobra son la pista de metadatos `rtmd` de la cámara.
+
+     Dónde estaba el audio dentro del hueco no se supuso, **se midió**: recorriendo el hueco en
+     ventanas de 8 KB, los primeros 96 KB dan correlación 0,35-0,74 (PCM) y a partir de ahí
+     salta a 1,5-1,8 (no lo es). El escalón cae exactamente en 96.096. Así que la regla pasa a
+     ser "coge del hueco lo que le toca al audio por geometría, el resto es de otro", y el
+     tope sigue protegiendo igual. Sony pasó de mudo a **99 de 101 bloques**.
+
+     El caso simétrico también quedó cubierto y es el que demuestra que la guarda sigue viva:
+     `c0876` tiene UN hueco de 256 KB para 3.705 fotogramas, que necesitarían 23,7 MB. Sale
+     mudo, y el mensaje dice por qué. **Ese clip no tiene audio; no es que no sepamos
+     encontrarlo.**
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

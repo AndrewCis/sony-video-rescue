@@ -97,6 +97,12 @@ public:
 	// .MOV sin 'moov' y sin marcadores AUD, donde el camino clasico se atraganta en el
 	// 0,01 %. Ver src/avcrebuild.cpp.
 	void repairAvcWalk(const std::string& filename, int chain = 3);
+	// Y su pista de audio, que se saca de los HUECOS que dejo el recorrido: el PCM no tiene
+	// marcadores y no se puede buscar, asi que la unica forma de encontrarlo es saber donde
+	// no esta el video. Ver la cabecera de la funcion en src/avcrebuild.cpp.
+	void rebuildAvcAudio(FileRead& file_read, const struct AvcFileWalk& walk, int aidx,
+	                     int sample_size, int rate, const std::string& codec,
+	                     int per_sample, int video_timescale);
 	// MPEG-TS (v0.2): demuxea el TS y sintetiza un MP4 reproducible usando la
 	// referencia como plantilla de stsd/hvcC. Ver DISENO-v0.2.md Fase 1, paso 1.4.
 	void repairTs(const std::string& filename, off_t range_start = 0, off_t range_end = -1,

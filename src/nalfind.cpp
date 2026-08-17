@@ -738,6 +738,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 
 
 	vector<AvcUnit> units;
+	vector<AvcGap> gaps;
 	off_t at = start;
 	size_t win = WIN0;
 	string stop = "fin";
@@ -837,6 +838,15 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 				}
 				logg(V, "  reenganche", predicho ? " (predicho)" : "", ": ", at, " -> ", found,
 				     " (", human(gap), " saltados)\n");
+				// Se ANOTA lo que se salta, no solo se cuenta. Este hueco es casi siempre la
+				// otra pista entrelazada, o sea el audio, y el audio PCM no se puede buscar
+				// por su cuenta: no tiene marcadores, cualquier byte vale. Saber donde NO
+				// esta el video es la unica forma de saber donde esta el.
+				AvcGap g;
+				g.off = at;
+				g.size = gap;
+				g.after_units = (int)units.size();
+				gaps.push_back(g);
 				skipped += gap;
 				reengages++;
 				at = found;
@@ -873,6 +883,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 	// antes de imprimir nada: asi la reparacion trabaja con lo mismo que el usuario ve.
 	if (out) {
 		out->units = units;
+		out->gaps = gaps;
 		out->start = start;
 		out->reengages = reengages;
 		out->skipped = skipped;
