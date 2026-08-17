@@ -102,8 +102,12 @@ void indexProfileLibrary(const std::string& dir);
 // son cincuenta, asi que un tope solo por fotogramas hace que la comprobacion cueste
 // cincuenta veces mas en el material mas pesado — y en un carving de mil clips eso son
 // catorce horas, o sea que alguien la desactiva. Ver BITACORA trampa 69.
+// 'err_secs' (opcional) recoge EN QUE SEGUNDO falla cada fotograma roto, hasta 32. Un
+// recuento sin sitio obliga a mirarse el fichero entero para dar con el fallo que te acaban
+// de describir; con el segundo se va directo, y ademas se puede contrastar lo que se ve con
+// lo que se mide.
 int decodeCountFrames(const std::string& path, int* errors, int max_frames = 0,
-                      double max_seconds = 0);
+                      double max_seconds = 0, std::vector<double>* err_secs = nullptr);
 
 // --- Autoverificacion de una reparacion (v0.3c) ------------------------------------
 //
@@ -123,6 +127,8 @@ struct RepairCheck {
 	// Decir "muestra" cuando se ha mirado todo invita a desconfiar de un dato que es firme,
 	// que es el error simetrico del de la trampa 88 y de la misma familia.
 	bool decoded_all = false;
+	// En que segundo falla cada fotograma roto (hasta 32). Ver decodeCountFrames.
+	std::vector<double> error_secs;
 	std::string verdict;         // frase corta para el usuario
 	bool worrying = false;       // true => hay que avisar en voz alta
 };

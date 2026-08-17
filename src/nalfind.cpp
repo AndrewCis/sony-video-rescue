@@ -924,6 +924,33 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 			for (size_t k = 0; k < n; k++)
 				logg(V, "    unidad ", k, ": off ", units[k].off, " size ", units[k].size,
 				     " nals ", units[k].nals, units[k].keyframe ? " (keyframe)" : "", "\n");
+			// Y las ULTIMAS, que es donde suele estar el destrozo: un fichero truncado tiene
+			// su cola justo ahi, y una unidad rara al final no la ve nadie mirando el
+			// principio.
+			if (units.size() > 2 * n) {
+				logg(V, "    ...\n");
+				for (size_t k = units.size() - n; k < units.size(); k++)
+					logg(V, "    unidad ", k, ": off ", units[k].off, " size ", units[k].size,
+					     " nals ", units[k].nals, units[k].keyframe ? " (keyframe)" : "", "\n");
+			}
+		}
+
+		// La mediana global no vale para juzgar una unidad suelta: un keyframe pesa varias
+		// veces lo que una unidad normal, asi que una "grande" puede ser perfectamente sana.
+		// Hay que comparar cada cosa con las de su clase.
+		{
+			vector<uint32_t> k_sz, p_sz;
+			for (const AvcUnit& u : units) (u.keyframe ? k_sz : p_sz).push_back(u.size);
+			auto med = [](vector<uint32_t>& v) -> uint32_t {
+				if (v.empty()) return 0;
+				sort(v.begin(), v.end());
+				return v[v.size() / 2];
+			};
+			const uint32_t mk = med(k_sz), mp = med(p_sz);
+			if (mk && mp)
+				logg(I, "  mediana: ", human((off_t)mk), " por keyframe y ", human((off_t)mp),
+				     " por el resto (", (int)k_sz.size(), " y ", (int)p_sz.size(),
+				     " unidades)\n");
 		}
 		if (total > 0 && at < total)
 			logg(I, "  sin recorrer al final: ", human(total - at), "\n");

@@ -678,7 +678,8 @@ void indexProfileLibrary(const string& dir) {
 // defectuoso de C2490 declaraba los 276 fotogramas correctos, con las duraciones
 // correctas, y aun asi 11 de ellos no decodificaban ("Error splitting the input into NAL
 // units"). Lo unico que lo detecta es decodificar de verdad.
-int decodeCountFrames(const string& path, int* errors, int max_frames, double max_seconds) {
+int decodeCountFrames(const string& path, int* errors, int max_frames, double max_seconds,
+                      vector<double>* err_secs) {
 	if (errors) *errors = 0;
 	const auto t0 = chrono::steady_clock::now();
 	AVFormatContext* fmt = nullptr;
@@ -692,6 +693,11 @@ int decodeCountFrames(const string& path, int* errors, int max_frames, double ma
 
 	const AVCodec* dec = avcodec_find_decoder(fmt->streams[vs]->codecpar->codec_id);
 	AVCodecContext* ctx = dec ? avcodec_alloc_context3(dec) : nullptr;
+	// Sin decirle la base de tiempos del flujo, 'best_effort_timestamp' sale SIEMPRE vacio y
+	// los fotogramas rotos no saben decir en que segundo estan. Es un detalle de libav que no
+	// da error: simplemente devuelve AV_NOPTS_VALUE y quien lo llame se cree que el fichero
+	// no traia marcas de tiempo.
+	if (ctx) ctx->pkt_timebase = fmt->streams[vs]->time_base;
 	if (!ctx || avcodec_parameters_to_context(ctx, fmt->streams[vs]->codecpar) < 0 ||
 	    avcodec_open2(ctx, dec, nullptr) < 0) {
 		if (ctx) avcodec_free_context(&ctx);
@@ -702,13 +708,63 @@ int decodeCountFrames(const string& path, int* errors, int max_frames, double ma
 	AVPacket* pkt = av_packet_alloc();
 	AVFrame* frm = av_frame_alloc();
 	int frames = 0, errs = 0;
+	const double fps = av_q2d(fmt->streams[vs]->avg_frame_rate);
+	const AVRational tb = fmt->streams[vs]->time_base;
+
+	// Apunta EN QUE SEGUNDO cayo un fotograma roto. Tres intentos de mas preciso a mas
+	// robusto, porque los dos primeros pueden venir vacios: a libav hay que declararle la
+	// base de tiempos y aun asi no siempre rellena 'best_effort_timestamp'. El tercero
+	// —contar fotogramas y dividir por los fps— no falla nunca.
+	//
+	// Va en una lambda porque hay TRES sitios que cuentan un error, y la primera version
+	// solo apuntaba la posicion en dos de ellos. El resultado fue el peor posible para un
+	// diagnostico: contaba "errores 5" y no decia ni uno solo donde, sin que nada fallara.
+	auto note = [&](int64_t ts_a, int64_t ts_b) {
+		if (!err_secs || err_secs->size() >= 32) return;
+		const int64_t ts = (ts_a != AV_NOPTS_VALUE) ? ts_a : ts_b;
+		if (ts != AV_NOPTS_VALUE) err_secs->push_back(ts * av_q2d(tb));
+		else if (fps > 0) err_secs->push_back((double)frames / fps);
+	};
 	if (pkt && frm) {
 		while (av_read_frame(fmt, pkt) >= 0) {
 			if (pkt->stream_index == vs) {
-				if (avcodec_send_packet(ctx, pkt) < 0) errs++;
+				int ret = avcodec_send_packet(ctx, pkt);
+				// EAGAIN NO ES UN ERROR DEL FICHERO. Significa que el decodificador tiene la
+				// cola llena y hay que sacarle fotogramas antes de darle mas; contarlo como
+				// error —y encima TIRAR el paquete, que es lo que hacia— seria inventar
+				// fallos en ficheros sanos y perder fotogramas buenos. Es el uso correcto de
+				// la API.
+				//
+				// HONESTIDAD SOBRE ESTO: se escribio sospechando que explicaba los "errores
+				// 1-5" que salian en los clips reconstruidos, y NO era eso — las cifras
+				// salieron identicas despues del cambio. Se deja porque es correcto, no
+				// porque haya arreglado nada medible aqui.
+				if (ret == AVERROR(EAGAIN)) {
+					while (avcodec_receive_frame(ctx, frm) >= 0) {
+						frames++;
+						if (frm->decode_error_flags) { errs++; note(frm->best_effort_timestamp, frm->pts); }
+						av_frame_unref(frm);
+					}
+					ret = avcodec_send_packet(ctx, pkt);
+				}
+				if (ret < 0) {
+					errs++;
+					// Un paquete que el decodificador ni siquiera acepta no llega a producir
+					// fotograma, asi que aqui el sitio hay que sacarlo del PAQUETE. Sin esto
+					// los errores mas graves —justo los que no dan imagen— eran los unicos
+					// que se quedaban sin decir donde estaban.
+					note(pkt->pts, AV_NOPTS_VALUE);
+				}
 				while (avcodec_receive_frame(ctx, frm) >= 0) {
 					frames++;
-					if (frm->decode_error_flags) errs++;
+					if (frm->decode_error_flags) {
+						errs++;
+						// DONDE falla, no solo cuantas veces. Un recuento sin sitio obliga a
+						// mirarse el fichero entero para encontrar el fallo que te acaban de
+						// describir por telefono; con el segundo se va directo. Se guardan
+						// unos pocos: para saber en que tramo esta el destrozo sobran.
+						note(frm->best_effort_timestamp, frm->pts);
+					}
 					av_frame_unref(frm);
 				}
 			}
@@ -771,8 +827,8 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 	int errs = 0;
 	// Con 'full' no hay tope: se decodifica el fichero entero. Es lo unico que ve el dano
 	// que esta EN MEDIO — la muestra corta se lo salta por construccion.
-	int dec = full ? decodeCountFrames(out_path, &errs, 0, 0)
-	               : decodeCountFrames(out_path, &errs, 60, 4.0);
+	int dec = full ? decodeCountFrames(out_path, &errs, 0, 0, &c.error_secs)
+	               : decodeCountFrames(out_path, &errs, 60, 4.0, &c.error_secs);
 	unmute();
 	c.opened = dec >= 0;
 	c.frames_decoded = dec > 0 ? dec : 0;
@@ -828,6 +884,17 @@ void printRepairCheck(const RepairCheck& c) {
 		(c.decoded_all ? " (el fichero ENTERO)" : (c.frames_decoded >= 60 ? "+ (muestra)" : "")),
 		", errores ", c.decode_errors);
 	logg(I, s, "\n");
+	// Y DONDE, no solo cuantos. Con "errores 5" a secas hay que mirarse el fichero entero
+	// para encontrarlos; con el segundo se va directo, y ademas se puede contrastar lo que
+	// alguien VE con lo que el programa MIDE — que es justo lo que hacia falta cuando el
+	// decodificador decia "limpio" y el ojo veia artefactos.
+	if (!c.error_secs.empty()) {
+		string w = "  fotogramas rotos en el segundo ";
+		const size_t n = min(c.error_secs.size(), (size_t)8);
+		for (size_t i = 0; i < n; i++) w += ss(i ? ", " : "", c.error_secs[i]);
+		if (c.error_secs.size() > n) w += ss(" y ", (int)(c.error_secs.size() - n), " mas");
+		logg(I, w, "\n");
+	}
 	if (c.worrying) {
 		logg(W, "AVISO: ", c.verdict, "\n");
 		logg(W, "  que probar: otra referencia (mira '-fingerprint' de las dos: el peso por "
