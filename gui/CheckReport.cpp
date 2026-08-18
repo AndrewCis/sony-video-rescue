@@ -81,7 +81,12 @@ const QRegularExpression rxDecoded(QStringLiteral("decodificados\\s+(\\d+)(\\+|[
 // asume porque el resto de la linea suele delatar el corte.
 const QRegularExpression rxErrors(QStringLiteral("errores\\s+(\\d+)"));
 
-const QLatin1String kClean("el resultado abre y decodifica limpio");
+// El ancla es la PARTE COMUN, no la frase entera: el motor dice "el resultado abre y
+// decodifica limpio" cuando juzga una reparacion y "este fichero abre y decodifica limpio"
+// cuando se le pide mirar un video suelto, porque llamar "resultado" a un fichero que nadie
+// ha reparado hace creer que se esta juzgando un trabajo que no ocurrio. Atarse a la frase
+// completa habria dejado la tarjeta en gris justo en el modo "¿este video esta bien?".
+const QLatin1String kClean("abre y decodifica limpio");
 
 // Cuantas lineas se miran detras de la cabecera del informe buscando su veredicto. En el
 // motor son dos logg() seguidos, o sea que el veredicto es SIEMPRE la linea de al lado; el

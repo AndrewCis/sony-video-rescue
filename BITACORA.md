@@ -1255,6 +1255,20 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      decide"*. Es la trampa 93 otra vez —un dato que no se pudo determinar no absuelve a
      nadie— pero estrenada en código nuevo el mismo día que se escribió.
 
+107. **Llamar "el resultado" a un fichero que nadie ha reparado.** `-check` sirve para dos
+     cosas distintas —juzgar una reparación recién hecha y mirar un vídeo cualquiera— y decía
+     lo mismo en los dos casos: *"el resultado NO se puede abrir"*. Sobre un clip que el
+     usuario solo quería inspeccionar, eso le hace creer que está viendo el veredicto de un
+     trabajo que no ha ocurrido. Ahora dice *"este fichero"* cuando no hay referencia, que es
+     exactamente el mismo criterio que ya se aplicaba para no sugerir "referencia equivocada"
+     cuando no hay ninguna referencia de la que sospechar.
+
+     Y el detalle que lo hacía arriesgado: la interfaz reconocía la tarjeta verde comparando
+     con la frase ENTERA (`"el resultado abre y decodifica limpio"`). Cambiar dos palabras
+     habría dejado sin verde justo al modo "¿este vídeo está bien?" — un texto del motor y un
+     lector de la interfaz atados por una cadena literal. El ancla pasa a ser la parte común
+     ("abre y decodifica limpio") y hay un caso de banco que lo fija.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

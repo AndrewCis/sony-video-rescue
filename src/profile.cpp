@@ -835,9 +835,16 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 	c.decode_errors = errs;
 	c.decoded_all = full;
 
+	// "el resultado" solo es cierto DESPUES de reparar. Cuando esto corre sobre un fichero
+	// suelto ('-check ese-video.mov') no hay ningun resultado: hay un fichero que alguien
+	// quiere mirar, y llamarlo "resultado" le hace creer que esta juzgando una reparacion
+	// que nunca ocurrio. Es el mismo criterio que ya se aplicaba mas abajo al quitar el
+	// "sospecha de referencia equivocada" cuando no hay referencia de la que sospechar.
+	const string sujeto = damaged.empty() ? "este fichero" : "el resultado";
+
 	// veredicto
 	if (!c.opened) {
-		c.verdict = "el resultado NO se puede abrir";
+		c.verdict = sujeto + " NO se puede abrir";
 		c.worrying = true;
 	} else if (c.frames_decoded == 0) {
 		c.verdict = "abre pero no decodifica ni un fotograma";
@@ -860,7 +867,7 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 			" fotogramas que habia");
 		c.worrying = true;
 	} else {
-		c.verdict = "el resultado abre y decodifica limpio";
+		c.verdict = sujeto + " abre y decodifica limpio";
 	}
 	return c;
 }

@@ -301,6 +301,30 @@ void pruebaCompleta() {
 	comprueba(r.ok, QStringLiteral("ok"));
 }
 
+
+// --- 2c. UN FICHERO SUELTO NO ES "EL RESULTADO" ------------------------------------
+//
+// Con '-check' sobre un video cualquiera el motor dice "este fichero ...", no "el resultado
+// ...", porque no hay ninguna reparacion que juzgar. El ancla del lector es la parte comun
+// ("abre y decodifica limpio"); si se atara a la frase entera, el modo "¿este video esta
+// bien?" de la interfaz se quedaria sin tarjeta verde por un cambio de dos palabras.
+void pruebaFicheroSuelto() {
+	out() << "\n-- 2c. '-check' de un video suelto: 'este fichero', no 'el resultado' --\n";
+	const QString log = lineas({
+		"Info: comprobacion: 987 fotogramas (no se pudo estimar cuantos habia); "
+		"decodificados 987 (el fichero ENTERO), errores 0",
+		"Info: este fichero abre y decodifica limpio"
+	});
+	const QVector<CheckReport> rs = parseCheckReports(log);
+	igual(int(rs.size()), 1, QStringLiteral("informes"));
+	if (rs.size() != 1) return;
+	const CheckReport& r = rs.at(0);
+	dump(r, QStringLiteral("suelto"));
+	comprueba(r.ok, QStringLiteral("lo da por bueno igual que con 'el resultado'"));
+	comprueba(r.warning.isEmpty(), QStringLiteral("sin aviso"));
+	igualNivel(r.level(), CheckReport::Good, QStringLiteral("nivel"));
+}
+
 // --- 3. CARVING: VARIAS SALIDAS Y NINGUN DENOMINADOR --------------------------------
 void pruebaCarving() {
 	out() << "\n-- 3. carving: varios informes seguidos, sin 'de ~N que habia' --\n";
@@ -747,6 +771,7 @@ int main(int argc, char** argv) {
 	pruebasReales(argc, argv);
 	pruebaLimpia();
 	pruebaCompleta();
+	pruebaFicheroSuelto();
 	pruebaCarving();
 	pruebaAviso();
 	pruebaVeredictos();
