@@ -9,7 +9,7 @@ Esta subcarpeta `gui/` es **la interfaz gráfica** del proyecto. Envuelve el mot
 ../LEEME-PRIMERO.md    ← EMPIEZA AQUÍ
 ../PROYECTO.md         ← visión, roadmap, arquitectura, build de la GUI (§8)
 ../BITACORA.md         ← hallazgos, decisiones, trampas técnicas
-../PLAN-v0.4.md        ← qué está cerrado y qué sigue, en orden
+../PLAN-v0.5.md        ← qué está cerrado y qué sigue, en orden (v0.4 = histórico)
 ../DISENO-v0.2.md      ← plan del salto multi-marca
 ```
 

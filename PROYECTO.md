@@ -6,7 +6,8 @@
 >
 > **Para retomar el proyecto desde cero: empieza por `LEEME-PRIMERO.md`, luego este
 > documento (el qué/por qué/roadmap) y `BITACORA.md` (el cómo/hallazgos/trampas).**
-> El trabajo abierto HOY está en **`PLAN-v0.4.md`** (bloques 1 y 2 cerrados, GUI incluida).
+> El trabajo abierto HOY está en **`PLAN-v0.5.md`**. `PLAN-v0.4.md` queda cerrado salvo
+> su paso 15 (clonador en C++), que necesita hardware que falle.
 
 ---
 
@@ -60,6 +61,7 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 | **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
 | **v0.3c — El programa se comprueba solo** | Autoverificación tras reparar, `-verify`, elección automática de referencia, firma de MODO | ✅ **Completa** (cada pieza nace de un fallo real del rescate; arnés byte-idéntico + banco de censo propio) |
 | **v0.4 — Endurecido y con vista** | Once arreglos de corrección; segmentador H.264 sin AUD y reconstrucción desde el recorrido; plan por valor; módulo de censo; la GUI con diez modos | ✅ ~95% (**bloques 1 y 2 completos**, GUI incluida. `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. Falta el clonador en C++ y lo que solo cierra el ojo de Juan. Ver `PLAN-v0.4.md`) |
+| **v0.5 — Lo que se leía sin dar error** | Segmentador H.264 de 189 a **374 de 434** ficheros sanos exactos; **audio** en `-avc-rebuild` sacado de los huecos del recorrido; la comprobación dice **en qué segundo** falla; informe de **los megabytes que el disco no pudo leer** | ✅ (cinco capacidades sin plan previo, salidas de perseguir una cifra mal medida. Trampas 96-107. Ver `PLAN-v0.5.md`) |
 | **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia—; la GUI ya expone todo) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
@@ -532,7 +534,7 @@ se comprueba con `dist\untrunc.exe -V` + un `-h` que liste los comandos nuevos.
 ## 9. Próximos pasos recomendados (orden sugerido)
 
 > **El plan detallado, con los criterios de orden y las medidas de cada paso, está en
-> `PLAN-v0.4.md`.** Aquí queda solo el resumen y lo que ya se cerró.
+> `PLAN-v0.5.md`.** Aquí queda solo el resumen y lo que ya se cerró.
 
 **Hecho y cerrado** (no lo rehagas):
 1. ✅ **Auto-emparejamiento de referencia por modo** (`-refs`). Verificado: clip 3

@@ -40,6 +40,19 @@ en vez de ruido) que fingir magia.
     reparación, `-verify` de la biblioteca, `-ref-auto`/`-repair-auto` para elegir la
     referencia sin ayuda, y firma de MODO (KB por fotograma) en la huella. Todo nace de
     fallos reales del rescate: ver BITACORA §3 trampas 57-69.
+  - **v0.5 ✅** (2026-08-16, tarde): cinco capacidades que **no estaban en ningún plan** y
+    que salieron de perseguir una cifra mal medida. El **segmentador H.264 arreglado**: el
+    "14 de 14 ficheros sanos" que circulaba era una muestra sesgada —los catorce primeros por
+    orden alfabético, o sea todos de la misma cámara— y sobre los **434** de verdad eran 189.
+    Los fallos venían por familias, se arreglaron las cuatro, y hoy son **374 de 434**
+    exactos muestra a muestra (392 dentro de dos muestras de miles). Reproducible:
+    `sh barrido-nal.sh`. Además: **audio en `-avc-rebuild`** (sacado de los huecos que deja
+    el recorrido; el PCM no se puede buscar, pero sí se puede saber dónde NO está el vídeo),
+    la comprobación diciendo **en qué segundo** falla cada fotograma roto, y el informe de
+    **los megabytes que el disco no pudo leer** — que convierte "hay artefactos" en "el
+    megabyte 61 está a ceros, y es lo que habría que releer". Trampas 96-107, y casi todas
+    son la misma familia: **datos falsos que se leen sin dar error**. Detalle en
+    `PLAN-v0.5.md`.
   - **v0.4 bloque 2 ✅** (2026-08-16): el **segmentador H.264 sin AUD** (`-avc-walk`), que
     recorre los fotogramas sin necesitar marcadores. ⚠️ **Cuidado con la cifra que circulaba
     ("14 de 14"): era una muestra sesgada.** Sobre los **434** ficheros sanos de la biblioteca
@@ -82,10 +95,11 @@ en vez de ruido) que fingir magia.
    hallazgos, las decisiones, y las **trampas técnicas** que se aprendieron por las
    malas (léelas antes de tocar código). Este documento reemplaza la "memoria" que
    antes vivía fuera del repo.
-4. **`PLAN-v0.4.md`** — el AHORA: qué está cerrado, qué sigue y **en qué orden**, con
+4. **`PLAN-v0.5.md`** — el AHORA: qué está cerrado, qué sigue y **en qué orden**, con
    los criterios de por qué ese orden. Si vas a ponerte a trabajar, este es el que dice
    por dónde empezar. Incluye una sección de **lo que NO se comprobó**; léela antes de
-   fiarte de un "✅".
+   fiarte de un "✅". (`PLAN-v0.4.md` queda como histórico: está cerrado salvo su paso 15,
+   que necesita hardware que falle.)
 
 Y dos carpetas de material real, que valen más que cualquier banco inventado:
 `casos/rescate-2026-08/` (el censo y el mapa de un rescate de verdad, 5 MB) y
@@ -212,12 +226,14 @@ Se apaga con `-no-check`.
 
 1. Lee este archivo, luego `PROYECTO.md`, luego `BITACORA.md`. Con eso tienes TODO
    el contexto (no hay memoria externa que te falte).
-2. **El trabajo abierto está en `PLAN-v0.4.md`, no lo deduzcas.** Lo siguiente es el
-   **paso 9: el segmentador H.264 sin AUD** (verificable sin el disco dañado). Después
-   vienen las piezas **C** (plan por valor) y **E** (clonador en C++) de
-   `DISENO-v0.3-RESCATE-MEDIO.md` §4, más lo que depende de Juan (validar H.264 con un
-   clip XAVC S real; alojar la biblioteca de perfiles). El auto-emparejamiento (`-refs`),
-   todo v0.2 y el bloque 1 de v0.4 YA están hechos — **no los rehagas**.
+2. **El trabajo abierto está en `PLAN-v0.5.md`, no lo deduzcas.** Lo siguiente es el
+   **bloque A: cerrar límites conocidos** — y de ese bloque, **A1, la deriva del
+   reenganche**, que es LA limitación del segmentador (60 de 434 ficheros sanos no cuadran
+   exactos, y cuando falla produce algo creíble: el error que no se ve). Es medible hoy con
+   `sh barrido-nal.sh`. Después vienen A2 (el colapso de `-dst`, que necesita una decisión
+   de producto antes de tocar código) y A3/A4, que son baratos y llevan demasiado tiempo
+   anotados. Todo v0.1 a v0.4 y las cinco capacidades de v0.5 YA están hechos — **no los
+   rehagas**; `PLAN-v0.4.md` queda como histórico.
 3. Antes de tocar `src/rsv.cpp`, lee las **trampas técnicas** en BITACORA.md §3 —
    son bugs no obvios que ya se pisaron una vez.
 4. Ciclo de trabajo del proyecto (respétalo): implementar → compilar → correr el

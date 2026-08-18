@@ -7,11 +7,19 @@
 > cada línea de código no obvia.
 >
 > Última actualización: **2026-08-16**. Repo: `AndrewCis/sony-video-rescue` (privado),
-> **60 commits**. Hito más reciente: **v0.4 bloque 2 y la GUI al día** — segmentador H.264
-> sin AUD (**374 de 434** ficheros sanos exactos muestra a muestra; ⚠️ el "14 de 14" que se
-> daba antes era una muestra sesgada y eran 189 — ver trampas 96-102),
-> `-recovery-plan`, `-check`/`-check-full`, y
-> los DIEZ modos de la interfaz con un banco que la EJECUTA sin pantalla. Antes, el
+> **78 commits**. Version: **v0.5** (ver `PLAN-v0.5.md`; `PLAN-v0.4.md` queda cerrado salvo
+> su paso 15, que necesita hardware que falle).
+>
+> **v0.5** trae cinco cosas que no estaban en ningun plan, y todas salieron de perseguir una
+> cifra mal medida: el **segmentador H.264 arreglado** (de 189 a **374 de 434** ficheros
+> sanos exactos muestra a muestra; el "14 de 14" que se daba antes era una muestra sesgada),
+> **audio en `-avc-rebuild`** sacado de los huecos del recorrido, la comprobacion diciendo
+> **en que segundo** falla, y el informe de **los megabytes que el disco no pudo leer**.
+> Trampas 96-107, y casi todas son la misma familia: **datos falsos que se leen sin dar
+> error**.
+>
+> Antes, **v0.4**: `-recovery-plan`, `-check`/`-check-full`, y los DIEZ modos de la interfaz
+> con un banco que la EJECUTA sin pantalla. Y el
 > **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
 > adversariales, todos medidos (commit `d95bb3b`);
 > trampas 74-95 (las 78-87 son deuda de documentación saldada auditando el
@@ -24,7 +32,7 @@
 > MPEG-TS completo con audio AAC y **AC-3**, auto-emparejamiento de referencia (`-refs`),
 > GUI con los cuatro modos, y audio verificado por oído sobre datos reales.
 >
-> **Qué sigue y en qué orden: `PLAN-v0.4.md`.**
+> **Qué sigue y en qué orden: `PLAN-v0.5.md`.**
 >
 > **Para compilar: `.\build.ps1`** (no `make` a secas — ver trampas 27 y 28).
 > **Para la regresión: `testbed\run-harness.ps1 -Exe ...\untrunc-60.exe`** (el `-Exe` es
@@ -1460,7 +1468,7 @@ Nota: solo sobrevivieron ~66s de los ~8.4min de timecode de esa grabación (el r
 pisaron los videos nuevos = los 2 huecos internos eran grandes) — es lo que físicamente
 quedó, correcto.
 
-**Otros frentes del roadmap** — ⚠️ **la lista viva y ordenada está en `PLAN-v0.4.md`**;
+**Otros frentes del roadmap** — ⚠️ **la lista viva y ordenada está en `PLAN-v0.5.md`**;
 esto es solo el estado resumido (ver también PROYECTO.md §9):
 - ⬜ **Paso 9: segmentador H.264 sin AUD** — lo siguiente. Cierra la limitación más gorda
   del camino genérico (trampa 59) y explica 4 de los 16 clips no recuperados del rescate

@@ -9,7 +9,7 @@ Untrunc
 > **La documentación del proyecto está en español y empieza en
 > [`LEEME-PRIMERO.md`](LEEME-PRIMERO.md)** → [`PROYECTO.md`](PROYECTO.md) (el qué y el
 > porqué) → [`BITACORA.md`](BITACORA.md) (hallazgos y trampas) →
-> [`PLAN-v0.4.md`](PLAN-v0.4.md) (qué sigue y en qué orden).
+> [`PLAN-v0.5.md`](PLAN-v0.5.md) (qué sigue y en qué orden).
 >
 > Lo que viene a continuación es el README heredado del upstream, que sigue siendo válido
 > para el uso básico.
