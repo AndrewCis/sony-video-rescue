@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cctype>
+#include <memory>
+#include <vector>
 
 #include "file.h"
 
@@ -124,4 +126,135 @@ off_t badBytesIn(const vector<BadRange>& bad, off_t beg, off_t end) {
 	for (; it != bad.end() && it->beg < end; ++it)
 		total += min(end, it->end) - max(beg, it->beg);
 	return total;
+}
+
+// --- regiones a cero ----------------------------------------------------------------
+
+ZeroScan scanZeroHoles(const string& path, off_t min_run) {
+	ZeroScan z;
+	if (min_run <= 0) min_run = 64 * 1024;
+
+	unique_ptr<FileRead> fp;
+	try { fp.reset(new FileRead(path)); } catch (...) { return z; }
+	FileRead& f = *fp;
+	z.file_len = f.length();
+	if (z.file_len <= 0) return z;
+
+	const size_t BUF = 1u << 20;
+	vector<uchar> buf(BUF);
+	off_t pos = 0;
+	off_t run_start = -1, run_len = 0;
+
+	// El tramo puede cruzar la frontera del buffer, asi que el estado vive FUERA del bucle
+	// de lectura. Contarlos por buffer daria tramos de exactamente 1 MB siempre, que es
+	// justo el numero que se quiere medir — y saldria bien por accidente en este caso y mal
+	// en cuanto el rescate hubiera leido con otro tamano.
+	auto cerrar = [&]() {
+		if (run_start >= 0 && run_len >= min_run) {
+			ZeroHole h;
+			h.off = run_start;
+			h.len = run_len;
+			h.tail = (run_start + run_len >= z.file_len);
+			z.holes.push_back(h);
+			z.total += run_len;
+			if (!h.tail) z.inside += run_len;
+		}
+		run_start = -1;
+		run_len = 0;
+	};
+
+	try {
+		while (pos < z.file_len) {
+			const size_t want = (size_t)min<off_t>((off_t)BUF, z.file_len - pos);
+			f.seek(pos);
+			f.readChar((char*)buf.data(), want);
+			for (size_t i = 0; i < want; i++) {
+				if (buf[i] == 0) {
+					if (run_start < 0) { run_start = pos + (off_t)i; run_len = 0; }
+					run_len++;
+				} else {
+					cerrar();
+				}
+			}
+			pos += (off_t)want;
+		}
+	} catch (...) {}
+	cerrar();
+
+	// La ALINEACION comun de los tramos. Es lo que delata el tamano de bloque con el que se
+	// leyo el disco, y por tanto que esto es dano de lectura y no un cero cualquiera: si
+	// TODOS los agujeros empiezan en multiplo de 1 MB, no es casualidad.
+	//
+	// Se calcula sobre los que estan en medio: el del final suele ser relleno de la camara y
+	// no tiene por que respetar ninguna frontera.
+	off_t common = 0;
+	for (const ZeroHole& h : z.holes) {
+		if (h.tail) continue;
+		off_t a = 1;
+		while (a < (off_t)(1 << 24) && (h.off % (a * 2)) == 0) a *= 2;
+		common = common ? min(common, a) : a;
+	}
+	if (common >= 4096) z.align = common;
+	return z;
+}
+
+void printZeroScan(const ZeroScan& z) {
+	if (z.file_len <= 0) return;
+	if (z.holes.empty()) {
+		logg(I, "regiones a cero: ninguna de mas de 64 KB (el fichero se leyo entero)\n");
+		return;
+	}
+
+	// Un tramo al final NO es automaticamente relleno, y decirlo era el error de la primera
+	// version: sobre un clip cuyo propio nombre declara un 48 % de dano, anunciaba "58,96 MB
+	// (48,34 %) ... probablemente relleno de la camara". Ninguna camara rellena 59 MB.
+	//
+	// El relleno legitimo del 'mdat' es pequeno —lo mas grande medido en este proyecto fueron
+	// 3 MB— asi que por encima de 8 MB o del 10 % del fichero, lo que hay es disco que no se
+	// pudo leer. Por debajo no se puede distinguir por el tamano, y entonces se dice que no
+	// se puede distinguir en vez de elegir la respuesta agradable.
+	const off_t GRANDE = 8LL * 1024 * 1024;
+	auto esRelleno = [&](const ZeroHole& h) {
+		return h.tail && h.len < GRANDE && h.len < z.file_len / 10;
+	};
+
+	off_t ilegible = 0;
+	for (const ZeroHole& h : z.holes) if (!esRelleno(h)) ilegible += h.len;
+
+	const double pct = 100.0 * (double)z.total / (double)z.file_len;
+	logg(I, "regiones a cero: ", (int)z.holes.size(), " tramo(s), ",
+	     z.total / (1024.0 * 1024), " MB (", pct, " % del fichero)\n");
+	if (z.align)
+		logg(I, "  empiezan en multiplo de ", z.align / 1024, " KB: esa es la huella de un "
+		        "rescate que leyo el disco por bloques de ese tamano y escribio ceros donde no "
+		        "pudo leer\n");
+
+	const size_t n = min(z.holes.size(), (size_t)12);
+	for (size_t i = 0; i < n; i++) {
+		const ZeroHole& h = z.holes[i];
+		logg(I, "  ", h.off, " .. ", h.off + h.len, "  (", h.len / (1024.0 * 1024), " MB)",
+		     !h.tail ? "  <- EN MEDIO, con datos buenos a los dos lados"
+		             : (esRelleno(h) ? "  <- al final y pequeno: relleno del 'mdat' o los"
+		                               " ultimos bloques ilegibles, por el tamano no se distingue"
+		                             : "  <- al final, y demasiado grande para ser relleno"),
+		     "\n");
+	}
+	if (z.holes.size() > n)
+		logg(I, "  ... y ", (int)(z.holes.size() - n), " tramo(s) mas\n");
+
+	if (ilegible > 0) {
+		logg(W, "  ", ilegible / (1024.0 * 1024), " MB que el disco NO pudo leer. Ahi es donde "
+		        "salen los cortes de sonido y los fotogramas rotos, y es exactamente lo que "
+		        "habria que releer si el disco vuelve a conectarse\n");
+		if (z.inside > 0)
+			logg(W, "  de esos, ", z.inside / (1024.0 * 1024), " MB estan EN MEDIO: esos no se "
+			        "notan al final del video sino en mitad de la reproduccion\n");
+	} else {
+		// No es lo mismo "no lo hay" que "no se puede afirmar". Un tramo pequeno al final
+		// cabe en las dos explicaciones, y elegir la agradable seria justo lo que este
+		// proyecto lleva toda la vida evitando (trampa 93).
+		logg(I, "  ninguno se puede AFIRMAR que sea dano de lectura — que no es lo mismo que "
+		        "decir que no lo hay: un tramo pequeno al final cabe en las dos "
+		        "explicaciones y por el tamano no se decide\n");
+	}
 }

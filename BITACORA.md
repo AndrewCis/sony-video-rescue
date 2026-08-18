@@ -1222,6 +1222,39 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      mudo, y el mensaje dice por qué. **Ese clip no tiene audio; no es que no sepamos
      encontrarlo.**
 
+105. **El disco deja firma: los bloques que no pudo leer son ceros ALINEADOS.** Juan escuchó
+     los clips reconstruidos y reportó dos cosas —medio segundo de silencio y artefactos "casi
+     al final"— que ninguna comprobación automática veía. Perseguirlas llevó a una firma que
+     estaba en los ficheros desde el rescate y que nadie miraba: cuando el rescate se topa con
+     un sector ilegible escribe ceros y sigue, así que el daño queda registrado como **bloques
+     enteros a cero y alineados al tamaño con el que se leyó el disco**.
+
+     Medido en `c1013`: 1.048.576 ceros exactos empezando en el offset 63.963.136, que es el
+     megabyte 61 clavado. Ese único megabyte se traga el bloque de audio del segundo 13,51 —el
+     silencio que Juan oyó— y ~27 fotogramas, que es el fotograma roto medido en el 14,014.
+     **Las dos cosas que reportó son el mismo megabyte que el disco no pudo leer.**
+
+     Lo que lo convierte en diagnóstico y no en anécdota es la ALINEACIÓN: que todos los
+     tramos empiecen en múltiplo de 1 MB no es casualidad, es el tamaño de bloque de la
+     lectura. Sin ese detalle, unos ceros son solo unos ceros.
+
+     Y de paso queda dicho **qué releer** si el disco vuelve a conectarse, que hasta ahora era
+     una pregunta sin respuesta por fichero.
+
+106. **"Al final" no significa "relleno": la primera versión llamó relleno a 59 MB.** La regla
+     inicial era cómoda — un tramo de ceros que llega al final del fichero es el `mdat`
+     sobredimensionado de la cámara, no daño — y sobre un clip cuyo propio nombre declara
+     `DANADO-48pct` anunció *"58,96 MB (48,34 %) ... probablemente relleno de la cámara"*.
+     Ninguna cámara rellena 59 MB. El porcentaje coincidía con la etiqueta hasta la décima y
+     aun así el mensaje decía lo contrario.
+
+     El relleno legítimo es pequeño (lo más grande medido en este proyecto fueron 3 MB), así
+     que por encima de 8 MB o del 10 % del fichero lo que hay es disco ilegible. Por debajo
+     **no se puede distinguir por el tamaño**, y ahí el mensaje dice justamente eso en vez de
+     elegir la explicación agradable: *"cabe en las dos explicaciones y por el tamaño no se
+     decide"*. Es la trampa 93 otra vez —un dato que no se pudo determinar no absuelve a
+     nadie— pero estrenada en código nuevo el mismo día que se escribió.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

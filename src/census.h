@@ -66,4 +66,37 @@ bool jsonNum(const std::string& line, const std::string& key, long long* out);
 bool jsonStr(const std::string& line, const std::string& key, std::string* out);
 bool jsonBool(const std::string& line, const std::string& key);
 
+
+// --- REGIONES A CERO: la huella que deja un disco que no se pudo leer ---------------
+//
+// Cuando el rescate se topa con un sector ilegible, escribe CEROS en su sitio y sigue. Eso
+// deja una firma reconocible en el fichero recuperado: bloques enteros a cero, y ALINEADOS
+// al tamano con el que se leyo el disco. Medido en un .MOV real del rescate: 1.048.576
+// ceros exactos empezando en el offset 63.963.136, que es el megabyte 61 clavado.
+//
+// Por que merece la pena decirlo: convierte "hay artefactos por el final" en "el megabyte
+// 61 no se pudo leer". Y ademas dice QUE releer si algun dia el disco vuelve a conectarse.
+//
+// OJO CON UNA COSA, y es la razon de que 'tail' exista: los ceros NO siempre son dano. Una
+// camara sobredimensiona el 'mdat' mientras graba y lo que sobra se queda a cero, asi que
+// una region de ceros AL FINAL es probablemente relleno legitimo. La que no tiene excusa es
+// la que esta EN MEDIO, con datos buenos a los dos lados.
+struct ZeroHole {
+	off_t off = 0;
+	off_t len = 0;
+	bool tail = false;      // llega hasta el final del fichero (puede ser relleno, no dano)
+};
+
+struct ZeroScan {
+	std::vector<ZeroHole> holes;
+	off_t total = 0;        // bytes a cero contados (solo de los tramos que superan el minimo)
+	off_t inside = 0;       // los que estan EN MEDIO, que son los que de verdad preocupan
+	off_t file_len = 0;
+	off_t align = 0;        // alineacion comun de los tramos (0 = no se aprecia ninguna)
+};
+
+// Recorre el fichero entero buscando tramos a cero de al menos 'min_run' bytes. Es una
+// lectura secuencial: cuesta lo que cuesta leer el fichero.
+ZeroScan scanZeroHoles(const std::string& path, off_t min_run = 64 * 1024);
+void printZeroScan(const ZeroScan& z);
 #endif // CENSUS_H

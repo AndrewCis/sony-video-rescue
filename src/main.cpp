@@ -34,6 +34,7 @@
 #include "mp4carve.h"
 #include "extract.h"
 #include "nalfind.h"
+#include "census.h"
 #include "plan.h"
 #include "profile.h"
 
@@ -443,6 +444,11 @@ int main(int argc, char *argv[]) {
 		// unica forma de contestarla era reparar y mirar el informe.
 		if (check_only) {
 			printRepairCheck(verifyRepairOutput(ok, corrupt.empty() ? string() : corrupt, check_full));
+			// Con '-check-full' el fichero se lee entero de todas formas, asi que buscar las
+			// regiones a cero sale casi gratis — y es lo que convierte "hay artefactos por el
+			// final" en "el megabyte 61 no se pudo leer". En la comprobacion rapida NO se
+			// hace: ahi el compromiso es justamente no leerse gigas (trampa 69).
+			if (check_full) printZeroScan(scanZeroHoles(ok));
 			return 0;
 		}
 		if (profile_index) {indexProfileLibrary(ok); return 0;}

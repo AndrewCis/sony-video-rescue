@@ -59,6 +59,23 @@ USAR:
      ESCUCHA. El programa mide que las duraciones cuadren y que los bytes correlacionen
      como PCM; que suene bien es tu oido, igual que en la saga del audio de julio.
 
+  QUE MERECE LA PENA RELEER DEL DISCO ('-check-full' sobre el fichero DANADO):
+
+     Al final del informe salen las REGIONES A CERO. Cuando el rescate no puede leer un
+     sector escribe ceros y sigue, asi que el dano queda grabado en el fichero como bloques
+     enteros a cero ALINEADOS al tamano con el que se leyo el disco. Eso convierte "hay
+     artefactos por el final" en "el megabyte 61 no se pudo leer", y dice exactamente que
+     habria que releer si el disco vuelve a conectarse.
+
+     Medido en un clip real: un unico megabyte ilegible en medio se llevaba por delante
+     medio segundo de sonido Y un fotograma, con casi un segundo de separacion entre los dos
+     sintomas. Sin este informe parecian dos averias distintas.
+
+     Lo que el informe NO hace es adivinar: un tramo de ceros PEQUENO al final puede ser
+     relleno legitimo del 'mdat' (las camaras lo sobredimensionan mientras graban) o los
+     ultimos bloques ilegibles, y por el tamano no se distingue. Ahi lo dice en vez de
+     elegir. Uno grande al final si es dano: ninguna camara rellena 59 MB.
+
      Los tres primeros de los modos de imagen trabajan sobre una imagen YA ESCANEADA: necesitan
      el censo GENERICO (<imagen>.mp4map.json), que se hace una vez con el modo Escanear.
      Si falta, la GUI lo dice y te lleva a escanear, en vez de dejar que el motor falle
