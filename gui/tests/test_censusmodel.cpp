@@ -586,7 +586,11 @@ int main(int argc, char** argv) {
 			checkI(c.rows.size(), 3, QStringLiteral("filas"));
 			if (c.rows.size() == 3) {
 				const CensusRow& a = c.rows.at(0);
-				checkI(a.index, 0, QStringLiteral("index -3 -> 0"));
+				// Un indice que NO se pudo leer vale -1, o sea "no se sabe" (arreglo A3a).
+				// Antes recortaba a 0, que es un indice PERFECTAMENTE VALIDO: el clip 0. O sea
+				// que "no lo pude leer" y "es el primero" salian indistinguibles. Es la trampa
+				// 93 y su modulo hermano ya lo hacia bien en el mismo commit.
+				checkI(a.index, -1, QStringLiteral("index -3 -> -1 (no se sabe, NO 0)"));
 				checkI(a.off, 0, QStringLiteral("off -5 -> 0"));
 				checkI(a.end, 0, QStringLiteral("end 1e300 -> 0 (fuera del rango exacto)"));
 				checkI(a.bytes, 0, QStringLiteral("bytes \"hola\" -> 0, no un numero inventado"));
@@ -601,19 +605,25 @@ int main(int argc, char** argv) {
 				checkS(a.status(), QStringLiteral("SOSPECHOSO: no se pudo leer su offset"),
 				       QStringLiteral("offset ilegible: el estado dice el motivo, no 'sin alinear'"));
 
-				checkI(c.rows.at(1).index, 2147483647, QStringLiteral("index enorme -> INT_MAX, sin desbordar"));
+				// Idem por arriba: INT_MAX era un numero concreto inventado para un dato
+				// ilegible. Ahora dice -1 igual que por abajo — un solo valor para "no se sabe".
+				checkI(c.rows.at(1).index, -1, QStringLiteral("index enorme -> -1 (no se sabe, NO INT_MAX)"));
 				checkI(c.rows.at(1).bytes, 0, QStringLiteral("bytes -7 -> 0"));
 
 				checkI(c.rows.at(2).bytes, 0, QStringLiteral("end < off -> bytes 0, nunca negativo"));
 				checkS(c.rows.at(2).status(), QStringLiteral("vacio"), QStringLiteral("status con 0 bytes"));
 
+				// OJO: 'index' ya NO entra en esta cuenta. Desde el arreglo A3a, -1 en index
+				// significa "no se sabe" y es un valor LEGITIMO, no un imposible. Contarlo
+				// aqui convertiria el arreglo en un fallo del banco. Los demas campos si
+				// siguen sin poder ser negativos.
 				int negativos = 0;
 				for (qsizetype i = 0; i < c.rows.size(); i++) {
 					const CensusRow& r = c.rows.at(i);
 					if (r.off < 0 || r.end < 0 || r.bytes < 0 || r.blocks < 0 || r.seconds < 0 ||
-					    r.index < 0 || r.continuation_of < -1) negativos++;
+					    r.continuation_of < -2) negativos++;
 				}
-				checkI(negativos, 0, QStringLiteral("campos con valores imposibles"));
+				checkI(negativos, 0, QStringLiteral("campos con valores imposibles (index -1 = 'no se sabe', no cuenta)"));
 			}
 		}
 		{

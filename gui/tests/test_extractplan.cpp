@@ -60,6 +60,14 @@ void say(bool good, const QString& what, const QString& got, const QString& want
 
 void yes(bool cond, const QString& what) { say(cond, what, QString(), QString()); }
 
+// Un porcentaje que NO se pudo leer ya no vale 0.0 ni 100.0: vale NaN, o sea "no se sabe"
+// (arreglo A3b). Pintarlo como 0 % era elegir el valor mas tranquilizador posible para un dato
+// que nadie pudo leer — trampa 93. Y NaN necesita comprobacion propia porque no es igual ni a
+// si mismo, asi que el eqd() de siempre da falso con cualquier esperado.
+void esNoSeSabe(double got, const QString& what) {
+	say(std::isnan(got), what, QString::number(got), QStringLiteral("nan (no se sabe)"));
+}
+
 void eqs(const QString& got, const QString& want, const QString& what) {
 	say(got == want, what, got, want);
 }
@@ -246,7 +254,11 @@ int main(int argc, char** argv) {
 
 		yes(p.ok(), "se lee");
 		eqn(p.rows.size(), 6, "filas");
-		eqn(p.clean, 2, "limpios");
+		// La fila [5] es "(sin espacio)": el motor ya dijo que ese video NO cabe en el destino.
+		// Desde el arreglo A3c deja de contarse como extraible — antes inflaba el boton y los
+		// totales prometiendo mas videos y mas megas de los que se iban a escribir, sobre LA
+		// autorizacion para escribir cientos de GB. Por eso 'limpios' baja de 2 a 1.
+		eqn(p.clean, 1, "limpios (la fila '(sin espacio)' ya no cuenta)");
 		eqn(p.to_repair, 1, "para reparar (DANADO)");
 		eqn(p.incomplete, 1, "estructura incompleta");
 		eqn(p.suspicious, 1, "sospechosos");
@@ -265,22 +277,27 @@ int main(int argc, char** argv) {
 		eqs(p.rows.at(3).destSubdir(), "para-reparar", "estructura incompleta -> para-reparar/");
 		eqs(p.rows.at(4).destSubdir(), "sospechosos", "sospechoso -> sospechosos/ (NO para-reparar)");
 		eqs(p.rows.at(5).filename, "(sin espacio)", "la fila sin espacio se conserva tal cual");
-		eqd(p.total_mb, 21.0, "total en MB (1+2+3+4+5+6 MiB)");
-		eqs(p.confirmLabel(), "Extraer 6 videos (21 MB)", "texto del boton");
+		// 21 MiB eran los seis; la fila "(sin espacio)" son 6 MiB que no se van a escribir.
+		eqd(p.total_mb, 15.0, "total en MB, sin la fila que no cabe (1+2+3+4+5 MiB)");
+		eqs(p.confirmLabel(), "Extraer 5 videos (15 MB)", "texto del boton, con la cifra REAL");
 
 		const QStringList s = p.summaryLines();
-		eqn(s.size(), 5, "una linea por veredicto, 'con huecos' incluido");
-		if (s.size() == 5) {
-			eqs(s.at(0), "limpio: 2 videos (7.0 MB)  ->  carpeta principal", "resumen 1");
+		// Seis lineas, no cinco: se anade una de AVISO por la fila que no cabe. Ese aviso es
+		// el punto del arreglo — el video no desaparece del informe, solo deja de contarse
+		// como si se fuera a escribir.
+		eqn(s.size(), 6, "una por veredicto + el aviso de lo que no cabe");
+		if (s.size() == 6) {
+			eqs(s.at(0), "limpio: 1 video (1.0 MB)  ->  carpeta principal", "resumen 1");
 			eqs(s.at(1), "con huecos: 1 video (2.0 MB)  ->  carpeta principal", "resumen 2");
 			eqs(s.at(2), "estructura incompleta: 1 video (4.0 MB)  ->  para-reparar/", "resumen 3");
 			eqs(s.at(3), "DANADO: 1 video (3.0 MB)  ->  para-reparar/", "resumen 4");
 			eqs(s.at(4), "sospechoso: 1 video (5.0 MB)  ->  sospechosos/", "resumen 5");
 		}
 		// El aviso que la cabecera no puede dar: los contadores no suman las filas porque
-		// 'con huecos' no tiene contador propio. Si algun dia se le da uno, esto lo dice.
-		eqn(p.clean + p.to_repair + p.incomplete + p.suspicious, 5,
-		    "los 4 contadores suman 5 de 6 filas ('con huecos' no tiene contador)");
+		// 'con huecos' no tiene contador propio, y ahora ademas la fila que no cabe queda
+		// fuera de los cuatro.
+		eqn(p.clean + p.to_repair + p.incomplete + p.suspicious, 4,
+		    "los 4 contadores suman 4 de 6 filas ('con huecos' sin contador, '(sin espacio)' fuera)");
 	}
 
 	// ---------------------------------------------------------------------------------
@@ -433,10 +450,10 @@ int main(int argc, char** argv) {
 		eqn(p.rows.at(0).index, 0, "un indice negativo vale 0, no -7");
 		eqn(p.rows.at(0).bytes, 0, "bytes negativos valen 0");
 		eqd(p.rows.at(0).mb, 0.0, "MB negativos valen 0");
-		eqd(p.rows.at(0).pct_unreadable, 0.0, "'pctpct' vale 0");
+		esNoSeSabe(p.rows.at(0).pct_unreadable, "'pctpct' no se pudo leer: NaN, no 0");
 		eqn(p.rows.at(1).index, 0, "'abc' como indice vale 0");
 		eqn(p.rows.at(1).bytes, 0, "un entero que desborda vale 0");
-		eqd(p.rows.at(1).pct_unreadable, 100.0, "'999pct' se recorta a 100");
+		esNoSeSabe(p.rows.at(1).pct_unreadable, "'999pct' es imposible: NaN, no 100");
 		eqn(p.rows.at(2).bytes, 0, "1 PiB + 1 no es un tamano de video: 0");
 		eqd(p.rows.at(2).mb, 0.0, "y la columna MB, igual de absurda, tampoco cuela");
 		eqd(p.total_mb, 0.0, "el total no se lo lleva un numero de basura");

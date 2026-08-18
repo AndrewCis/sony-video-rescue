@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>   // quiet_NaN: el "no se pudo leer" de parsePct (ver ahi por que NaN)
 
 // POR QUE ESTO ES UN AUTOMATA Y NO UN split(',')
 //
@@ -99,6 +100,31 @@ QString normVerdict(const QString& raw) {
 	return t.simplified();
 }
 
+// La columna 'fichero' puede no traer un fichero. Cuando NINGUN destino tenia hueco para un
+// clip, el motor escribe csvQuote("(sin espacio)") en esa columna (src/extract.cpp:301-313),
+// lo avisa por consola ("SIN ESPACIO en ningun destino"), lo cuenta en el resumen y termina
+// con exit 1. O sea: el motor YA dijo que ese video no se va a escribir.
+//
+// Sin esta comprobacion esa fila entraba al plan como una mas y se contaba tres veces como
+// extraible. MEDIDO en el banco (caso 'HOSTIL: cuatro veredictos', fila [5] = 6 MiB con
+// fichero=[(sin espacio)] y veredicto 'limpio'): el boton decia "Extraer 6 videos (21 MB)" y
+// el resumen "limpio: 2 videos (7.0 MB)  ->  carpeta principal", que ademas le promete una
+// carpeta a un fichero que nadie va a escribir. En el caso real esos no son 6 MB de mas: es
+// el boton que autoriza cientos de GB diciendo una cifra que no va a cumplir.
+//
+// Se compara NORMALIZADO por el mismo motivo que el veredicto (ver normVerdict): el rotulo es
+// una cadena del motor, y si manana pierde los parentesis o sale en mayusculas, esto NO puede
+// volver a contar como extraible un clip que no cabe. Los parentesis se quitan a proposito,
+// asi que "(sin espacio)" y "SIN ESPACIO" se leen igual. Falso positivo no hay: los nombres
+// que genera el motor llevan siempre "_cNNNN" y su extension (src/extract.cpp:70-79), asi que
+// ninguno normaliza a "sin espacio".
+bool isNoSpaceName(const QString& filename) {
+	QString t = normVerdict(filename);
+	t.remove(QChar(u'('));
+	t.remove(QChar(u')'));
+	return t.simplified() == QString("sin espacio");
+}
+
 // Orden en que se pinta el resumen. Fijo a proposito: si dependiera del orden de aparicion,
 // el mismo disco daria un resumen distinto segun que clip cayera primero, y dos corridas que
 // no se pueden comparar no sirven para decidir nada.
@@ -143,16 +169,54 @@ double toMbSafe(const QString& s) {
 
 // 'pct_ilegible' no es un numero: es texto tipo "12.5pct". El sufijo no es un capricho, el
 // mismo texto va al NOMBRE del fichero y '%' no se puede usar ahi (cmd.exe lo expande).
+//
+// LA EXCEPCION A LA REGLA DE ARRIBA, y la razon de que esta funcion no se parezca a las tres
+// anteriores: aqui "lo que no se pudo leer vale 0" es una MENTIRA. Un 0 en las otras columnas
+// resta (un tamano de 0 no infla el boton); un 0 aqui SUMA tranquilidad: "0 % ilegible" se
+// lee como "este clip esta entero", que es el valor mas reconfortante que existe en esta
+// tabla. Y se alcanzaba por dos caminos:
+//   - el campo con basura. MEDIDO en el banco (caso 'HOSTIL: numeros absurdos', fila con
+//     "pctpct"): la comprobacion decia   ok  'pctpct' vale 0 = [0.0000];
+//   - la columna 'pct_ilegible' ausente de la cabecera: columnOf devuelve -1, fieldAt devuelve
+//     QString() y esto devolvia un 0 redondo. O sea, columna que falta = "0 % de dano".
+// Es la trampa 93 (un dato que no se pudo leer no absuelve a nadie) en su version literal:
+// aquel trio incluia ya "un porcentaje de dano ilegible pintado como 0 %".
+//
+// Por que NaN y no -1 ni 0: el sitio donde acaba esto (ExtractRow::pct_unreadable) es un
+// double pelado, sin ningun "lo se / no lo se" al lado, y NaN es el unico valor de un double
+// que no se puede confundir con una medida: toda comparacion contra el es falsa (no cuela por
+// debajo de ningun umbral de "poco dano") y toda suma que lo toque sale NaN (no se promedia en
+// silencio). Quien lo pinte tiene que preguntar std::isnan() y escribir "no se pudo leer", NO
+// un numero. Si algun dia ExtractRow gana un 'bool pct_known', el "no lo se" se muda ahi y
+// esto vuelve a devolver un double normal.
+//
+// LO QUE ESTO NO PUEDE ARREGLAR, y hay que decirlo: el mismo "0 % tranquilizador" nace tambien
+// en el motor. pctText() devuelve "0pct" cuando no hay denominador (src/extract.cpp:35-36:
+// 'if (total <= 0) return "0pct";'), o sea que un porcentaje que NO se pudo calcular llega al
+// CSV como un cero. Aqui se lee como el 0 que es, y este lector no puede saber que no se midio.
+//
+// Se mira y se deja: HOY los dos casos se distinguen por el formato (el cero medido sale
+// "0.0pct" porque p<1.0 usa "%.1fpct" (src/extract.cpp:38-40) y el no medido sale "0pct" a
+// secas), pero eso es una coincidencia de dos printf en otro fichero, no un contrato, y atar
+// esta lectura a ese detalle es la trampa 107 (un texto del motor y un lector de la interfaz
+// unidos por una cadena literal). Ademas no se puede medir desde aqui: los 4 .extract.csv del
+// repo traen 11 filas y las 11 dicen "0.0pct", asi que no hay ni un caso del otro. El arreglo
+// de verdad es del motor, y es barato: que emita un "no se pudo medir" distinguible.
 double parsePct(const QString& s) {
+	// "no lo se", explicito y con nombre para que no haya que adivinar el 0.0/0 de un return.
+	const double unknown = std::numeric_limits<double>::quiet_NaN();
 	QString t = s.trimmed();
 	if (t.endsWith(QString("pct"), Qt::CaseInsensitive)) t.chop(3);
 	t.replace(QChar(u','), QChar(u'.'));   // por si algun dia sale con coma decimal
 	bool ok = false;
 	const double v = t.trimmed().toDouble(&ok);
-	if (!ok || !std::isfinite(v) || v < 0) return 0.0;
-	// Un porcentaje por encima de 100 es basura leida como numero, no un dato: se recorta en
-	// vez de pintarse, porque "3814 % ilegible" en la tabla no informa de nada.
-	return v > 100.0 ? 100.0 : v;
+	if (!ok || !std::isfinite(v) || v < 0) return unknown;
+	// Un porcentaje por encima de 100 es basura leida como numero, no un dato. Antes se
+	// recortaba a 100 para que la tabla no dijera "3814 % ilegible", y el recorte arreglaba lo
+	// que se veia y no lo que se afirmaba: un "100 % ilegible" es una cifra concreta sobre un
+	// clip cuyo dano NADIE midio (el numero que habia era basura). Ilegible es ilegible.
+	if (v > 100.0) return unknown;
+	return v;
 }
 
 // La columna se busca POR NOMBRE, no por posicion. Si el motor añade una columna en medio
@@ -210,10 +274,41 @@ struct Bucket {
 	bool mixed = false;   // cubo de arrastre: varios veredictos distintos, sin destino comun
 };
 
+// Cuantos clips del informe NO caben en ningun destino, y cuanto pesan.
+//
+// Se RECALCULA en cada sitio en vez de guardarse en ExtractPlan: la cuenta tiene que salir de
+// las mismas filas que se van a pintar, y un contador guardado aparte se queda viejo en cuanto
+// alguien filtre o reordene 'rows', que es exactamente la forma en que 'dropped' llego a
+// mentir (se contaba en la lectura y se tiraba despues). Son unos miles de filas como mucho;
+// recorrerlas otra vez no se nota, y que el numero del boton y el del resumen no puedan
+// discrepar si se nota.
+struct NoSpaceTally {
+	int count = 0;
+	double mb = 0.0;
+};
+
+NoSpaceTally tallyNoSpace(const QVector<ExtractRow>& rows) {
+	NoSpaceTally t;
+	for (const ExtractRow& r : rows) {
+		if (!isNoSpaceName(r.filename)) continue;
+		t.count++;
+		t.mb += r.mb;
+	}
+	return t;
+}
+
 }  // namespace
 
 // --- destino real --------------------------------------------------------------------
 
+// LIMITE CONOCIDO Y SIN TAPAR, dicho aqui para que no se descubra pintando: esto contesta
+// "que subcarpeta le tocaria por su veredicto", NO "donde va a acabar". Para una fila cuyo
+// 'fichero' es "(sin espacio)" no va a acabar en ninguna parte (el motor ya se nego a
+// escribirla) y aun asi aqui sale la subcarpeta de su veredicto ('limpio' -> raiz, que
+// destText pinta como "carpeta principal"). Los totales y el resumen ya la descuentan, pero
+// una tabla fila a fila que pinte esto sin mirar el nombre volveria a prometerle carpeta a un
+// fichero que no se escribe. Arreglarlo de verdad pide un "no va a ninguna parte" que un
+// QString vacio no puede decir (vacio ya significa "raiz"), o sea un campo en ExtractRow.
 QString ExtractRow::destSubdir() const {
 	const QString v = normVerdict(verdict);
 	// TRAMPA 1, la razon de que esto lea el CSV y no la consola: el dry-run rotula
@@ -340,10 +435,14 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 		// "0x0" es como el motor escribe "no lo se" (m.width y m.height a cero). Pintado en una
 		// tabla se lee como una resolucion de verdad, asi que se guarda vacio, que es lo que es.
 		if (r.resolution == "0x0") r.resolution.clear();
+		// OJO: puede salir NaN, y eso NO es un fallo: es "el dano de este clip no se pudo leer"
+		// (ver parsePct). No lo conviertas a 0 aqui ni al pintarlo.
 		r.pct_unreadable = parsePct(fieldAt(rec, c_pct));
 		// OJO: 'fichero' puede venir como "(sin espacio)". No es un nombre: es el motor diciendo
-		// que ningun destino tenia hueco para ese clip. La fila se conserva —es un dato, y de los
-		// importantes— y quien la pinte tiene que enseñarla, no filtrarla en silencio.
+		// que ningun destino tenia hueco para ese clip. La fila se conserva (es un dato, y de los
+		// importantes) y quien la pinte tiene que ensenarla, no filtrarla en silencio; pero NO
+		// cuenta como extraible en ningun total (ver isNoSpaceName y los tres sitios que la
+		// descuentan: el bucle de totales de aqui abajo, confirmLabel y summaryLines).
 		r.filename = fieldAt(rec, c_file).trimmed();
 
 		p.rows.append(r);
@@ -365,12 +464,21 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 	}
 
 	for (const ExtractRow& r : p.rows) {
+		// Los clips que no caben en ningun destino se quedan FUERA de las cuentas. Su fila sigue
+		// en 'rows' (es un dato), pero sumarlos aqui era prometer bytes y ficheros que el motor
+		// ya se nego a escribir: 'total_mb' es la cifra que va en el boton de confirmar y los
+		// cuatro contadores son los que dicen cuantos videos de cada clase va a haber al acabar.
+		// El aviso propio de estos clips lo da summaryLines(), que si los cuenta aparte.
+		if (isNoSpaceName(r.filename)) continue;
 		p.total_mb += r.mb;
 		const QString v = normVerdict(r.verdict);
 		// AVISO PARA QUIEN PINTE ESTO: los cuatro contadores NO tienen por que sumar
 		// rows.size(). 'con huecos' —un clip reproducible pero con bytes ilegibles dentro— no
 		// tiene contador propio en la cabecera, y meterlo en 'clean' seria llamar limpio a algo
-		// que el motor no llama limpio. Para el total, usa rows.size(); para el desglose
+		// que el motor no llama limpio. Y ahora hay un segundo motivo: las filas "(sin espacio)"
+		// siguen en 'rows' pero no entran en ningun cajon, porque no se van a escribir. Asi que
+		// rows.size() TAMPOCO sirve ya como "cuantos videos se extraen": esa cuenta la dan
+		// confirmLabel() y summaryLines(), que descuentan lo que no cabe. Para el desglose
 		// completo, summaryLines(), que si cuenta todos los veredictos que haya.
 		if (v == "limpio") p.clean++;
 		else if (v == "sospechoso") p.suspicious++;
@@ -382,12 +490,30 @@ ExtractPlan readExtractPlan(const QString& csv_path) {
 
 // --- para pintar ---------------------------------------------------------------------
 
+int ExtractPlan::extractable() const {
+	if (!ok()) return 0;
+	return rows.size() - tallyNoSpace(rows).count;
+}
+
 QString ExtractPlan::confirmLabel() const {
 	// Si no hay plan, el boton no puede prometer nada. Devolver "Extraer 0 videos (0 MB)"
 	// seria un boton que parece que hace algo.
 	if (!ok()) return QString("No hay nada que extraer");
-	const QString word = rows.size() == 1 ? QString("video") : QString("videos");
-	return "Extraer " + QString::number(rows.size()) + " " + word + " (" + humanSize(total_mb) + ")";
+	// rows.size() NO es lo que se va a extraer: las filas "(sin espacio)" estan dentro porque son
+	// un dato, pero el motor ya dijo que no caben. Contarlas aqui hacia que el boton prometiera
+	// mas videos y mas megas de los que va a escribir, y este boton es LA autorizacion para
+	// escribir cientos de GB, asi que su cifra tiene que ser la de verdad. 'total_mb' ya viene
+	// descontado desde la lectura; el numero de videos se descuenta aqui.
+	const int n = extractable();
+	if (n <= 0) {
+		// Todas las filas son "(sin espacio)": hay informe y hay videos, pero no cabe ninguno.
+		// "Extraer 0 videos (0.0 MB)" seria otra vez un boton que parece que hace algo; y decir
+		// solo "no hay nada que extraer" sonaria a que la imagen esta vacia, que es falso y manda
+		// a buscar el problema donde no esta. El motivo va en el texto.
+		return QString("Nada que extraer: ningun video cabe en el destino");
+	}
+	const QString word = n == 1 ? QString("video") : QString("videos");
+	return "Extraer " + QString::number(n) + " " + word + " (" + humanSize(total_mb) + ")";
 }
 
 QStringList ExtractPlan::summaryLines() const {
@@ -396,6 +522,11 @@ QStringList ExtractPlan::summaryLines() const {
 
 	QVector<Bucket> b;
 	for (const ExtractRow& r : rows) {
+		// Fuera de los cubos por veredicto, por la misma razon que fuera de los totales: cada
+		// linea de esas termina en "-> carpeta principal" o "-> para-reparar/", o sea en una
+		// promesa de donde va a encontrar el usuario ese fichero. Para un clip que no cabe en
+		// ningun destino no hay carpeta que prometer. Van a su propia linea, mas abajo.
+		if (isNoSpaceName(r.filename)) continue;
 		const QString k = normVerdict(r.verdict);
 		int at = -1;
 		for (int i = 0; i < b.size(); i++) {
@@ -457,10 +588,32 @@ QStringList ExtractPlan::summaryLines() const {
 		out.append(line);
 	}
 
-	// Y lo que NO se pudo leer, dicho en voz alta. Es la unica linea del resumen que no
-	// habla de lo que hay sino de lo que falta, y por eso va la ultima y sin adornos: quien
-	// esta a punto de escribir cientos de GB tiene que saber que este plan no los cubre
-	// todos. Callarlo convertiria un plan parcial en "el plan".
+	// Los que no caben, dichos en voz alta y con la accion que los arregla. El motor ya lo avisa
+	// por consola y ademas devuelve exit 1, pero esto se decide ANTES de lanzarlo: si aqui no se
+	// dice, el usuario acepta un plan del que faltan clips y solo se entera al final, cuando ya
+	// se han escrito los demas. Es el mismo patron que 'dropped' (un hueco se cuenta y se dice,
+	// no se disuelve), y va con su peso porque "no caben 3" y "no caben 300 GB" no se deciden
+	// igual: lo segundo puede significar que hace falta otro disco entero.
+	const NoSpaceTally ns = tallyNoSpace(rows);
+	if (ns.count > 0) {
+		// La frase final es la MISMA que ya imprime el motor al acabar ("anade un destino y
+		// relanza", src/extract.cpp:376) a proposito: si la consola y la ventana llaman de dos
+		// maneras distintas a la misma accion, el usuario no sabe si son un problema o dos.
+		const QString what = QString::number(ns.count) +
+		                     (ns.count == 1 ? QString(" video (") : QString(" videos (")) +
+		                     humanSize(ns.mb) + ")";
+		out.append("AVISO: " + what +
+		           (ns.count == 1
+		                ? QString(" no cabe en ningun destino y este plan NO lo escribe")
+		                : QString(" no caben en ningun destino y este plan NO los escribe")) +
+		           ": anade un destino y relanza");
+	}
+
+	// Y lo que NO se pudo leer, dicho en voz alta. Cierra el resumen, detras incluso de los que
+	// no caben, porque es el peor de los dos huecos: de un clip "(sin espacio)" se sabe cual es
+	// y cuanto pesa, y de una fila ilegible no se sabe nada: ni si eran 3 clips o 300 GB. Quien
+	// esta a punto de escribir cientos de GB tiene que saber que este plan no los cubre todos.
+	// Callarlo convertiria un plan parcial en "el plan".
 	if (dropped > 0) {
 		out.append("AVISO: " + QString::number(dropped) +
 		           (dropped == 1 ? " fila del informe no se pudo leer"

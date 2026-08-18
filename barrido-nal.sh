@@ -15,6 +15,10 @@
 
 DIR="${1:-P:/videos-rescatados}"
 EXE="${2:-./untrunc-60.exe}"
+# Tercer argumento: banderas extra para el motor (p.ej. "-avc-chain 4"). Sirve para medir un
+# cambio de criterio sobre los 434 ANTES de convertirlo en el valor por defecto — que es
+# justo lo que faltaba la vez que "14 de 14" resulto ser 189 de 434 (trampa 96).
+EXTRA="${3:-}"
 
 ok=0
 total=0
@@ -23,7 +27,7 @@ danados=""
 
 for f in "$DIR"/*.MP4 "$DIR"/*.MOV "$DIR"/*.mp4 "$DIR"/*.mov; do
 	[ -f "$f" ] || continue
-	out=$("$EXE" -avc-walk "$f" 2>&1)
+	out=$("$EXE" $EXTRA -avc-walk "$f" 2>&1)
 
 	# Solo H.264 con indice: en lo demas no hay nada que contrastar.
 	echo "$out" | grep -q "moov: avc1" || continue
@@ -54,7 +58,7 @@ for f in "$DIR"/*.MP4 "$DIR"/*.MOV "$DIR"/*.mp4 "$DIR"/*.mov; do
 	fi
 done
 
-echo "H.264 SANOS en $DIR ==> $ok de $total cuadran muestra a muestra"
+echo "H.264 SANOS en $DIR ${EXTRA:+[$EXTRA] }==> $ok de $total cuadran muestra a muestra"
 if [ -n "$fallos" ]; then
 	echo "los que no:"
 	printf '%s' "$fallos"

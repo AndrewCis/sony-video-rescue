@@ -41,7 +41,27 @@ constexpr qint64 kSectorBytes = 512;
 // basura y se trata como tal.
 constexpr double kExactIntLimit = 9.0e15;
 
-int maxInt() { return std::numeric_limits<int>::max(); }
+// LOS DOS "NO SE SABE" DE ESTE FICHERO.
+//
+// Hasta esta tanda, un entero que no cabia en 'int' se recortaba a INT_MAX (clampInt), o sea
+// que la interfaz AFIRMABA una cifra que nadie midio. Medido con los binarios ya construidos
+// de gui/build (2026-08-18 04:37, sin recompilar nada): test_censusmodel.exe pintaba la fila
+// "[2147483647] off=0 end=0 ..." y daba por bueno "ok index enorme -> INT_MAX, sin
+// desbordar", con el censo diciendo 99.999.999.999.999. El caro era 'continuation_of':
+// recortado, status() escribia "continuacion del clip 2147483647", un parentesco inventado
+// entre dos clips que nadie relaciono.
+//
+// El modulo hermano, nacido en el mismo commit 9e44b38, ya hacia lo contrario:
+// CheckReport.cpp:101 readInt() devuelve -1 = "no se sabe" y quien pinta lo respeta
+// (MainWindow.cpp:1035, 'if (r.expected >= 0)'). Aqui se copia ese contrato. Es la trampa 93
+// de BITACORA.md otra vez: un dato que no se pudo leer no absuelve a nadie ni inventa nada.
+//
+// 'continuation_of' necesita un valor propio porque el -1 ya esta ocupado: significa "no es
+// continuacion de ningun clip". El -2 es "venia un numero y no se pudo leer". Todo lo que hoy
+// lee ese campo pregunta '>= 0' (solo status(), en este mismo fichero), asi que el -2 no
+// puede colarse en ningun sitio como si fuera el numero de un clip.
+constexpr int kIndexUnknown = -1;
+constexpr int kContUnknown  = -2;
 
 // --- acceso al JSON, siempre a la defensiva -----------------------------------------
 //
@@ -91,10 +111,48 @@ qint64 jint64(const QJsonObject& o, const char* key, qint64 def = 0) {
 	return static_cast<qint64>(d);
 }
 
-int clampInt(qint64 v, int lo, int hi) {
-	if (v < static_cast<qint64>(lo)) return lo;
-	if (v > static_cast<qint64>(hi)) return hi;
-	return static_cast<int>(v);
+// TRES desenlaces al leer un entero del censo, no dos: no venia, venia pero no se puede
+// representar (fuera de 'int', o por debajo del minimo que tiene sentido para ese campo), o
+// se leyo. El que faltaba era el de en medio: clampInt() lo convertia en INT_MAX, que es el
+// unico de los tres que se lee como una medida de verdad.
+enum class IntRead { Absent, Unreadable, Ok };
+
+IntRead readIntField(const QJsonObject& o, const char* key, int lo, int* out) {
+	double d = 0;
+	if (!jnum(o, key, &d)) return IntRead::Absent;
+	// Se compara en 'double' antes de cualquier cast: asi no hay conversion que pueda
+	// desbordar (en C++ eso es comportamiento indefinido y saca un numero con pinta de
+	// valido, justo lo que este programa no puede ensenar). INT_MAX cabe exacto en un
+	// double, o sea que el limite de arriba se compara sin perder nada.
+	if (d < static_cast<double>(lo)) return IntRead::Unreadable;
+	if (d > static_cast<double>(std::numeric_limits<int>::max())) return IntRead::Unreadable;
+	*out = static_cast<int>(d);
+	return IntRead::Ok;
+}
+
+// El indice del clip. Un 'idx' ausente, negativo o que no cabe en 'int' no es "el clip 0":
+// es un censo que no dice cual es. Antes lo eran los dos, y los dos estan medidos en
+// test_censusmodel.exe: el -3 salia como 0 (haciendose pasar por la primera grabacion de la
+// imagen) y el 99.999.999.999.999 como 2147483647.
+int readIndex(const QJsonObject& o, const char* key) {
+	int v = 0;
+	return readIntField(o, key, 0, &v) == IntRead::Ok ? v : kIndexUnknown;
+}
+
+// 'continuation_of' distingue TRES cosas, por eso recortarlo no valia:
+//   >= 0  el clip del que este es continuacion
+//   -1    no es continuacion de ninguno. Es lo que escribe el motor, y tambien lo que vale
+//         cuando el campo no viene: el censo generico de MP4 no lo trae y eso no es un
+//         misterio, es que esa familia no encadena clips.
+//   -2    venia un numero y no se pudo leer: no se sabe de que clip continua, ni si continua
+int readContinuation(const QJsonObject& o) {
+	int v = 0;
+	switch (readIntField(o, "continuation_of", -1, &v)) {
+	case IntRead::Ok:         return v;
+	case IntRead::Absent:     return -1;
+	case IntRead::Unreadable: break;
+	}
+	return kContUnknown;
 }
 
 QString jstr(const QJsonObject& o, const char* key) {
@@ -218,7 +276,7 @@ qint64 rowBytes(const QJsonObject& o, qint64 off, qint64 end) {
 
 CensusRow rowFromSony(const QJsonObject& o) {
 	CensusRow r;
-	r.index = clampInt(jint64(o, "idx", 0), 0, maxInt());
+	r.index = readIndex(o, "idx");
 	r.off = jint64(o, "first_offset", 0);
 	r.end = jint64(o, "end_offset", 0);
 	if (r.off < 0) r.off = 0;
@@ -228,19 +286,34 @@ CensusRow rowFromSony(const QJsonObject& o) {
 	double secs = 0;
 	if (jnum(o, "duration_sec_approx", &secs) && secs > 0) r.seconds = secs;
 	r.blocks = jint64(o, "blocks", 0);   // 64 bits: ver la nota del campo
-	r.continuation_of = clampInt(jint64(o, "continuation_of", -1), -1, maxInt());
+	r.continuation_of = readContinuation(o);
 	// El censo de Sony no trae 'note'. Los huecos internos SI son un dato suyo y son la
 	// unica mala noticia que sabe dar, asi que se redacta la frase a partir del numero
 	// —no se inventa nada, se enseña lo que ya estaba— y el resto de clips queda con la
 	// nota vacia, que es la verdad.
-	const int holes = clampInt(jint64(o, "internal_holes", 0), 0, maxInt());
-	if (holes > 0) r.note = QString::number(holes) + QStringLiteral(" hueco(s) interno(s)");
+	//
+	// Y si ese numero no se pudo leer, la nota lo dice con esas palabras. Recortado a INT_MAX
+	// salia "2147483647 hueco(s) interno(s)", que es la peor de las tres respuestas posibles:
+	// no es el numero, y encima suena a algo que alguien conto. La frase de "no se sabe" va
+	// sin ':' ni ',' a proposito, porque status() corta la nota por el primero de esos signos
+	// y un titular "huecos internos" afirmaria que los hay.
+	int holes = 0;
+	switch (readIntField(o, "internal_holes", 0, &holes)) {
+	case IntRead::Ok:
+		if (holes > 0) r.note = QString::number(holes) + QStringLiteral(" hueco(s) interno(s)");
+		break;
+	case IntRead::Unreadable:
+		r.note = QStringLiteral("no se pudo leer el numero de huecos internos");
+		break;
+	case IntRead::Absent:
+		break;   // el censo no lo dice: nota vacia, que es la verdad
+	}
 	return r;
 }
 
 CensusRow rowFromTs(const QJsonObject& o) {
 	CensusRow r;
-	r.index = clampInt(jint64(o, "idx", 0), 0, maxInt());
+	r.index = readIndex(o, "idx");
 	r.off = jint64(o, "first_offset", 0);
 	r.end = jint64(o, "end_offset", 0);
 	if (r.off < 0) r.off = 0;
@@ -249,11 +322,12 @@ CensusRow rowFromTs(const QJsonObject& o) {
 	double secs = 0;
 	if (jnum(o, "duration_sec_approx", &secs) && secs > 0) r.seconds = secs;
 	// 'packets' se escribe desde un int64 sin acotar (src/rsv_ts.cpp), y una imagen grande
-	// puede pasar de 2^31 paquetes de 188 bytes. clampInt lo deja en INT_MAX en vez de dar
-	// la vuelta a negativo, que es la forma tipica de que una tabla enseñe "-2.147.483.000
-	// paquetes" y nadie se fie ya de nada.
+	// pasa de 2^31 paquetes de 188 bytes: son ~3,4e9 en el disco de 643 GB del rescate real.
+	// Por eso el campo es qint64 y se guarda entero (CensusModel.h:32-37). La version que lo
+	// recortaba a INT_MAX no desbordaba, pero ensenaba 2.147.483.647 como si alguien los
+	// hubiera contado.
 	r.blocks = jint64(o, "packets", 0);  // 64 bits: una imagen grande pasa de INT_MAX
-	r.continuation_of = clampInt(jint64(o, "continuation_of", -1), -1, maxInt());
+	r.continuation_of = readContinuation(o);
 	return r;
 }
 
@@ -297,7 +371,7 @@ bool looksSuspicious(qint64 off, bool off_legible, const QString& note) {
 
 CensusRow rowFromMp4(const QJsonObject& o) {
 	CensusRow r;
-	r.index = clampInt(jint64(o, "index", 0), 0, maxInt());
+	r.index = readIndex(o, "index");
 	r.off = jint64(o, "off", 0);
 	r.end = jint64(o, "end", 0);
 	if (r.off < 0) r.off = 0;
@@ -372,7 +446,18 @@ QString CensusRow::status() const {
 	}
 	if (continuation_of >= 0)
 		return QStringLiteral("continuacion del clip ") + QString::number(continuation_of);
+	// El -2 es "venia un 'continuation_of' y no se pudo leer" (ver readContinuation). Dejarlo
+	// caer hasta "sin incidencias" seria la respuesta tranquilizadora de siempre, y decir una
+	// cifra era peor todavia: recortado a INT_MAX esta linea escribia "continuacion del clip
+	// 2147483647", que es un parentesco inventado entre dos clips.
+	if (continuation_of < -1)
+		return QStringLiteral("continuacion de un clip que no se pudo leer");
 	if (bytes <= 0) return QStringLiteral("vacio");
+	// El indice no dice nada del video, por eso va el ultimo: "cortado" o "vacio" pesan mas.
+	// Pero tampoco puede acabar en "sin incidencias", que afirmaria que de esta fila no hay
+	// nada que decir cuando ni siquiera se sabe que clip es. Antes un 'idx' ilegible salia
+	// como 0 o como 2147483647, o sea con numero de clip y todo.
+	if (index < 0) return QStringLiteral("no se pudo leer su indice");
 	// "sin incidencias" y no "completo": lo unico que se sabe es que el censo no encontro
 	// nada malo, que no es lo mismo que prometer que el video se abre.
 	return QStringLiteral("sin incidencias");

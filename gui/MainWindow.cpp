@@ -892,6 +892,19 @@ void MainWindow::startRepair()
                 + (plan.error.isEmpty() ? QString() : "\n\n(" + plan.error + ")"));
             return;
         }
+        // Si NO cabe ningun video, esto no es una confirmacion: no hay nada que confirmar.
+        // Ofrecer un boton de aceptar cuyo texto dice "Nada que extraer" y que al pulsarlo
+        // extrae igual es exactamente la clase de mentira que este proyecto persigue, y sobre
+        // la accion mas peligrosa que tiene. Se informa y se sale, sin puerta que empujar.
+        if (plan.extractable() <= 0) {
+            QMessageBox::information(this, "No cabe ningún vídeo",
+                plan.confirmLabel() + "\n\n" + plan.summaryLines().join('\n') +
+                "\n\nDestino: " + outputDir +
+                "\n\nCambia la carpeta de salida (o libera espacio) y vuelve a hacer el ensayo: "
+                "el plan se calcula con el espacio libre del momento, así que hay que rehacerlo "
+                "para que la cifra valga.");
+            return;
+        }
         QMessageBox box(this);
         box.setIcon(QMessageBox::Warning);
         box.setWindowTitle("Confirmar la extracción");
@@ -1092,59 +1105,198 @@ void MainWindow::clearTimelines()
     }
 }
 
+namespace {
+
+// EL DETALLE CLIP A CLIP DEL CENSO, EN HTML.
+//
+// Se construye desde CensusRow y no desde el JSON crudo, que es lo que hacia antes
+// addClipmapSummary(). Tres razones concretas, no de estilo:
+//   - los numeros llegan por el lector con rango comprobado (jint64,
+//     gui/CensusModel.cpp:86-91), no por un cast pelado de double a int;
+//   - el 'block_list' ya viene recortado del texto antes de parsear (stripBlockLists,
+//     gui/CensusModel.cpp:115-128), que es de lo que va la mitad del fichero de censo;
+//   - la frase de estado sale de CensusRow::status() (gui/CensusModel.cpp:346), o sea que
+//     es LA MISMA que la del resumen. Si el detalle dijera una cosa y el resumen otra, el
+//     usuario tendria dos verdades y ninguna en la que fiarse.
+//
+// Todo lo que viene del censo pasa por toHtmlEscaped(): son cadenas escritas por el motor
+// que van a un QLabel de texto rico, y un '<' suelto en una nota se comia el resto de la
+// linea sin decir nada.
+QString censusDetailHtml(const Census &c)
+{
+    QString html = QString("<b>Censo %1:</b> %2 grabación(es) encontrada(s)<br/>")
+                       .arg(c.familyName().toHtmlEscaped())
+                       .arg(c.rows.size());
+    for (const CensusRow &r : c.rows) {
+        html += QString("&nbsp;&nbsp;• clip %1").arg(r.index);
+        if (!r.timecode.isEmpty())
+            html += ": tc " + r.timecode.toHtmlEscaped();
+
+        QStringList datos;
+        // Un 0 aqui no es "cero segundos", es "el censo no lo dice": rowFromSony solo
+        // rellena 'seconds' cuando el valor existe y es > 0. Callarlo es lo honesto;
+        // escribir "~0 s" seria afirmar que el clip dura un instante.
+        //
+        // Y se imprime SIN pasar por qint64(): la version anterior hacia
+        // qint64(o.value("duration_sec_approx").toDouble()), y un 1e300 (que es JSON
+        // perfectamente valido) convertido asi es comportamiento indefinido. Formateado
+        // con 'f' no hay cast y sale el numero que el censo escribio, sea el que sea.
+        if (r.seconds > 0)
+            datos << QString("~%1 s").arg(r.seconds, 0, 'f', 0);
+        // 'blocks' guarda bloques rtmd en Sony y paquetes de 188 B en TS; en MP4 no se
+        // rellena y se queda en 0, por eso el guardia. Va en 64 bits porque una imagen
+        // grande pasa de INT_MAX (ver la nota del campo en gui/CensusModel.h).
+        if (r.blocks > 0)
+            datos << QString("%1 %2").arg(r.blocks)
+                         .arg(c.family == CensusFamily::MpegTs ? QStringLiteral("paquetes")
+                                                               : QStringLiteral("bloques"));
+        if (!datos.isEmpty())
+            html += " (" + datos.join(", ") + ")";
+
+        const QString estado = r.status();
+        if (r.continuation_of >= 0)
+            html += QString(" — <i>continuación del clip %1</i>").arg(r.continuation_of);
+        // status() ya dice "continuacion del clip N" cuando no hay nada mas grave que
+        // contar, y repetirlo sobraria. Se compara la frase ENTERA y no por prefijo a
+        // proposito: si algun dia CensusModel cambia ese texto, lo peor que pasa es que el
+        // dato salga dos veces, nunca que se pierda porque una comparacion floja lo dio
+        // por dicho.
+        if (estado != QStringLiteral("continuacion del clip ") + QString::number(r.continuation_of))
+            html += " — " + estado.toHtmlEscaped();
+        html += "<br/>";
+    }
+    return html;
+}
+
+// El panel del detalle. Recibe el layout en vez de vivir dentro de MainWindow porque
+// MainWindow.h no se podia tocar en esta tanda; asi lo comparten loadResults() y
+// addClipmapSummary() sin copiar las cinco lineas del widget en dos sitios.
+void addCensusPanel(QWidget *parent, QLayout *layout, const Census &c)
+{
+    auto *label = new QLabel(parent);
+    label->setTextFormat(Qt::RichText);
+    label->setText(censusDetailHtml(c));
+    label->setWordWrap(true);
+    layout->addWidget(label);
+}
+
+} // namespace
+
 void MainWindow::loadResults()
 {
     int loaded = 0;
     const QDateTime cutoff = processStart_.addSecs(-5);
 
-    // censo de imagen (scan/carve): junto a la imagen de entrada
-    const QString clipmapPath = ui->editDamagedPath->text().trimmed() + ".clipmap.json";
-    if (currentMode() != ModeRepair && QFileInfo::exists(clipmapPath)) {
-        if (addClipmapSummary(clipmapPath))
-            loaded++;
-    }
-
-    // Los censos de las otras dos familias (el escaneo 'Automático' corre las tres).
-    // Sin esto, la GUI solo enseñaba el mapa Sony y los resultados TS/MP4 genérico
-    // quedaban invisibles aunque existieran (auditoria 08-08).
-    // DEUDA 2 (segunda mitad). Antes esto contaba el array y escupia una linea de log
-    // ("Censo mp4map: 8 grabación(es)"), mientras el censo Sony si pintaba su tabla clip a
-    // clip. O sea que quien escaneaba una imagen con material mixto veia el detalle de una
-    // familia y un numero de las otras dos.
+    // LOS TRES CENSOS, POR UNA SOLA PUERTA.
     //
-    // Ahora las tres pasan por CensusModel, que las normaliza a una tabla comun. Y se
-    // resume con lo que de verdad hay que mirar: cuantos SOSPECHOSOS y cuantos truncados,
-    // que es lo que decide si merece la pena seguir.
+    // Historia, para que no se repita: al principio esto solo pintaba el mapa de Sony y
+    // los censos TS y MP4 se despachaban con una linea de log ("Censo mp4map: 8
+    // grabacion(es)"), asi que quien escaneaba una imagen con material mixto veia el
+    // detalle de una familia y un numero de las otras dos (auditoria 08-08, DEUDA 2). Se
+    // arreglo a medias: TS y MP4 pasaron por CensusModel y Sony se quedo donde estaba.
+    //
+    // Hasta aqui esto se leia por DOS caminos distintos: el .clipmap.json de Sony lo
+    // parseaba a mano addClipmapSummary() con QJsonDocument::fromJson(f.readAll()), y los
+    // otros dos pasaban por CensusModel. El camino de Sony pagaba cuatro precios, y los
+    // cuatro estan medidos o citados:
+    //
+    //  1. Cargaba el 'block_list' entero. En testbed/carving/flashE.img.clipmap.json son
+    //     272.253 de sus 275.761 bytes (el 98,7 %) repartidos en 3040 entradas de 13
+    //     clips, que se construyen como objetos en memoria para tirarlos acto seguido.
+    //     CensusModel las recorta del texto ANTES de parsear justo para eso
+    //     (stripBlockLists, gui/CensusModel.cpp:115-128).
+    //  2. Sacaba los numeros con un cast pelado: int(o.value("blocks").toDouble()). Fuera
+    //     de rango eso es comportamiento indefinido, y no falla: saca un numero cualquiera
+    //     con pinta de valido. Es contra lo que avisa jint64 (gui/CensusModel.cpp:86-91).
+    //  3. Metia tc y notas del censo tal cual en un QLabel de texto rico, sin escapar.
+    //  4. Y el peor: si el .clipmap.json no abria o no parseaba, la funcion hacia
+    //     'return false' y NADIE se enteraba: ni una linea de log, porque el llamante solo
+    //     miraba el bool para contar. El silencio se lee como "no habia censo" cuando lo
+    //     que hay es un censo roto que toca rehacer. Trampa 93 con otra ropa.
+    //
+    // readAllCensuses() ya busca los tres sidecars al lado de la imagen y ya quita el
+    // sufijo si lo que llega es el .json en vez de la imagen (gui/CensusModel.cpp:509-518,
+    // dentro de la propia readAllCensuses): no hay que repetir nada de eso aqui.
     if (currentMode() != ModeRepair) {
-        for (const char *suffix : {".tsmap.json", ".mp4map.json"}) {
-            const QString p = ui->editDamagedPath->text().trimmed() + suffix;
-            if (!QFileInfo::exists(p))
-                continue;
-            const Census c = readCensus(p);
+        const QString base = ui->editDamagedPath->text().trimmed();
+        const QVector<Census> censos = readAllCensuses(base);
+        for (const Census &c : censos) {
             if (!c.ok()) {
-                appendLog(QString("Censo %1: no se pudo leer%2")
-                              .arg(QFileInfo(p).fileName())
-                              .arg(c.error.isEmpty() ? QString() : " — " + c.error));
+                // Se nombra la imagen y no el sidecar porque Census no guarda la ruta del
+                // fichero que leyo, y los errores de parseo tampoco la traen dentro ("JSON
+                // invalido (byte N)"). Se pierde precision respecto al mensaje anterior, a
+                // cambio de que un censo de Sony roto deje rastro por primera vez.
+                appendLog(QString("Censo %1 junto a %2: no se pudo leer%3")
+                              .arg(c.family == CensusFamily::Unknown
+                                       ? QStringLiteral("(familia no identificada)")
+                                       : c.familyName(),
+                                   QFileInfo(base).fileName(),
+                                   c.error.isEmpty() ? QString() : " — " + c.error));
                 continue;
             }
-            int sospechosos = 0, truncados = 0, sin_moov = 0;
+
+            // EL MISMO BLOQUE PARA LAS TRES FAMILIAS (que es lo que se arregla aqui),
+            // pero diciendo solo lo que cada censo de verdad midio.
+            //
+            // Se cuenta por CensusRow::status() y no con los tres contadores fijos de
+            // antes (sospechosos/truncados/sin indice), y la razon esta en el codigo:
+            // 'suspicious' lo rellena SOLO rowFromMp4 (gui/CensusModel.cpp:322), y
+            // 'truncated' y 'has_moov' igual; rowFromSony y rowFromTs no los tocan, y la
+            // regla de alineacion es de MP4 por diseno (el clip 2 de image1.bin arranca en
+            // 391.012.146, sin alinear, y es un clip real). Imprimir "0 sospechoso(s),
+            // 0 truncado(s)" en un censo de Sony no diria "no hay": diria "nadie lo miro"
+            // con cara de buena noticia. Trampa 93.
+            //
+            // El histograma no se dispara: sobre el censo real de 1015 clips
+            // (casos/rescate-2026-08/datos.img.mp4map.json) hay CUATRO cabeceras de nota
+            // distintas (999 "completo", 6 "sin moov", 5 "sin cabecera", 5 "cabecera
+            // danada") mas los estados propios, o sea media docena de trozos como mucho.
+            QStringList estados;
+            QVector<int> cuenta;
             qint64 bytes = 0;
+            int sospechosos = 0, truncados = 0, sin_indice = 0;
             for (const CensusRow &r : c.rows) {
+                bytes += r.bytes;
                 if (r.suspicious) sospechosos++;
                 if (r.truncated) truncados++;
-                if (!r.has_moov) sin_moov++;
-                bytes += r.bytes;
+                if (!r.has_moov) sin_indice++;
+                const QString s = r.status();
+                const qsizetype at = estados.indexOf(s);
+                if (at < 0) {
+                    estados << s;
+                    cuenta << 1;
+                } else {
+                    cuenta[at]++;
+                }
             }
             appendLog(QString("Censo %1: %2 grabación(es), %3 GB")
                           .arg(c.familyName()).arg(c.rows.size())
                           .arg(bytes / (1024.0 * 1024 * 1024), 0, 'f', 1));
-            if (sospechosos || truncados || sin_moov) {
-                appendLog(QString("    %1 sospechoso(s) · %2 truncado(s) · %3 sin índice")
-                              .arg(sospechosos).arg(truncados).arg(sin_moov));
-                if (sospechosos)
-                    appendLog("    los sospechosos son candidatos a NO ser ficheros: "
-                              "un 'mdat' que aparece por azar dentro de otro vídeo");
-            }
+            QStringList trozos;
+            for (qsizetype i = 0; i < estados.size(); i++)
+                trozos << QString("%1 %2").arg(cuenta.at(i)).arg(estados.at(i));
+            if (!trozos.isEmpty())
+                appendLog("    " + trozos.join(" · "));
+            // 'truncated' y 'has_moov' los escribe unicamente el censo MP4. Van aparte del
+            // histograma por dos motivos distintos: status() no menciona 'has_moov' jamas,
+            // y da UN solo veredicto por gravedad, asi que una fila sospechosa Y cortada
+            // sale contada como sospechosa y su corte no se veria en ningun sitio.
+            //
+            // Y solo para esa familia: en Sony y TS los dos campos se quedan en false por
+            // no existir, asi que un "0 cortado(s)" ahi no significaria "no hay ninguno"
+            // sino "nadie lo miro". En MP4 el cero SI esta medido, y por eso se imprime.
+            if (c.family == CensusFamily::Mp4 && (truncados > 0 || sin_indice > 0))
+                appendLog(QString("    %1 cortado(s) · %2 sin índice (sin 'moov')")
+                              .arg(truncados).arg(sin_indice));
+            if (sospechosos > 0)
+                appendLog("    los sospechosos son candidatos a NO ser ficheros: "
+                          "un 'mdat' que aparece por azar dentro de otro vídeo");
+
+            // El detalle clip a clip sigue siendo cosa de Sony, igual que hasta hoy.
+            // Extenderlo a las otras dos no es gratis ni es decision de esta tanda: el
+            // censo MP4 del caso real trae 1015 filas, y eso es un QLabel de mil lineas.
+            if (c.family == CensusFamily::Sony)
+                addCensusPanel(ui->scrollTimelinesContents, ui->layoutTimelines, c);
             loaded++;
         }
     }
@@ -1222,38 +1374,22 @@ bool MainWindow::addTimelineFromReport(const QString &jsonPath)
     return true;
 }
 
+// AVISO, y va escrito porque callarlo seria la trampa 97 (funcion escrita, probada y
+// apagada): HOY NO LA LLAMA NADIE. loadResults() lee los tres censos de una vez con
+// readAllCensuses(), que devuelve Census y no rutas, y esta funcion recibe una ruta.
+//
+// Sigue definida por dos razones. MainWindow.h:97 la declara y esta tanda solo podia tocar
+// MainWindow.cpp: borrar el cuerpo dejaria la cabecera prometiendo algo que no existe, y un
+// error de enlace para quien la llamara. Y lo que si se le quito es el parseo a mano (los
+// cuatro defectos que estan documentados arriba, en loadResults()): ahora pasa por
+// CensusModel igual que el camino vivo, asi que si alguien la llama no arrastra ninguno.
+// Cuando se limpie la cabecera, van las dos juntas.
 bool MainWindow::addClipmapSummary(const QString &jsonPath)
 {
-    QFile f(jsonPath);
-    if (!f.open(QIODevice::ReadOnly))
+    const Census c = readCensus(jsonPath);
+    if (!c.ok())
         return false;
-
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject())
-        return false;
-
-    const QJsonArray clips = doc.object().value("clips").toArray();
-    QString html = QString("<b>Censo de la imagen:</b> %1 grabación(es) encontrada(s)<br/>").arg(clips.size());
-    for (const auto &c : clips) {
-        const QJsonObject o = c.toObject();
-        html += QString("&nbsp;&nbsp;• clip %1: tc %2 → %3 (~%4 s, %5 bloques)")
-                    .arg(int(o.value("idx").toDouble()))
-                    .arg(o.value("tc_start").toString())
-                    .arg(o.value("tc_end").toString())
-                    .arg(qint64(o.value("duration_sec_approx").toDouble()))
-                    .arg(int(o.value("blocks").toDouble()));
-        const int cont = int(o.value("continuation_of").toDouble());
-        if (cont >= 0)
-            html += QString(" — <i>continuación del clip %1</i>").arg(cont);
-        html += "<br/>";
-    }
-
-    auto *label = new QLabel(ui->scrollTimelinesContents);
-    label->setTextFormat(Qt::RichText);
-    label->setText(html);
-    label->setWordWrap(true);
-    ui->layoutTimelines->addWidget(label);
+    addCensusPanel(ui->scrollTimelinesContents, ui->layoutTimelines, c);
     return true;
 }
 

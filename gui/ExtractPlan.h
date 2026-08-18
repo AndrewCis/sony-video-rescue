@@ -55,6 +55,17 @@ struct ExtractPlan {
 
     bool ok() const { return error.isEmpty() && !rows.isEmpty(); }
 
+	// Cuantos videos se van a ESCRIBIR de verdad: las filas totales menos las que el motor
+	// ya marco como "(sin espacio)".
+	//
+	// Existe porque 'confirmLabel()' no basta para decidir. Esa frase se usa a la vez como
+	// texto del dialogo y como ETIQUETA DEL BOTON DE ACEPTAR, asi que cuando no cabia ningun
+	// video el boton decia "Nada que extraer: ningun video cabe en el destino" — y al pulsarlo
+	// lanzaba la extraccion igual, porque la puerta seguia siendo ok(), que solo mira si hay
+	// filas. Una etiqueta que afirma un no-op sobre la accion mas peligrosa de la herramienta.
+	// La ventana necesita PREGUNTAR, no leer una cadena.
+	int extractable() const;
+
 	// Una frase para el boton de confirmar, con la cifra dentro: "Extraer 1015 videos (538 GB)".
 	// Que el boton lleve el numero es deliberado — un "Aceptar" pelado no informa de nada.
 	QString confirmLabel() const;
