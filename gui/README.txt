@@ -12,7 +12,7 @@ COMPILAR Y DESPLEGAR (lo hace todo un script):
 USAR:
 
   1. Abre dist\UntruncGui.exe.
-  2. Elige el Modo (diez; los seis ultimos entraron en v0.4):
+  2. Elige el Modo (once; seis entraron en v0.4 y el ultimo en v0.5):
        - Reparar un video danado
        - Escanear imagen o disco (censo, sin referencia)
        - Rescatar imagen completa (todos los clips)
@@ -23,6 +23,29 @@ USAR:
        - Plan: que merece la pena releer del disco      -> -recovery-plan
        - ¿Este video esta bien?                         -> -check / -check-full
        - Rescatar un video sin indice leyendo sus fotogramas -> -avc-rebuild
+       - Recuperar los NOMBRES originales del disco          -> -fs-names
+
+     LOS NOMBRES ORIGINALES (el modo 11, v0.5). Los nombres de fichero NO estan dentro del
+     video: ni Sony ni Canon guardan como se llamaba el suyo. Estan en las entradas de
+     directorio del sistema de ficheros, que siguen escritas en el disco aunque se haya
+     borrado o formateado, y llevan ademas la FECHA de grabacion, el primer cluster y el
+     tamano. Este modo las busca una a una y deja al lado de la imagen un CSV.
+
+     Ojo con una confusion facil: el "c0909" que llevan hoy los ficheros de la biblioteca
+     es el INDICE DEL CENSO, no un numero de camara. Que se parezca a un "C0909.MP4" de
+     Sony es casualidad del formato. Por eso el programa NO fabrica nombres de camara a
+     partir de ese numero: seria un nombre plausible y falso.
+
+     Si el clon parte el disco en dos ficheros (el clonador deja el primer GiB aparte),
+     hay que decirle donde esta el principio en el segundo campo: la particion exFAT
+     arranca ahi dentro, y sin su boot sector las entradas salen SIN posicion — o sea
+     encontradas y sin poder emparejar con ningun clip.
+
+     Despues, en "Sacar los videos con su nombre y su fecha", la casilla "Ponerles el
+     NOMBRE ORIGINAL de la camara" los usa. El CSV no hay que escribirlo a mano: si esta
+     al lado de la imagen, el motor lo encuentra solo. Y a cada video se le pone su fecha
+     de grabacion aunque no se marque esa casilla, para que la carpeta se ordene igual que
+     se ordenaba en la camara.
 
      "Rescatar un video sin indice" es para los casos donde reparar normal no saca casi
      nada: en vez de adivinar donde empieza cada fotograma con las estadisticas de la
@@ -122,7 +145,7 @@ PARA QUIEN TOQUE ESTE CODIGO:
   una palabra, con codigo -1073741515 (0xC0000135, "falta una DLL"): buscan las Qt6*.dll y
   no estan. Y lo que hace perder el rato es que un banco que no llega a arrancar produce
   una salida VACIA, o sea cero diferencias, o sea que parece que paso. Compara siempre el
-  numero de filas: son 661.
+  numero de filas: son 726 (eran 661 antes del modo 11 y de la casilla del nombre original).
 
   Es lo que hace verificable esta parte del proyecto: el contrato entre la interfaz y
   el motor es el COMANDO GENERADO, y eso es texto que se compara. Lo que NO comprueba

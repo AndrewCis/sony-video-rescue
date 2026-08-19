@@ -1,4 +1,4 @@
-# Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
+| **v0.5 — Lo que se leía sin dar error** | Segmentador H.264 de 189 a **381 de 435** ficheros sanos exactos; **audio** en `-avc-rebuild` sacado de los huecos del recorrido; la comprobación dice **en qué segundo** falla; informe de **los megabytes que el disco no pudo leer**; **los nombres y fechas ORIGINALES**, sacados de las entradas de directorio del propio disco (`-fs-names`) | ✅ (seis capacidades sin plan previo, salidas de perseguir una cifra mal medida y una pregunta de Juan. Trampas 96-116. Ver `PLAN-v0.5.md`) |# Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
 > Documento vivo. Última actualización: 2026-08-16.
 > Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto privado: github.com/AndrewCis/sony-video-rescue.

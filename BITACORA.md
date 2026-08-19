@@ -1429,6 +1429,101 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      hasta que se vio que el error era siempre el mismo número. **Un error constante no es
      ruido: es una regla que se está aplicando donde no toca.**
 
+113. **`dist\` volvió a servir un binario viejo, y esta vez el viejo era el peligroso.** Tercera
+     vez (trampas 27-28 y la nota del LEEME). El día 18 se arregló a las 17:36 el botón que decía
+     *"Nada que extraer"* y extraía igual (trampa 109); `dist\UntruncGui.exe` seguía siendo el de
+     las **04:37**. Se descubrió el 19 preparando las pruebas de aceptación — o sea que **el
+     ejecutable que iba a probar Juan todavía llevaba dentro el fallo más peligroso de la GUI**,
+     y el banco lo daba por arreglado porque el banco compila desde fuentes.
+
+     Lo que lo hace traicionero: `gui\build.ps1 -Deploy` dijo `ninja: no work to do` —correcto,
+     los fuentes no habían cambiado desde la última compilación— y aun así `dist\` estaba
+     atrasado, porque lo que faltaba no era compilar sino **copiar**. Un "no hay nada que hacer"
+     del sistema de compilación no dice nada sobre lo desplegado.
+
+     **La comprobación que sí vale**, y que ahora está en `PRUEBAS-v1.0.md`: buscar la cadena del
+     arreglo DENTRO del binario desplegado (`grep -c "No cabe" dist/UntruncGui.exe`) y comparar el
+     md5 del motor con el recién compilado. Las fechas mienten; los bytes no.
+
+114. **El nombre original del fichero NO está dentro del vídeo. Está en el sistema de ficheros.**
+     Petición de Juan: que los clips rescatados se llamen como se llamaban (`C0415.MP4`) y
+     conserven su fecha. Antes de prometer nada se midió de dónde podría salir ese nombre, y del
+     `.MP4` no sale: ni Sony ni Canon guardan su propio nombre de fichero. En la cabecera hay
+     marca, modelo (`Canon EOS`) y `©too`, y nada más.
+
+     **Y el `cNNNN` que llevan hoy los ficheros de la biblioteca es el ÍNDICE DEL CENSO**
+     (`extract.cpp`, `idxTag`), no un número de cámara. Que `c0909` se parezca a un `C0909.MP4`
+     de Sony es coincidencia del formato, y es una coincidencia peligrosa: invita a creer que el
+     número significa algo que no significa.
+
+     Pero el nombre sí existe, en otro sitio: **las entradas de directorio del sistema de
+     ficheros**. Medido sobre el clon del rescate real (`H:\rescate\inicio.img`): partición exFAT
+     en el offset **210.763.776**, boot sector válido (512 B por sector, clusters de 256 KiB,
+     raíz en el cluster 11). Del árbol enlazado desde la raíz solo sobreviven cuatro carpetas de
+     sistema —lo normal después de un borrado— pero las entradas siguen escritas **huérfanas**, y
+     cada una lleva nombre, fecha de creación, primer cluster y tamaño.
+
+     **La medida que lo cierra**: barrido del primer GiB → 214 candidatos con la forma correcta,
+     **214 con el checksum bueno**, 211 tras deduplicar (188 ficheros, 23 carpetas, 10 borradas).
+     Cruzados con el censo por offset: **38 clips emparejados, y en los 38 cuadra también el
+     tamaño exacto**. El clip 0 del censo es `C0017.MP4`; el 1 es `C0021.MP4`.
+
+     **La conclusión de método**, que vale para el resto del proyecto: cuando un dato no está
+     donde se busca, la pregunta no es "¿cómo lo genero?" sino "¿dónde estaba escrito?". Generar
+     `C0996.MP4` a partir del índice del censo habría dado un nombre perfectamente plausible y
+     **falso** — la misma familia que las trampas 96 a 107. Un fichero `nombres-utf16.txt` del 6
+     de agosto ya tenía la prueba delante (`C0415.MP4`, `C0414.MP4`, `DSC_0039.MOV`) y nadie la
+     leyó así.
+
+     **Y el detalle sin el cual todo esto no funciona con ficheros borrados:** al borrar, exFAT
+     apaga el bit 7 del byte de tipo de cada entrada (`0x85`→`0x05`, `0xC0`→`0x40`, `0xC1`→`0x41`)
+     y **no recalcula el checksum**. O sea que el checksum guardado sigue siendo el de los bytes
+     originales. Comprobarlo tal cual rechaza TODAS las entradas borradas — que son justamente
+     las que interesan. Hay que volver a encender ese bit antes de sumar (`fsnames.cpp`,
+     `setChecksum(..., restore)`).
+
+115. **Un disco puede tener el SMART hecho un desastre y los datos intactos, y las dos cosas hay
+     que decirlas.** El disco `P:` (Seagate ST4000VN008, 23.750 h) llevaba desde el 2026-07-20
+     tirando eventos de bloque defectuoso —**18.435** hasta el 2026-08-19, 25 ese mismo día— y el
+     SMART lo confirma: **40 sectores realojados**, **256 pendientes**, **256 incorregibles**, el
+     contador 187 saturado a 65.535 con el normalizado en **1**. El CRC del cable en 0, o sea que
+     no es el cable ni la controladora: es el medio. Windows lo llamaba `Healthy`, porque
+     `HealthStatus` solo mira la predicción del fabricante — que decía `False`.
+
+     Y sin embargo: leídos **enteros los 475 ficheros del rescate, 260,8 GB, cero ilegibles**, y
+     durante los 40 minutos de lectura continua **el registro no anotó ni un evento**. Los 256
+     sectores pendientes no están debajo de los vídeos.
+
+     Las dos conclusiones tentadoras son las dos falsas. "El disco está bien" lo desmienten los
+     256 pendientes; "los datos están perdidos" lo desmienten los 260,8 GB leídos. Lo que se
+     puede afirmar es más pequeño y más útil: **el daño existe, está en otra parte del disco, y
+     hoy lo rescatado se lee entero.** Un disco que realoja sigue realojando, así que sacarlo de
+     ahí sigue siendo lo correcto — pero con calma, no con prisa.
+
+     **Lo que NO hay que hacer** con un disco así: `chkdsk /r`. Fuerza reescrituras sobre los
+     sectores inestables y puede convertir un fichero con un hueco en un fichero perdido. Primero
+     copiar; diagnosticar después.
+
+116. **Tres trampas de herramienta que costaron tres corridas en vacío**, anotadas porque
+     cualquier script forense futuro se va a topar con ellas:
+
+     - **`-dst` detrás de los ficheros posicionales hace que el programa imprima el uso entero y
+       no diga por qué.** `untrunc -n -avc-rebuild <ok> <roto> -dst <dir>` no falla: escupe las 60
+       líneas de ayuda y sale con 0. Siete clips regenerados dieron siete veces lo mismo antes de
+       que se viera que el problema era el ORDEN, y volvió a pasar con `-fs-names`. Lo correcto es
+       `-n -dst <dir> -avc-rebuild <ok> <roto>`. **Un mensaje de error de una línea habría
+       ahorrado las dos corridas**, y la GUI no lo sufre porque el orden lo pone ella.
+     - **Las rutas de MSYS no valen para el `.exe`.** `/p/videos-rescatados/…` no existe para un
+       binario nativo de Windows; hay que darle `P:/videos-rescatados/…`. Bash convierte algunas
+       rutas automáticamente y otras no, y las que no fallan igual que arriba: con el uso.
+     - **En PowerShell 5.1, `0xFFFFFFF7` es un Int32, o sea −9.** Un `while ($cl -lt 0xFFFFFFF7)`
+       —la condición de fin de cadena de la FAT— **nunca se cumple** y el bucle no se ejecuta ni
+       una vez. No da error: devuelve cero resultados, indistinguible de "no hay nada". Y su
+       hermana: **`Stream.Read` puede devolver menos bytes de los pedidos sin ser fin de
+       fichero**; leer un cluster de 256 KB en una sola llamada devolvía `$null` y el recorrido
+       moría en el primer directorio. Las dos son la familia de siempre: **no fallan, mienten con
+       un cero.**
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

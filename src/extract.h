@@ -27,6 +27,29 @@ struct ExtractOpts {
 	off_t map_origin = -1;               // -1 => el menor offset del mapa
 	std::set<int> only;                  // vacio => todos los clips del censo
 	bool dry_run = false;                // enseñar los nombres sin escribir nada
+
+	// --- v0.5: los nombres de verdad ---------------------------------------------
+	//
+	// 'fs_map' es el CSV que escribe '-fs-names': los nombres y las fechas que el SISTEMA
+	// DE FICHEROS tenia apuntados, recuperados de sus entradas de directorio. Sin el, lo
+	// unico que se puede poner en un nombre es lo que diga el 'moov' mas el indice del
+	// censo — y el indice del censo NO es el numero de la camara (ver fsnames.h).
+	std::string fs_map;
+
+	// Como se llama cada fichero:
+	//   false (por defecto) -> "2021-02-23_09-39-32_1920x1080_c0903.MOV", el descriptivo de
+	//                          siempre: dice lo que hay dentro sin abrirlo.
+	//   true                -> "C0415.MP4", el nombre ORIGINAL de la camara.
+	//
+	// El modo original NO inventa: cuando un clip no tiene entrada en el sistema de ficheros
+	// cae al descriptivo. Generar un "C0996.MP4" a partir del indice del censo daria un
+	// nombre plausible y falso, que es la familia de fallo mas cara de este proyecto.
+	bool naming_original = false;
+
+	// Poner en el fichero de salida la fecha de GRABACION (la del sistema de ficheros si la
+	// hay, si no la del 'moov'). Por defecto si: es lo que hace que la carpeta se ordene por
+	// fecha igual que se ordenaba en la camara.
+	bool stamp_dates = true;
 };
 
 // Devuelve 0 si termino, 1 si se quedo sin espacio antes de acabar.

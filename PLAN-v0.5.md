@@ -86,14 +86,47 @@ Para 1.0 basta con la condición 1 de más abajo — o se cierran, **o se detect
 Lo segundo es más barato y más honesto, y con el suelo puesto ya hay por dónde: una unidad
 absurdamente pequeña es una señal que hoy se mide y no se reporta.
 
-### A2 — `-mp4-carve` con `-dst` a un fichero colapsa las salidas ⬜
+### A2 — El nombre de salida ⚠️ **la decisión está tomada, y cambió el problema**
 
-`mp4.cpp:2233-2237`. Lo que se arregló en v0.4 fue solo la ruta intermedia.
+`mp4.cpp:2233-2237`: `-mp4-carve` con `-dst` a un fichero colapsa las salidas. Lo que se
+arregló en v0.4 fue solo la ruta intermedia.
 
 **No es un bug que se arregle y ya**: `getPathRepaired` lo usan los tres caminos y también
 `-skip`, así que cambiar el nombre de salida **rompe la reanudación de trabajos a medias**.
-Hay que decidir el formato de nombre antes de tocar nada, y eso es decisión de producto, no
-de programación.
+Por eso esperaba una decisión de producto.
+
+**La decisión de Juan (2026-08-19)**: que el software tenga **una opción** con dos formatos —
+el descriptivo de siempre y *"el original, ejemplo `C0909.MP4`, y que el mismo archivo
+mantenga la metadata de la fecha, o sea como eran originalmente"*.
+
+Y al ir a implementarlo se descubrió que el enunciado **no se podía cumplir por donde
+parecía**, y sí por otro sitio (trampa 114):
+
+- El nombre original **no está dentro del vídeo**. Ni Sony ni Canon lo guardan.
+- El `cNNNN` de hoy es el **índice del censo**, no un número de cámara. Fabricar un
+  `C0996.MP4` a partir de él habría dado un nombre plausible y falso.
+- **Pero sí está en el disco**, en las entradas de directorio del sistema de ficheros, que
+  sobreviven al borrado aunque el árbol que las enlazaba se rompa.
+
+**Lo hecho, y medido:**
+
+| pieza | qué es | medida |
+|---|---|---|
+| `src/fsnames.{h,cpp}` | barre la imagen buscando conjuntos de entradas exFAT huérfanas | primer GiB: 214 candidatos, **214 con checksum bueno**, 211 tras deduplicar |
+| `-fs-names <img>` | modo nuevo; escribe `<img>.fsnames.csv` con nombre, fecha, cluster y tamaño | 188 ficheros y 23 carpetas recuperados, 10 de ellos borrados |
+| `-fs-geom <fichero>` | de dónde leer el boot sector cuando el clon parte el disco en dos | la partición está en el offset 210.763.776, dentro del primer GiB |
+| `-names-original` | en `-extract`: el nombre de la cámara, con **respaldo** al descriptivo | **38 clips emparejados por offset Y tamaño**; clip 0 = `C0017.MP4` |
+| fecha en el fichero | `stampDate()`, del sistema de ficheros o del `moov` | va por defecto; se apaga con `-no-dates` |
+| GUI | modo 11 «Recuperar los NOMBRES originales del disco» + casilla en Sacar los vídeos | banco de 726 filas, **los diez modos viejos byte-idénticos** |
+
+El emparejamiento exige **offset exacto Y tamaño exacto**, los dos. El offset solo puede
+coincidir por casualidad si dos entradas apuntan al mismo cluster (pasa, con restos de
+directorios viejos) y el tamaño solo es una coincidencia débil; juntos son prácticamente
+imposibles de acertar por azar. En los 38 emparejados cuadran las dos columnas.
+
+**Lo que sigue abierto de A2**, y es lo de menos ahora: `-mp4-carve` con `-dst` a un fichero
+sigue colapsando. Con la opción de nombres ya construida el arreglo es mecánico, pero toca
+`-skip` y no entra sin banco.
 
 ### A3 — Los tres hallazgos medidos y no arreglados ✅ **HECHO** (commit `4c02e39`)
 

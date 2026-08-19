@@ -72,17 +72,27 @@ en vez de ruido) que fingir magia.
     la revisión — dos de ellos regresiones del mismo diff. El más caro: una fuga de
     descriptores que convertía "unos clips ilegibles" en **"a partir del clip N no se
     salva nada"** (medido: 507 ficheros, los 507 de 0 bytes). Trampas 74-77.
-- **GUI**: **diez modos** desde v0.4 (antes cuatro) — se añadieron `-extract`, `-verify`,
-  `-repair-auto`, `-recovery-plan` y `-check`/`-check-full`, o sea toda la cosecha que hasta
-  entonces solo existía en consola. En `gui/` (compilar y desplegar: `gui\build.ps1 -Deploy`).
+- **GUI**: **once modos** — los cuatro originales, los seis de v0.4 (`-extract`, `-verify`,
+  `-repair-auto`, `-recovery-plan`, `-check`/`-check-full`, `-avc-rebuild`) y el **modo 11 de
+  v0.5, «Recuperar los NOMBRES originales del disco»** (`-fs-names`). En `gui/` (compilar y
+  desplegar: `gui\build.ps1 -Deploy`).
   Trae además la autocomprobación sacada del log a la vista, el aviso con la cifra dentro
   antes de escribir cientos de GB, y los censos de las tres familias resumidos igual.
   **Y un banco que la EJECUTA sin pantalla** (`gui/tests/preview_dump.cpp`, plugin
-  `offscreen`): vuelca el comando de cada combinación y se compara contra una foto guardada.
-  Lo que ese banco NO mide es cómo se ve.
+  `offscreen`): vuelca el comando de cada combinación y se compara contra una foto guardada
+  — **726 filas**. Lo que ese banco NO mide es cómo se ve.
+- **Los nombres originales** (v0.5, 2026-08-19): `src/fsnames.{h,cpp}` recupera de las
+  **entradas de directorio del sistema de ficheros** el nombre y la fecha con que se grabó
+  cada clip. No están dentro del vídeo —ninguna cámara guarda su propio nombre de fichero— y
+  el `cNNNN` de la biblioteca es el índice del censo, no un número de cámara. Se emparejan
+  con el censo por **offset exacto y tamaño exacto**. Medido: 38 clips emparejados con solo
+  el primer GiB barrido, el clip 0 es `C0017.MP4`. Modos: `-fs-names`, `-fs-geom`, y en
+  `-extract` las opciones `-names-original` y `-no-dates`. Trampa 114.
 - **Distribuible**: `dist/` (UntruncGui.exe + untrunc.exe + Qt DLLs). ⚠️ **No se
   actualiza solo**: llegó a servir un binario de siete versiones atrás sin que nadie lo
-  notara. Cada tanda que toque el motor termina copiando el `.exe` a `dist/`.
+  notara, y el 2026-08-19 volvió a pasar — con el botón peligroso dentro (trampa 113). Cada
+  tanda que toque el motor termina copiando el `.exe` a `dist/`, **y comprobándolo por md5 o
+  buscando dentro del binario la cadena que se acaba de añadir**: las fechas mienten.
 
 ---
 
@@ -140,7 +150,13 @@ gui\build.ps1 -Deploy    # compila y deja todo montado en dist\
 untrunc-60.exe -selftest                       # autotest de los parsers (0 crashes)
 testbed\run-harness.ps1 -Exe <ruta a untrunc-60.exe>   # 7 pacientes, debe salir igual
 testbed\generic\check-censo.ps1                # censo contra la verdad conocida (fantasmas)
+testbed\run-fsnames-bench.ps1                  # nombres del sistema de ficheros (v0.5)
 ```
+El de `fsnames` tarda segundos y **se fabrica su propia imagen exFAT**, con la respuesta
+conocida de antemano: cuatro entradas buenas, una con el checksum roto y un cluster entero
+de ruido con el mismo patrón. Comprueba las cuatro cosas que pueden salir mal —que aparezca
+basura, que se pierda la entrada BORRADA, que se invente un nombre donde no lo hay, y que la
+fecha salga corrida por la zona horaria— y las cuatro han fallado alguna vez.
 ⚠️ **Copia el .exe a `.harness-bin\` antes de lanzar el arnés y pásale esa copia.** Dos
 razones, las dos pisadas de verdad el mismo día:
 - El arnés tarda ~12 min y llama al ejecutable una vez por paciente, así que entre

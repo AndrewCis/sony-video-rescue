@@ -79,6 +79,10 @@ interleave, fixed GOPs with IRAP only at GOP start), one video track,
   comparison table (`results/summary.md|csv`).
 - `make-carving-image.ps1` — builds a synthetic disk image with fragments
   of two clips + filler for `-rsv-scan` / `-rsv-carve` testing.
+- `make-fsnames-image.ps1` + `run-fsnames-bench.ps1` — build a tiny synthetic
+  exFAT image with KNOWN directory entries (one deleted, one with a broken
+  checksum, one cluster of look-alike noise) and check `-fs-names` /
+  `-names-original` against the known answer. Seconds to run.
 
 ## Building (Windows / MSYS2)
 
@@ -87,3 +91,37 @@ MSYSTEM=MINGW64 bash -lc "cd /c/work/untrunc-master && make untrunc-60 -j8"
 ```
 Requires the FFmpeg 6.0 source tree in `ffmpeg-6.0/` (the makefile
 downloads and configures it — decoders only, no encoders needed).
+
+## Original file names and dates (v0.5)
+
+A carved clip has no name: the file name was never inside the video. Neither
+Sony nor Canon store their own file name — the header has make, model and
+`©too`, nothing else. The `cNNNN` tag the library uses today is the **census
+index**, not a camera number.
+
+The name does survive, in the filesystem's **directory entries**, which stay on
+disk after a delete or a format even though the tree that linked them is gone.
+
+```bash
+untrunc -n -fs-names <image>            # writes <image>.fsnames.csv
+  -fs-geom <file>       read the boot sector from another file (a clone split in two)
+  -map-origin <bytes>   where the image starts on the disk
+  -range <A:B>          scan only this span
+
+untrunc -n -names-original -dst <dir> -extract <image>
+  -fs-map <csv>         explicit map; omitted, it picks up <image>.fsnames.csv
+  -no-dates             do NOT stamp the recording date on the output files
+```
+
+Two details that make or break it:
+
+- **The checksum is the discriminator, not the byte pattern.** Over hundreds of
+  GB of compressed video the `0x85`/`0xC0`/`0xC1` triple shows up by chance all
+  the time; the 16-bit set checksum lets through 1 in 65536 of those.
+- **Deleting clears the in-use bit of every entry type and does NOT recompute
+  the checksum.** Verify it as-is and every deleted entry fails — and deleted is
+  exactly what we are looking for. The bit has to be restored before summing.
+
+Matching to the census requires **exact offset AND exact size**. Where there is
+no entry, the descriptive name is used: a camera-looking name invented from the
+census index would be plausible and wrong.

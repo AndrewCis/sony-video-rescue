@@ -640,22 +640,89 @@
 9 | 3 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
 9 | 3 | 1 | 1 | 1 | 0 => untrunc.exe -n -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
 9 | 3 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -avc-rebuild -dst C:/salida C:/ref.MP4 C:/roto.MP4
+10 | 0 | 0 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 0 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 1 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 2 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 0 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 0 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 0 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 0 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 0 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 1 | 0 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 1 | 0 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 1 | 1 | 0 => untrunc.exe -n -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
+10 | 3 | 1 | 1 | 1 | 1 => untrunc.exe -n -vv -fs-geom C:/ref.MP4 -fs-names C:/roto.MP4
 
 # --- casillas nuevas ---
 modo 4 ensayo=0 => untrunc.exe -n -extract -dst C:/salida -damage-map C:/ref.MP4 C:/roto.MP4
 modo 4 ensayo=1 => untrunc.exe -n -extract -dry-run -dst C:/salida -damage-map C:/ref.MP4 C:/roto.MP4
 modo 8 completa=0 => untrunc.exe -n -check C:/roto.MP4
 modo 8 completa=1 => untrunc.exe -n -check-full C:/roto.MP4
+modo 4 nombre-original=0 => untrunc.exe -n -extract -dst C:/salida -damage-map C:/ref.MP4 C:/roto.MP4
+modo 4 nombre-original=1 => untrunc.exe -n -extract -names-original -dst C:/salida -damage-map C:/ref.MP4 C:/roto.MP4
 
 # --- controles por modo (visible/habilitado) ---
 modo 0 | motor vh | ref vh | salida vh | tol vh | ensayo -h | completa -h
 modo 1 | motor vh | ref -- | salida -h | tol -- | ensayo -h | completa -h
 modo 2 | motor vh | ref vh | salida vh | tol v- | ensayo -h | completa -h
 modo 3 | motor -- | ref -- | salida vh | tol -- | ensayo -h | completa -h
-modo 4 | motor -- | ref vh | salida vh | tol -- | ensayo vh | completa -h
+modo 4 | motor -- | ref vh | salida vh | tol -- | ensayo vh | completa vh
 modo 5 | motor -- | ref vh | salida vh | tol -- | ensayo -h | completa -h
 modo 6 | motor -- | ref vh | salida vh | tol -- | ensayo -h | completa -h
 modo 7 | motor -- | ref vh | salida -h | tol -- | ensayo -h | completa -h
 modo 8 | motor -- | ref -- | salida -h | tol -- | ensayo -h | completa vh
 modo 9 | motor -- | ref vh | salida vh | tol -- | ensayo -h | completa -h
+modo 10 | motor -- | ref vh | salida -h | tol -- | ensayo -h | completa -h
 # fin

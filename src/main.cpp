@@ -33,6 +33,7 @@
 #include "rsv_ts.h"
 #include "mp4carve.h"
 #include "extract.h"
+#include "fsnames.h"
 #include "nalfind.h"
 #include "census.h"
 #include "plan.h"
@@ -90,6 +91,10 @@ void usage() {
 	     << "  -damage-map <file>  clone map, to measure the REAL damage of each clip (default <image>.mapa.txt)\n"
 	     << "  -map-origin <bytes> where the image starts on the disk (default: the map's lowest offset)\n"
 	     << "  -carve-only <i,j>   only these census indices\n"
+	     << "  -fs-map <csv>       use the ORIGINAL names/dates recovered by '-fs-names'\n"
+	     << "  -names-original     name each clip as the camera did (C0415.MP4) instead of the\n"
+	     << "                      descriptive name; falls back to descriptive when unknown\n"
+	     << "  -no-dates           do NOT stamp the recording date on the extracted files\n"
 	     << "  -dry-run            show the names it would write, touch nothing\n"
 	     << "-verify <image> -dst <dir> [-dst-more <d2,d3>] - check an extracted library against the census\n"
 	     << "                   BY SIZE, not by presence: a failed write leaves a half file with the right name (v0.3c)\n"
@@ -119,6 +124,9 @@ void usage() {
 	     << "        frames, does a sample decode clean. Answers 'is this clip ok?' without repairing it\n"
 	     << "-check-full <file> - as '-check' but decodes the WHOLE file. Slower (minutes on multi-GB),\n"
 	     << "        and the only way to see damage that sits in the MIDDLE: the short sample skips it\n"
+	     << "-fs-names <image> - recover the ORIGINAL file names and dates from the filesystem\n"
+	     << "        directory entries still on the disk (exFAT). They are NOT inside the video:\n"
+	     << "        this is what turns c0909 (a census index) into C0415.MP4 with its real date\n"
 	     << "-recovery-plan <image> [-damage-map <f>] [-map-origin <n>] - what is worth re-reading from a\n"
 	     << "        dying disk, and in what order: crosses the census with the clone map and ranks by how\n"
 	     << "        much VIDEO each zone unlocks, not by raw pending bytes (v0.4, piece C)\n"
@@ -189,6 +197,7 @@ int main(int argc, char *argv[]) {
 	bool check_only = false;
 	bool check_full = false;
 	bool recovery_plan = false;
+	bool fs_names = false;
 	off_t avc_at = -1;
 	int avc_chain = 3;
 	off_t arg_offset = -1;
@@ -202,6 +211,9 @@ int main(int argc, char *argv[]) {
 	string extra_refs;  // comma-separated extra reference files for -rsv-carve (mode matching)
 	// '-extract' (v0.3 pieza D)
 	int arg_dst_more = -1, arg_reserve = -1, arg_damage_map = -1, arg_map_origin = -1;
+	int arg_fs_geom = -1, arg_fs_map = -1;
+	bool naming_original = false, no_dates = false;
+	string fs_geom, fs_map;
 	int arg_avc_at = -1, arg_avc_chain = -1;
 	string dst_more, damage_map;
 	off_t reserve_gb = 10, map_origin = -1;
@@ -223,6 +235,8 @@ int main(int argc, char *argv[]) {
 		if (arg_reserve == kExpectArg) {reserve_gb = stoll(arg); arg_reserve = -1; continue;}
 		if (arg_damage_map == kExpectArg) {damage_map = arg; arg_damage_map = -1; continue;}
 		if (arg_map_origin == kExpectArg) {map_origin = stoll(arg); arg_map_origin = -1; continue;}
+		if (arg_fs_geom == kExpectArg) {fs_geom = arg; arg_fs_geom = -1; continue;}
+		if (arg_fs_map == kExpectArg) {fs_map = arg; arg_fs_map = -1; continue;}
 		if (arg_avc_at == kExpectArg) {avc_at = stoll(arg); arg_avc_at = -1; continue;}
 		if (arg_avc_chain == kExpectArg) {avc_chain = stoi(arg); arg_avc_chain = -1; continue;}
 		if (arg == "--version") printVersion();
@@ -292,6 +306,11 @@ int main(int argc, char *argv[]) {
 			else if (a == "check") check_only = true;
 			else if (a == "check-full") { check_only = true; check_full = true; }
 			else if (a == "recovery-plan") recovery_plan = true;
+			else if (a == "fs-names") fs_names = true;
+			else if (a == "fs-geom") arg_fs_geom = kExpectArg;
+			else if (a == "fs-map") arg_fs_map = kExpectArg;
+			else if (a == "names-original") naming_original = true;
+			else if (a == "no-dates") no_dates = true;
 			else if (a == "avc-at") arg_avc_at = kExpectArg;
 			else if (a == "avc-chain") arg_avc_chain = kExpectArg;
 			else if (a == "dry-run") dry_run = true;
@@ -306,7 +325,27 @@ int main(int argc, char *argv[]) {
 			else if (arg.size() > 2) {cerr << "Error: seperate multiple options with space! See '-h'\n";  return -1;}
 			else usage();
 		}
-		else if (argc > i+2) usage();  // too many arguments
+		else if (argc > i+2) {
+			// EL CASO DE VERDAD, y no es "demasiados argumentos": alguien puso una opcion
+			// DETRAS de los ficheros. El bucle solo lee opciones hasta el primer nombre de
+			// fichero, asi que a partir de ahi todo cuenta como posicional y sobran.
+			//
+			// Imprimir el uso entero y no decir el motivo costo dos corridas completas el
+			// 2026-08-19: siete clips regenerados que solo escupieron las 60 lineas de
+			// ayuda, y un barrido de 599 GB que ni empezo (trampa 116). El programa sale
+			// con 0, asi que ni siquiera se nota que fallo.
+			for (int k = i; k < argc; k++) {
+				if (argv[k][0] != '-' || argv[k][1] == '\0') continue;
+				cerr << "Error: la opcion '" << argv[k] << "' va DETRAS de los ficheros, y ahi"
+				        " no se lee.\n"
+				     << "       Las opciones van SIEMPRE antes:  untrunc [opciones] <ok.mp4>"
+				        " [roto.mp4]\n"
+				     << "       Por ejemplo:  untrunc -n -dst <carpeta> -avc-rebuild <sano>"
+				        " <roto>\n";
+				return -1;
+			}
+			usage();  // sobran argumentos y ninguno parece una opcion mal colocada
+		}
 		else break;
 	}
 	if (argc == i) usage();  // no filename given
@@ -415,6 +454,9 @@ int main(int argc, char *argv[]) {
 			o.damage_map = damage_map;
 			o.map_origin = map_origin;
 			o.dry_run = dry_run;
+			o.fs_map = fs_map;
+			o.naming_original = naming_original;
+			o.stamp_dates = !no_dates;
 			for (size_t p = 0; p < carve_only.size(); ) {
 				size_t q = carve_only.find(',', p);
 				if (q == string::npos) q = carve_only.size();
@@ -437,6 +479,12 @@ int main(int argc, char *argv[]) {
 			po.damage_map = damage_map;
 			po.map_origin = map_origin;
 			return recoveryPlan(ok, po);
+		}
+		// v0.5: los nombres ORIGINALES, que no estan en el video sino en las entradas de
+		// directorio del sistema de ficheros. Diagnostico y solo lectura: escribe un CSV al
+		// lado de la imagen y no toca nada mas. Lo consume '-extract' con '-fs-map'.
+		if (fs_names) {
+			return fsNamesReport(ok, map_origin, fs_geom);
 		}
 		// La misma autocomprobacion que corre despues de reparar, pero sobre un fichero
 		// CUALQUIERA. Hacia falta para poder responder "¿este clip esta bien?" sin

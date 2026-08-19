@@ -34,9 +34,13 @@ public:
         ModeRefAuto = 6,  // -repair-auto: elegir la referencia sola entre una carpeta
         ModePlan = 7,     // -recovery-plan: que releer de un disco moribundo, y en que orden
         ModeCheck = 8,    // -check / -check-full: ¿este clip esta bien?
-        ModeAvcRebuild = 9 // -avc-rebuild: reconstruir un H.264 leyendo su indice del propio
+        ModeAvcRebuild = 9, // -avc-rebuild: reconstruir un H.264 leyendo su indice del propio
                            // fichero. Va al final por lo mismo que los demas: mover un
                            // indice romperia la comparacion del banco sin pantalla.
+        ModeFsNames = 10   // -fs-names: recuperar los nombres y las fechas ORIGINALES de
+                           // las entradas de directorio que siguen en el disco. No estan
+                           // dentro del video: sin esto, un clip carveado solo puede
+                           // llamarse por lo que diga su 'moov' mas el indice del censo.
     };
 
     // Familia de formato. 'Auto' se resuelve con '-fingerprint' sobre el propio

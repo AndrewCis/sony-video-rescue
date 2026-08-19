@@ -117,6 +117,7 @@ void MainWindow::setupUiState()
     ui->comboMode->addItem("Plan: qué merece la pena releer del disco");
     ui->comboMode->addItem("¿Este vídeo está bien?");
     ui->comboMode->addItem("Rescatar un vídeo sin índice leyendo sus fotogramas");
+    ui->comboMode->addItem("Recuperar los NOMBRES originales del disco");
 
     // El usuario no tiene por que saber si su camara graba XAVC, MPEG-TS o MP4 normal:
     // 'Automático' lo averigua con '-fingerprint'. El desplegable existe para poder
@@ -219,7 +220,9 @@ void MainWindow::modeChanged(int index)
     // Ni el censo, ni comprobar un clip, ni crear un perfil necesitan un segundo camino.
     const bool needsReference = (mode != ModeScan && mode != ModeProfile && !isCheck);
     // Donde NO se escribe nada: censo, plan y comprobar. Ahi un destino solo confunde.
-    const bool needsOutput = (mode != ModeScan && !isPlan && !isCheck);
+    // '-fs-names' escribe su CSV al lado de la imagen, no en un destino que se elija:
+    // el fichero tiene que quedarse pegado a la imagen para que '-extract' lo encuentre solo.
+    const bool needsOutput = (mode != ModeScan && !isPlan && !isCheck && mode != ModeFsNames);
 
     ui->labelRefSource->setVisible(isRepair);
     ui->comboRefSource->setVisible(isRepair);
@@ -237,7 +240,10 @@ void MainWindow::modeChanged(int index)
     // Las dos casillas nuevas solo donde significan algo. Enseñar una opcion que no aplica
     // es peor que no tenerla: invita a marcarla y a creer que hizo efecto.
     ui->checkDryRun->setVisible(mode == ModeExtract);
-    ui->checkFullCheck->setVisible(isCheck);
+    // 'checkFullCheck' se reutiliza en '-extract' con otro significado, igual que se
+    // reutilizan los campos de ruta: anadir una casilla nueva cambia el diseno de la ventana
+    // y quien programa esto no puede VERLA. El texto lo pone modeChanged().
+    ui->checkFullCheck->setVisible(isCheck || mode == ModeExtract);
 
     // DEUDA 2, ARREGLADA. 'engineMatters' no incluia ModeScan, asi que en Escanear el
     // desplegable quedaba DESACTIVADO pero conservaba —y obedecia— el valor que el usuario
@@ -296,11 +302,32 @@ void MainWindow::modeChanged(int index)
         ui->labelReference->setText("Mapa del clonado (opcional: mide el daño real)");
         ui->labelOutput->setText("Dónde dejar los vídeos");
         ui->btnStart->setText("Sacar los vídeos");
+        // La casilla que en «¿Este vídeo está bien?» pide la comprobación larga, aquí pide
+        // el nombre original. El mapa NO se escribe a mano: si '-fs-names' lo dejó al lado
+        // de la imagen, el motor lo encuentra solo.
+        ui->checkFullCheck->setText(
+            "Ponerles el NOMBRE ORIGINAL de la cámara (hazlo antes con «Recuperar los "
+            "NOMBRES originales del disco»)");
         ui->labelActionDescription->setText(
             "Convierte una imagen ya escaneada en una biblioteca con nombres de verdad: "
             "fecha, cámara y resolución de cada clip, leídas de dentro del propio vídeo. "
             "Necesita el censo hecho antes (modo Escanear). Marca «ensayo» para ver qué "
-            "escribiría sin escribir nada — pero ojo, el ensayo sí deja un CSV con el plan.");
+            "escribiría sin escribir nada — pero ojo, el ensayo sí deja un CSV con el plan. "
+            "A cada vídeo se le pone además su FECHA de grabación, para que la carpeta se "
+            "ordene como se ordenaba en la cámara.");
+        break;
+    case ModeFsNames:
+        ui->labelDamaged->setText("Imagen de disco o disco crudo (.img, .dd…)");
+        ui->labelReference->setText("Dónde está el principio del disco (si va aparte)");
+        ui->btnStart->setText("Recuperar los nombres");
+        ui->labelActionDescription->setText(
+            "Los nombres originales NO están dentro del vídeo: ni Sony ni Canon guardan cómo "
+            "se llamaba su propio fichero. Están en las entradas de directorio del disco, que "
+            "siguen escritas aunque se haya borrado o formateado. Esto las busca una a una y "
+            "deja al lado de la imagen un CSV con el nombre, la fecha y la posición de cada "
+            "una — y eso es lo que convierte «c0909» (que es un número de orden, no de la "
+            "cámara) en «C0415.MP4» con su fecha de verdad. Léelo entero: tarda lo que tarde "
+            "en leerse el disco.");
         break;
     case ModeVerify:
         ui->labelDamaged->setText("Imagen de disco (para encontrar su censo)");
@@ -347,6 +374,9 @@ void MainWindow::modeChanged(int index)
     case ModeCheck:
         ui->labelDamaged->setText("Vídeo que quieres comprobar");
         ui->btnStart->setText("Comprobar");
+        // La casilla vuelve a su texto: '-extract' se la lleva prestada.
+        ui->checkFullCheck->setText(
+            "Comprobar el vídeo ENTERO (lento, pero ve el daño de en medio)");
         ui->labelActionDescription->setText(
             "Responde «¿este vídeo está bien?» sin tocarlo: si abre, cuántos fotogramas "
             "tiene y si decodifica limpio. La comprobación rápida mira una muestra del "
@@ -658,10 +688,24 @@ QStringList MainWindow::buildArguments() const
         // El ensayo va DELANTE del destino a proposito, para que se lea antes en la vista
         // previa: es la diferencia entre "esto escribe cientos de GB" y "esto no".
         if (ui->checkDryRun->isChecked()) args << "-dry-run";
+        // El nombre original. No hace falta pasar el mapa: si '-fs-names' lo dejo al lado de
+        // la imagen, el motor lo encuentra solo. Y si no hay mapa, el motor avisa y sale con
+        // los nombres descriptivos en vez de inventarse un numero de camara.
+        if (ui->checkFullCheck->isChecked()) args << "-names-original";
         args << "-dst" << ui->editOutputPath->text();
         const QString mapa = ui->editReferencePath->text().trimmed();
         if (!mapa.isEmpty()) args << "-damage-map" << mapa;
         args << ui->editDamagedPath->text();
+        break;
+    }
+    case ModeFsNames: {
+        // Los flags con argumento van SIEMPRE antes del posicional: detras, el motor
+        // imprime el uso entero y no dice por que (trampa 116). Aqui no puede pasar porque
+        // el orden lo pone el programa, pero se deja escrito por si alguien copia el
+        // comando de la vista previa y lo reordena.
+        const QString inicio = ui->editReferencePath->text().trimmed();
+        if (!inicio.isEmpty()) args << "-fs-geom" << inicio;
+        args << "-fs-names" << ui->editDamagedPath->text();
         break;
     }
     case ModeVerify:

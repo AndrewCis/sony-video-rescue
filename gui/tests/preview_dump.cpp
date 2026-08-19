@@ -130,6 +130,11 @@ int main(int argc, char** argv) {
 	struct { int mode; QCheckBox* box; const char* nombre; } extras[] = {
 		{ 4, chkDry,  "ensayo" },
 		{ 8, chkFull, "completa" },
+		// v0.5: la MISMA casilla, en '-extract', pide el nombre original de la camara. Se
+		// ejercita aparte porque una casilla reutilizada tiene DOS contratos, y probar uno
+		// no dice nada del otro: aqui es la diferencia entre escribir "C0415.MP4" o
+		// "2021-02-23_..._c0903.MOV", o sea el nombre de cada fichero que se lleva el usuario.
+		{ 4, chkFull, "nombre-original" },
 	};
 	for (const auto& e : extras) {
 		comboMode->setCurrentIndex(e.mode);

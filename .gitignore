@@ -59,3 +59,7 @@ clonar*.log
 # los ficheros hostiles SI se versionan: son la evidencia de un crash (6 MB)
 !testbed/generic/hostiles/
 !testbed/generic/hostiles/*
+
+# banco de fs-names: la imagen y sus salidas las FABRICA make-fsnames-image.ps1,
+# asi que no tiene sentido guardarlas (y el script si esta en git)
+testbed/fsnames/

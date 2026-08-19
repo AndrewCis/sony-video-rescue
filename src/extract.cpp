@@ -8,8 +8,18 @@
 
 #include "census.h"
 #include "file.h"
+#include "fsnames.h"
 #include "mp4carve.h"
 #include "mp4meta.h"
+
+// Para poner en el fichero de salida la fecha de grabacion. En Windows hace falta la
+// version ancha ('_wutime64'): el nombre puede llevar caracteres que no existen en la
+// pagina de codigos del sistema, y la version estrecha falla en silencio con ellos.
+#ifdef _WIN32
+#include <sys/utime.h>
+#else
+#include <utime.h>
+#endif
 
 using namespace std;
 namespace fs = std::filesystem;
@@ -76,6 +86,84 @@ string buildName(const CensusClip& c, const MediaMeta& m, const Verdict& v) {
 	n += v.tag;
 	n += m.extension();
 	return n;
+}
+
+// v0.5 — el nombre ORIGINAL, cuando el sistema de ficheros lo tenia apuntado.
+//
+// Tres cosas que NO hace, y las tres a proposito:
+//  - No inventa. Sin entrada del sistema de ficheros devuelve vacio y quien llama cae al
+//    nombre descriptivo. Un "C0996.MP4" fabricado con el indice del censo seria plausible
+//    y falso.
+//  - No pierde el aviso de dano. Si el veredicto trae etiqueta ("_DANADO-48pct") se le
+//    pega ANTES de la extension: un fichero roto tiene que anunciarse en el nombre aunque
+//    se llame como se llamaba, o alguien lo dara por bueno.
+//  - No pisa. Dos tarjetas distintas pueden traer las dos un "C0001.MP4"; el que llama
+//    desambigua con el indice del censo, que es unico por construccion.
+string originalName(const FsEntry& e, const Verdict& v) {
+	if (e.name.empty()) return string();
+	string base = e.name, ext;
+	const size_t dot = base.rfind('.');
+	if (dot != string::npos && dot + 1 < base.size() && base.size() - dot <= 6) {
+		ext = base.substr(dot);
+		base = base.substr(0, dot);
+	}
+	return base + v.tag + ext;
+}
+
+// Convierte "AAAA-MM-DD_HH-MM-SS" (lo que trae MediaMeta::when) a segundos desde 1970.
+// Devuelve 0 si no cuadra, que aqui significa "no se toca la fecha del fichero".
+int64_t epochFromWhen(const string& w) {
+	int Y = 0, M = 0, D = 0, h = 0, mi = 0, s = 0;
+	if (sscanf(w.c_str(), "%4d-%2d-%2d_%2d-%2d-%2d", &Y, &M, &D, &h, &mi, &s) != 6) return 0;
+	if (Y < 1970 || M < 1 || M > 12 || D < 1 || D > 31) return 0;
+	int y = Y - (M <= 2);
+	const int64_t era = (y >= 0 ? y : y - 399) / 400;
+	const unsigned yoe = (unsigned)(y - era * 400);
+	const unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+	const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	const int64_t days = era * 146097 + (int64_t)doe - 719468;
+	return days * 86400 + h * 3600 + mi * 60 + s;
+}
+
+// De "hora de pared" a instante real.
+//
+// Ni el 'mvhd' de una camara ni una entrada exFAT de tarjeta traen zona horaria: lo que
+// guardan es lo que MARCABA EL RELOJ, hora local de donde se estaba grabando. Y el
+// explorador de ficheros enseña las fechas en hora local. Asi que si el epoch se calcula
+// contando esos componentes como si fueran UTC, la fecha del fichero sale corrida las horas
+// que tenga la zona: medido en el banco, se grabo a las 23:29 y el fichero decia 18:29.
+//
+// Esto reinterpreta los mismos componentes como locales. Con exFAT declarando zona valida
+// (tz_known) no hace falta: ahi el instante ya es absoluto.
+int64_t wallToEpoch(int64_t as_utc) {
+	if (as_utc <= 0) return as_utc;
+	time_t t = (time_t)as_utc;
+	struct tm g;
+#ifdef _WIN32
+	if (gmtime_s(&g, &t) != 0) return as_utc;
+#else
+	if (gmtime_r(&t, &g) == nullptr) return as_utc;
+#endif
+	g.tm_isdst = -1;   // que decida el sistema si esa fecha caia en horario de verano
+	const time_t real = mktime(&g);
+	return (real == (time_t)-1) ? as_utc : (int64_t)real;
+}
+
+// Pone la fecha de grabacion en el fichero ya escrito. Que falle NO es motivo para dar el
+// clip por fallido: el video esta entero, lo que no se pudo es adornar su ficha.
+bool stampDate(const string& path, int64_t epoch) {
+	if (epoch <= 0) return false;
+#ifdef _WIN32
+	struct __utimbuf64 t;
+	t.actime = (__time64_t)epoch;
+	t.modtime = (__time64_t)epoch;
+	return _wutime64(to_utf16(path.c_str()).c_str(), &t) == 0;
+#else
+	struct utimbuf t;
+	t.actime = (time_t)epoch;
+	t.modtime = (time_t)epoch;
+	return utime(path.c_str(), &t) == 0;
+#endif
 }
 
 // --- espacio ---------------------------------------------------------------------
@@ -249,6 +337,54 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 	off_t written = 0;
 	int clean = 0, holes = 0, broken = 0, suspect = 0, rescued_by_payload = 0;
 
+	// v0.5 — los nombres que el sistema de ficheros tenia apuntados.
+	//
+	// El emparejamiento es POR OFFSET EXACTO y ademas se exige que cuadre el TAMANO. Los
+	// dos, no uno: el offset solo puede coincidir por casualidad si dos entradas apuntan al
+	// mismo cluster (pasa, con restos de directorios viejos), y el tamano solo es una
+	// coincidencia debil. Juntos son practicamente imposibles de acertar por azar — medido
+	// sobre el rescate real: los 38 clips que emparejaron cuadraban en las dos columnas.
+	map<off_t, FsEntry> fs_by_off;
+	// Igual que con el mapa del clonado: si no lo pidieron a mano pero esta al lado de la
+	// imagen, se usa. Obligar a escribir la ruta de un fichero que '-fs-names' acaba de
+	// dejar ahi mismo es la clase de friccion que hace que una funcion no se use nunca.
+	string fs_map_path = opts.fs_map;
+	if (fs_map_path.empty()) {
+		string guess = image + ".fsnames.csv";
+		if (FileRead::alreadyExists(guess)) {
+			fs_map_path = guess;
+			logg(I, "encontrado el mapa del sistema de ficheros al lado de la imagen: ",
+			     guess, "\n");
+		}
+	}
+	if (!fs_map_path.empty()) {
+		vector<FsEntry> fse = readFsNames(fs_map_path);
+		int with_off = 0;
+		for (size_t i = 0; i < fse.size(); i++) {
+			if (fse[i].is_dir || fse[i].disk_off < 0) continue;
+			// Los offsets del sistema de ficheros son del DISCO y los del censo de la
+			// IMAGEN. Sin esta resta los dos numeros son correctos y no casan jamas.
+			const off_t in_img = fse[i].disk_off - (origin > 0 ? origin : 0);
+			if (in_img < 0) continue;
+			fs_by_off[in_img] = fse[i];
+			with_off++;
+		}
+		if (fse.empty())
+			logg(W, "no se pudo leer ", fs_map_path, ": se seguira con los nombres descriptivos\n");
+		else
+			logg(I, "nombres del sistema de ficheros: ", fse.size(), " entradas leidas, ",
+			     with_off, " con offset utilizable\n");
+	} else if (opts.naming_original) {
+		logg(W, "se pidio el nombre original pero no hay mapa del sistema de ficheros:\n");
+		logg(W, "  hazlo primero con '-fs-names <imagen>' y pasalo con '-fs-map <csv>'.\n");
+		logg(W, "  Sin el, TODOS los ficheros saldran con el nombre descriptivo.\n");
+	}
+	int named_original = 0, stamped = 0;
+	// Dos tarjetas distintas pueden traer las dos un "C0001.MP4". Se lleva la cuenta de los
+	// nombres ya usados para no pisar un video con otro: perder un clip por un choque de
+	// nombres seria el peor final posible para una funcion que existe para nombrarlos bien.
+	std::set<std::string> used_names;
+
 	for (const auto& c : clips) {
 		if (!opts.only.empty() && !opts.only.count(c.index)) continue;
 
@@ -282,6 +418,51 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		if (bad_raw > 0 && bad_pay == 0) rescued_by_payload++;
 
 		string name = buildName(c, m, v);
+
+		// v0.5 — si el sistema de ficheros sabia como se llamaba, se usa ese nombre.
+		//
+		// El emparejamiento exige offset EXACTO Y tamano exacto. Y aunque el modo elegido
+		// sea el descriptivo, la entrada se busca igual: de ella sale tambien la FECHA DE
+		// GRABACION, que es mejor dato que el 'mvhd' (el mvhd puede venir sin zona horaria
+		// o directamente vacio en un fichero roto).
+		const FsEntry* fse = nullptr;
+		{
+			auto it = fs_by_off.find(c.off);
+			if (it != fs_by_off.end() && (off_t)it->second.bytes == c.bytes) fse = &it->second;
+		}
+		if (fse && opts.naming_original) {
+			string orig = originalName(*fse, v);
+			if (!orig.empty()) {
+				// Dos tarjetas distintas pueden traer las dos un "C0001.MP4". Solo se
+				// desambigua cuando de verdad choca: meterle el indice a todos convertiria
+				// el nombre original en otro nombre descriptivo mas.
+				if (used_names.count(orig)) {
+					const size_t dot = orig.rfind('.');
+					const string b = (dot == string::npos) ? orig : orig.substr(0, dot);
+					const string e = (dot == string::npos) ? string() : orig.substr(dot);
+					orig = b + "_" + idxTag(c.index) + e;
+					logg(W, "clip ", c.index, ": ya habia un fichero llamado asi; sale como ",
+					     orig, "\n");
+				}
+				used_names.insert(orig);
+				name = orig;
+				named_original++;
+			}
+		}
+
+		// La fecha va SIEMPRE que se sepa, la mande el sistema de ficheros o el 'moov'. Es
+		// lo que hace que la carpeta se ordene igual que se ordenaba en la camara, que es
+		// justo lo que se pierde al carvear.
+		int64_t stamp = 0;
+		if (opts.stamp_dates) {
+			bool absolute = false;
+			if (fse && fse->created > 0) { stamp = fse->created; absolute = fse->tz_known; }
+			else if (fse && fse->modified > 0) { stamp = fse->modified; absolute = fse->tz_known; }
+			else stamp = epochFromWhen(m.when);   // el 'mvhd' de camara es hora de pared
+			// Solo se reinterpreta cuando la marca NO traia zona horaria. Si exFAT la
+			// declaraba, el instante ya es absoluto y tocarlo lo corre al reves.
+			if (!absolute) stamp = wallToEpoch(stamp);
+		}
 
 		// Buscar un destino con hueco, empezando por el actual. Vale TAMBIEN para los
 		// rotos: mandarlos siempre al primer destino sin mirar el espacio es una bomba
@@ -351,6 +532,9 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		}
 		written += c.bytes;
 		done++;
+		// La fecha va DESPUES de escribir: si se pone antes, la propia escritura la pisa.
+		// Que falle no invalida el clip — el video esta entero — asi que solo se cuenta.
+		if (stamp > 0 && stampDate(out_path, stamp)) stamped++;
 		logg(I, "[", done, "/", want_count, "] ", (c.bytes / (1024 * 1024)), " MB  ", name, "\n");
 	}
 
@@ -371,6 +555,12 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		logg(I, "  (ensayo: no se escribio ningun video)\n");
 	} else {
 		logg(I, "  extraidos     : ", done, "  (", written / (1024 * 1024 * 1024), " GB)\n");
+		if (named_original)
+			logg(I, "  con su NOMBRE ORIGINAL: ", named_original, " de ", done,
+			     "  (los demas no tenian entrada en el sistema de ficheros y salen con el "
+			     "nombre descriptivo)\n");
+		if (stamped)
+			logg(I, "  con su FECHA de grabacion: ", stamped, "\n");
 		if (skipped)  logg(I, "  ya estaban    : ", skipped, "\n");
 		if (failed)   logg(W, "  fallaron      : ", failed, "\n");
 		if (no_space) logg(W, "  sin espacio   : ", no_space, "  <- anade un destino y relanza\n");
