@@ -1524,6 +1524,51 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
        moría en el primer directorio. Las dos son la familia de siempre: **no fallan, mienten con
        un cero.**
 
+117. **La regla prudente dejaba fuera justo los seis clips que importaban.** El emparejamiento
+     entre el sistema de ficheros y el censo empezó exigiendo **offset exacto Y tamaño exacto**,
+     que es lo que parece riguroso. Medido sobre los 1015 clips del rescate real: **368
+     emparejan por offset, 362 cuadran al byte**… y los **6 que sobraban eran exactamente los
+     pacientes rotos**, los únicos del rescate que siguen sin recuperar.
+
+     Y no era ruido: las diferencias son **1 cluster, 1 cluster, 3 clusters, 1 cluster, 1,27 y
+     0,05**, sin nada entre medias. La causa es estructural y obvia una vez vista: **el censo
+     mide de baliza a baliza y redondea al cluster; el sistema de ficheros guarda el tamaño
+     exacto.** Los dos números son correctos y miden cosas distintas.
+
+     Lo que deja: la regla pasa a offset exacto + tamaño dentro de 1 MiB, con las dos cifras en
+     el informe. Y **un dato nuevo que no teníamos: cuánto medía DE VERDAD cada paciente.**
+
+     La lección general, que es la que vale: **un filtro que se calibra "por lo seguro" hay que
+     medirlo contra los casos que se quieren atrapar, no solo contra los que se quieren
+     rechazar.** Aquí el filtro tenía 0 falsos positivos y perdía el 100 % de lo interesante.
+
+118. **c0888 nunca fue un vídeo, y `escena-d.MOV` no era c0888 sino c0887.** El sistema de
+     ficheros lo tenía escrito desde el principio, en dos entradas contiguas:
+
+     | offset en la imagen | nombre en el disco | tamaño | fecha |
+     |---|---|---|---|
+     | 422.685.704.192 (**c0887**) | `escena-d.MOV` | 2.671.716.907 | 2021-02-23 20:55 |
+     | 425.358.262.272 (**c0888**) | `escena-d.MOV.zip` | 2.672.515.993 | 2021-09-13 15:05 |
+
+     O sea que el clip 888 era el **ZIP**, hecho siete meses después como copia de seguridad, y
+     el vídeo de verdad es el 887 — el que el censo marcaba `DANADO-3pct`.
+
+     Esto cierra el hilo suelto de la trampa 108: el inflado y c0887 coincidían hasta el byte
+     1.811.415.040 y ahí se separaban porque **son la misma grabación** y a partir de ese punto
+     el original está dañado, mientras la copia comprimida está íntegra. Y el fichero que salió
+     del ZIP mide **2.671.716.907 bytes, exactamente lo que el directorio dice que medía
+     `escena-d.MOV`** — confirmación por un camino independiente, porque ese número no se
+     dedujo del vídeo: estaba apuntado.
+
+     Consecuencias: **c0887 está recuperado entero** y su paciente sobra; de **c0888 no hay
+     nada más que sacar**; y el fichero rescatado está **mal nombrado**
+     (`sin-fecha_3840x2160_c0888_escena-d.MOV` debería decir c0887, con fecha 2021-02-23 20:55).
+
+     Y una reflexión que vale para el resto del proyecto: **tres días de análisis de bytes para
+     concluir algo que el disco tenía escrito en texto plano a 3 GB de distancia.** No fue
+     trabajo perdido —así se recuperó el vídeo— pero la pregunta "¿dónde estaba esto apuntado?"
+     merece hacerse ANTES que "¿cómo lo deduzco?".
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

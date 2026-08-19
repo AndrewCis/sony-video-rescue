@@ -33,14 +33,16 @@ if (-not (Test-Path $img)) { Write-Host "no se pudo fabricar $img"; exit 1 }
 Write-Host "=== 1. recuperar las entradas ==="
 & $Exe -n -fs-names $img | Out-Null
 $csv = Import-Csv "$img.fsnames.csv"
-if ($csv.Count -ne 4) { Mal "salieron $($csv.Count) entradas, se esperaban 4 (¿el checksum no filtra?)" }
-else { Bien "4 entradas, ni una de mas (la del checksum roto y el ruido quedaron fuera)" }
+if ($csv.Count -ne 6) { Mal "salieron $($csv.Count) entradas, se esperaban 6 (¿el checksum no filtra?)" }
+else { Bien "6 entradas, ni una de mas (la del checksum roto y el ruido quedaron fuera)" }
 
 $esperado = @(
-    @{ n='C0017.MP4';              b=40960; cl=10; del='0'; dir='0' },
-    @{ n='C0021.MP4';              b=20480; cl=20; del='1'; dir='0' },
-    @{ n='un video muy largo.MOV'; b=8192;  cl=30; del='0'; dir='0' },
-    @{ n='DCIM';                   b=0;     cl=40; del='0'; dir='1' }
+    @{ n='C0017.MP4';              b=40960;   cl=10; del='0'; dir='0' },
+    @{ n='C0021.MP4';              b=20480;   cl=20; del='1'; dir='0' },
+    @{ n='un video muy largo.MOV'; b=8192;    cl=30; del='0'; dir='0' },
+    @{ n='DCIM';                   b=0;       cl=40; del='0'; dir='1' },
+    @{ n='PACIENTE.MOV';           b=36864;   cl=45; del='0'; dir='0' },
+    @{ n='NO-ES-EL-MISMO.MOV';     b=4000000; cl=48; del='0'; dir='0' }
 )
 foreach ($e in $esperado) {
     $f = $csv | Where-Object { $_.nombre -eq $e.n }
@@ -74,6 +76,18 @@ if (-not $n3) {
     Mal "el clip 2 no tiene entrada en el sistema de ficheros y NO salio con el nombre descriptivo"
     Write-Host "         (lo que hay: $(($hay | ForEach-Object { $_.Name }) -join ', '))"
 } else { Bien "clip 2 sin entrada -> nombre descriptivo, no se invento uno de camara" }
+
+# El PACIENTE: el disco decia 36.864 y el censo declara 40.960 en el mismo sitio. Es el mismo
+# fichero al que le falta un trozo, y tiene que llevarse su nombre. Exigir tamano identico
+# dejaba fuera precisamente a los seis clips rotos del rescate real.
+$n4 = $hay | Where-Object { $_.Name -like 'PACIENTE*' }
+if (-not $n4) { Mal "el clip 3 (paciente, tamano off por un cluster) no salio con su nombre" }
+else { Bien "clip 3 con el tamano algo distinto -> $($n4.Name)" }
+
+# Y el limite por el otro lado: 4 MB contra 8 KB en el mismo cluster NO son el mismo fichero.
+$n5 = $hay | Where-Object { $_.Name -like 'NO-ES-EL-MISMO*' }
+if ($n5) { Mal "el clip 4 se emparejo con una entrada de 4 MB siendo de 8 KB: la tolerancia se paso" }
+else { Bien "clip 4 con el tamano MUY distinto -> no se emparejo, como debe ser" }
 
 Write-Host "=== 3. la fecha en el fichero ==="
 foreach ($f in @($n1, $n2)) {

@@ -112,17 +112,40 @@ parecía**, y sí por otro sitio (trampa 114):
 
 | pieza | qué es | medida |
 |---|---|---|
-| `src/fsnames.{h,cpp}` | barre la imagen buscando conjuntos de entradas exFAT huérfanas | primer GiB: 214 candidatos, **214 con checksum bueno**, 211 tras deduplicar |
-| `-fs-names <img>` | modo nuevo; escribe `<img>.fsnames.csv` con nombre, fecha, cluster y tamaño | 188 ficheros y 23 carpetas recuperados, 10 de ellos borrados |
+| `src/fsnames.{h,cpp}` | barre la imagen buscando conjuntos de entradas exFAT huérfanas | **599 GB: 4.443 candidatos por forma, 3.686 con el checksum bueno** (rechaza el 17 %) |
+| `-fs-names <img>` | modo nuevo; escribe `<img>.fsnames.csv` con nombre, fecha, cluster y tamaño | **3.606 ficheros y 80 carpetas** recuperados del clon real |
 | `-fs-geom <fichero>` | de dónde leer el boot sector cuando el clon parte el disco en dos | la partición está en el offset 210.763.776, dentro del primer GiB |
-| `-names-original` | en `-extract`: el nombre de la cámara, con **respaldo** al descriptivo | **38 clips emparejados por offset Y tamaño**; clip 0 = `C0017.MP4` |
+| `-names-original` | en `-extract`: el nombre de la cámara, con **respaldo** al descriptivo | **368 de los 1015 clips del censo recuperan su nombre** |
 | fecha en el fichero | `stampDate()`, del sistema de ficheros o del `moov` | va por defecto; se apaga con `-no-dates` |
 | GUI | modo 11 «Recuperar los NOMBRES originales del disco» + casilla en Sacar los vídeos | banco de 726 filas, **los diez modos viejos byte-idénticos** |
+| banco propio | `make-fsnames-image.ps1` + `run-fsnames-bench.ps1` | imagen exFAT sintética de 1,4 MB, **12 comprobaciones** |
 
-El emparejamiento exige **offset exacto Y tamaño exacto**, los dos. El offset solo puede
-coincidir por casualidad si dos entradas apuntan al mismo cluster (pasa, con restos de
-directorios viejos) y el tamaño solo es una coincidencia débil; juntos son prácticamente
-imposibles de acertar por azar. En los 38 emparejados cuadran las dos columnas.
+**Qué nombres salen** (de los 368): 164 `MVI_NNNN` de Canon, 93 `CNNNN` de Sony, 52 `DSC_NNNN`
+de Nikon, 22 `IMG_NNNN`, y unos cuantos con nombre puesto a mano — `escena-a.MOV`,
+`escena-b.MOV`, `escena-c.MOV`.
+
+**La regla de emparejamiento, y por qué cambió a mitad de camino.** Empezó exigiendo **offset
+exacto Y tamaño exacto**, que parecía lo prudente. Al medirla sobre los 1015 clips salieron
+368 por offset, de los cuales **362 cuadraban al byte**… y los **6 restantes eran exactamente
+los pacientes rotos del rescate**, o sea los que más falta hacía nombrar.
+
+La diferencia en esos 6 es de **1, 3 y 1,27 clusters**, y no hay nada entre medias: el censo
+mide de baliza a baliza y redondea al cluster, mientras que el sistema de ficheros guarda el
+tamaño **exacto**. Así que la regla es offset exacto y tamaño **dentro de 1 MiB**, con las dos
+cifras en el informe. El umbral no está al borde de nada — la separación real es 0 o ≤ 3
+clusters — y el banco lo vigila por los dos lados: un caso a un cluster que SÍ debe emparejar
+y otro a 4 MB que NO.
+
+**Y de ahí sale un dato que no teníamos: el tamaño VERDADERO de cada paciente.**
+
+| clip | se llamaba | el disco decía | el censo tiene |
+|---|---|---|---|
+| c0844 | `C0608.MP4` | 96.480.872 | 96.468.992 |
+| c0876 | `escena-a.MOV` | 1.852.986.407 | 1.853.248.551 |
+| c0877 | `escena-c.MOV` | 1.062.105.193 | 1.062.367.337 |
+| c0887 | `escena-d.MOV` | 2.671.716.907 | 2.672.503.339 |
+| c0909 | `DSC_0030.MOV` | 217.063.632 | 217.325.776 |
+| c0912 | `DSC_0019.MOV` | 128.217.414 | 127.884.389 |
 
 **Lo que sigue abierto de A2**, y es lo de menos ahora: `-mp4-carve` con `-dst` a un fichero
 sigue colapsando. Con la opción de nombres ya construida el arreglo es mecánico, pero toca
@@ -206,9 +229,39 @@ Deja además una corrección a la **trampa 70** y una trampa nueva (la **108**):
 es una copia" venía de comparar ventanas **offset contra offset**, que es ciego por construcción
 a un flujo que se va corriendo. Sí era una copia de c0887, byte a byte durante 1,8 GB.
 
-**Queda un hilo suelto, medido y sin explicar**: el inflado y c0887 coinciden hasta el byte
-1.811.415.040 y ahí se separan. Si son la misma grabación, `escena-d.MOV` podría además servir
-para reparar c0887, que sigue sin recuperar. No está afirmado: hay que medirlo.
+**El hilo suelto, CERRADO el 2026-08-19 por el sistema de ficheros.** Quedaba sin explicar que
+el inflado y c0887 coincidieran hasta el byte 1.811.415.040 y ahí se separaran. La respuesta
+estaba escrita en el disco todo este tiempo, en las entradas de directorio:
+
+| offset en la imagen | lo que dice el sistema de ficheros | tamaño | fecha |
+|---|---|---|---|
+| 422.685.704.192 (= **c0887**) | **`escena-d.MOV`** | 2.671.716.907 | 2021-02-23 20:55 |
+| 425.358.262.272 (= **c0888**) | **`escena-d.MOV.zip`** | 2.672.515.993 | 2021-09-13 15:05 |
+
+O sea, y esto reordena tres conclusiones anteriores:
+
+1. **`escena-d.MOV` es c0887, no c0888.** El vídeo de verdad es el clip 887 — el que el censo
+   marcaba `DANADO-3pct`.
+2. **c0888 nunca fue un vídeo: es el ZIP**, hecho siete meses después (septiembre 2021) como
+   copia de seguridad del de febrero.
+3. **El fichero recuperado del ZIP mide 2.671.716.907 bytes, que es EXACTAMENTE lo que el
+   sistema de ficheros dice que medía `escena-d.MOV`.** Confirmación por un camino
+   independiente: no se infirió del vídeo, estaba apuntado en el directorio.
+
+Por qué coincidían hasta 1,8 GB y luego no: **son la misma grabación**, y a partir de ahí
+c0887 está dañado —era su 3 %— mientras que la copia comprimida está íntegra.
+
+**Consecuencias prácticas:**
+
+- **c0887 está recuperado entero**, y ya no hace falta repararlo. Su versión buena es la que
+  salió del ZIP.
+- **De c0888 no hay nada más que sacar**: era el envoltorio, no el contenido.
+- ⚠️ **El fichero rescatado está mal nombrado**:
+  `P:\videos-rescatados\sin-fecha_3840x2160_c0888_escena-d.MOV` debería decir **c0887**, y su
+  fecha de grabación es **2021-02-23 20:55:02**. Pendiente de renombrar (decisión de Juan: es
+  su biblioteca).
+- Y el paciente `para-reparar\sin-fecha_c0887_DANADO-3pct.MOV` queda **superseded**, igual que
+  el de c0888.
 
 Y un arreglo barato pendiente: que el censo mire 1 KB hacia atrás buscando `PK\x03\x04` antes de
 aceptar un candidato enraizado en `ftyp`. Hoy el marcado de sospechosos solo aplica a los

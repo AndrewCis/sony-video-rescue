@@ -168,6 +168,22 @@ $at += $n
 $n = PutEntrySet $buf $at 'FANTASMA.MP4' 50 999 $false $false $t1 $t2 $true
 $at += $n
 
+# 6) UN PACIENTE: el disco dice 36.864 bytes y el censo va a declarar 40.960 en ese mismo
+#    sitio. Es el caso real de los seis clips rotos del rescate — el censo mide de baliza a
+#    baliza y redondea al cluster, el sistema de ficheros guarda el tamano exacto. Exigir
+#    tamano identico dejaba fuera justo a los que mas falta hacia nombrar.
+$n = PutEntrySet $buf $at 'PACIENTE.MOV' 45 36864 $false $false $t1 $t2 $false
+$esperados += "PACIENTE.MOV|36864|45|$(ClusterOffset 45)|no-borrado"
+$at += $n
+
+# 7) EL OTRO NEGATIVO, el que vigila que la tolerancia no se pase de generosa: aqui el
+#    disco dice 4 MB y el censo declarara 8 KB en la misma posicion. Eso ya no es "el censo
+#    redondeo", son dos ficheros distintos apuntando al mismo cluster (pasa, con restos de
+#    directorios viejos). NO puede emparejarse.
+$n = PutEntrySet $buf $at 'NO-ES-EL-MISMO.MOV' 48 4000000 $false $false $t1 $t2 $false
+$esperados += "NO-ES-EL-MISMO.MOV|4000000|48|$(ClusterOffset 48)|no-borrado"
+$at += $n
+
 # --- ruido: bytes que imitan la forma pero no son entradas -------------------------
 # Se rellena un cluster con 0x85/0xC0/0xC1 cada 32 bytes y basura detras. Es el caso que
 # mata a un detector que solo mire el patron.
@@ -195,7 +211,9 @@ $censo = @"
   "clips": [
     {"index": 0, "off": $(ClusterOffset 10), "end": $((ClusterOffset 10) + $BYTES_1), "bytes": $BYTES_1, "brand": "qt  ", "has_moov": false, "has_mdat": true, "mdat_bytes": $BYTES_1, "truncated": false, "boxes": 1, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": ""},
     {"index": 1, "off": $(ClusterOffset 20), "end": $((ClusterOffset 20) + $BYTES_2), "bytes": $BYTES_2, "brand": "qt  ", "has_moov": false, "has_mdat": true, "mdat_bytes": $BYTES_2, "truncated": false, "boxes": 1, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": ""},
-    {"index": 2, "off": $(ClusterOffset 55), "end": $((ClusterOffset 55) + 4096), "bytes": 4096, "brand": "qt  ", "has_moov": false, "has_mdat": true, "mdat_bytes": 4096, "truncated": false, "boxes": 1, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": ""}
+    {"index": 2, "off": $(ClusterOffset 55), "end": $((ClusterOffset 55) + 4096), "bytes": 4096, "brand": "qt  ", "has_moov": false, "has_mdat": true, "mdat_bytes": 4096, "truncated": false, "boxes": 1, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": ""},
+    {"index": 3, "off": $(ClusterOffset 45), "end": $((ClusterOffset 45) + 40960), "bytes": 40960, "brand": "qt  ", "has_moov": false, "has_mdat": true, "mdat_bytes": 40960, "truncated": false, "boxes": 1, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": ""},
+    {"index": 4, "off": $(ClusterOffset 48), "end": $((ClusterOffset 48) + 8192), "bytes": 8192, "brand": "qt  ", "has_moov": false, "has_mdat": true, "mdat_bytes": 8192, "truncated": false, "boxes": 1, "resyncs": 0, "gap_bytes": 0, "rooted_at_mdat": false, "note": ""}
   ]
 }
 "@
@@ -204,4 +222,4 @@ $censo | Out-File -FilePath "$img.mp4map.json" -Encoding utf8 -NoNewline
 "escrito $img ($total bytes)"
 "escrito $esp ($($esperados.Count) entradas que TIENEN que salir; ademas hay 1 con el "  +
 "checksum roto y un cluster de ruido que NO deben salir)"
-"escrito $img.mp4map.json (3 clips: 2 emparejan con el sistema de ficheros, 1 NO)"
+"escrito $img.mp4map.json (5 clips: 2 emparejan al byte, 1 por proximidad, 2 NO)"

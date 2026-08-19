@@ -379,7 +379,12 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		logg(W, "  hazlo primero con '-fs-names <imagen>' y pasalo con '-fs-map <csv>'.\n");
 		logg(W, "  Sin el, TODOS los ficheros saldran con el nombre descriptivo.\n");
 	}
-	int named_original = 0, stamped = 0;
+	int named_original = 0, stamped = 0, fs_exact = 0, fs_near = 0;
+	// Cuanto puede diferir el tamano del censo del que dice el sistema de ficheros y seguir
+	// siendo el mismo fichero. 1 MiB = 4 clusters de los grandes: por encima de eso ya no es
+	// "el censo redondeo", es otro fichero. Medido: la separacion real es 0 o <= 3 clusters,
+	// sin nada en medio, asi que el umbral no esta al borde de nada.
+	const off_t kFsSizeSlack = 1LL << 20;
 	// Dos tarjetas distintas pueden traer las dos un "C0001.MP4". Se lleva la cuenta de los
 	// nombres ya usados para no pisar un video con otro: perder un clip por un choque de
 	// nombres seria el peor final posible para una funcion que existe para nombrarlos bien.
@@ -428,7 +433,26 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 		const FsEntry* fse = nullptr;
 		{
 			auto it = fs_by_off.find(c.off);
-			if (it != fs_by_off.end() && (off_t)it->second.bytes == c.bytes) fse = &it->second;
+			if (it != fs_by_off.end()) {
+				const off_t fs_bytes = (off_t)it->second.bytes;
+				const off_t diff = fs_bytes > c.bytes ? fs_bytes - c.bytes : c.bytes - fs_bytes;
+				if (diff == 0) {
+					fse = &it->second;
+					fs_exact++;
+				} else if (diff <= kFsSizeSlack) {
+					// El censo mide de baliza a baliza y redondea a cluster; el sistema de
+					// ficheros guarda el tamano EXACTO. Medido sobre el rescate real: de 368
+					// clips emparejados por offset, 362 cuadran al byte y los otros 6 se
+					// separan 1, 3 y 1,27 clusters — nada entre medias. Y esos 6 son
+					// precisamente LOS PACIENTES ROTOS, o sea los que mas falta hacia
+					// nombrar. Exigir tamano exacto los dejaba fuera a los seis.
+					fse = &it->second;
+					fs_near++;
+					logg(I, "clip ", c.index, " (", fse->name, "): el disco decia ", fs_bytes,
+					     " bytes y el censo tiene ", c.bytes, " (", (fs_bytes > c.bytes ? "faltan " : "sobran "),
+					     diff, "). Es el mismo fichero; el tamano bueno es el del disco.\n");
+				}
+			}
 		}
 		if (fse && opts.naming_original) {
 			string orig = originalName(*fse, v);
@@ -559,6 +583,10 @@ int extractLibrary(const string& image, const ExtractOpts& opts) {
 			logg(I, "  con su NOMBRE ORIGINAL: ", named_original, " de ", done,
 			     "  (los demas no tenian entrada en el sistema de ficheros y salen con el "
 			     "nombre descriptivo)\n");
+		if (fs_near)
+			logg(I, "  de esos, ", fs_near, " emparejaron por posicion pero con el tamano algo "
+			        "distinto del que dice el censo: son ficheros a los que les falta trozo, y "
+			        "el tamano BUENO es el que guardaba el disco\n");
 		if (stamped)
 			logg(I, "  con su FECHA de grabacion: ", stamped, "\n");
 		if (skipped)  logg(I, "  ya estaban    : ", skipped, "\n");
