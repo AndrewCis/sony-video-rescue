@@ -24,14 +24,14 @@
 // referencia tiene que ser de la MISMA camara, no solo del mismo formato.
 //
 // POR QUE ES UN COMANDO APARTE Y NO EL CAMINO POR DEFECTO. Porque el recorrido NO acierta
-// siempre: medido sobre la biblioteca entera, cuadra muestra a muestra en 374 de 434
-// ficheros sanos (392 si se admite un margen de dos muestras sobre miles). Es mucho, y no es
+// siempre: medido sobre la biblioteca entera, cuadra muestra a muestra en 381 de 435
+// ficheros sanos (398 si se admite un margen de dos muestras sobre miles). Es mucho, y no es
 // todo. Lo que falla es conocido y no se ha cerrado: cada reenganche sobre otra pista
 // entrelazada es una oportunidad de caer en un comienzo falso, y desde ahi el recorrido
 // sigue produciendo unidades de tamano creible que ya no cuadran — el error que no se ve.
 //
 // Asi que quien use esto lo pide a proposito y compara. Meterlo en el despacho automatico
-// convertiria en comportamiento normal algo que acierta el 86 % de las veces, y este
+// convertiria en comportamiento normal algo que acierta el 88 % de las veces, y este
 // proyecto ya ha pagado una vez por eso.
 
 #include <algorithm>

@@ -44,7 +44,7 @@ en vez de ruido) que fingir magia.
     que salieron de perseguir una cifra mal medida. El **segmentador H.264 arreglado**: el
     "14 de 14 ficheros sanos" que circulaba era una muestra sesgada —los catorce primeros por
     orden alfabético, o sea todos de la misma cámara— y sobre los **434** de verdad eran 189.
-    Los fallos venían por familias, se arreglaron las cuatro, y hoy son **374 de 434**
+    Los fallos venían por familias, se arreglaron las cuatro, y hoy son **381 de 435**
     exactos muestra a muestra (392 dentro de dos muestras de miles). Reproducible:
     `sh barrido-nal.sh`. Además: **audio en `-avc-rebuild`** (sacado de los huecos que deja
     el recorrido; el PCM no se puede buscar, pero sí se puede saber dónde NO está el vídeo),
@@ -58,7 +58,7 @@ en vez de ruido) que fingir magia.
     ("14 de 14"): era una muestra sesgada.** Sobre los **434** ficheros sanos de la biblioteca
     cuadraban 189; los catorce de antes eran los catorce primeros por orden alfabético, o sea
     todos de la misma cámara y la misma semana. Los fallos venían por familias, se arreglaron
-    las cuatro el mismo día y el barrido completo da ahora **374 de 434** exactos (392 dentro
+    las cuatro el mismo día y el barrido completo da ahora **381 de 435** exactos (398 dentro
     de dos muestras de miles). Reproducible: `sh barrido-nal.sh`. Detalle en `PLAN-v0.4.md` y
     trampas 96-102 de la BITÁCORA; el **plan por valor** (`-recovery-plan`), que reproduce el caso real;
     `src/census.{h,cpp}`; y los diagnósticos `-check` / `-check-full`. Y **`-avc-rebuild`**,

@@ -11,7 +11,7 @@
 > su paso 15, que necesita hardware que falle).
 >
 > **v0.5** trae cinco cosas que no estaban en ningun plan, y todas salieron de perseguir una
-> cifra mal medida: el **segmentador H.264 arreglado** (de 189 a **374 de 434** ficheros
+> cifra mal medida: el **segmentador H.264 arreglado** (de 189 a **381 de 435** ficheros
 > sanos exactos muestra a muestra; el "14 de 14" que se daba antes era una muestra sesgada),
 > **audio en `-avc-rebuild`** sacado de los huecos del recorrido, la comprobacion diciendo
 > **en que segundo** falla, y el informe de **los megabytes que el disco no pudo leer**.
@@ -1059,7 +1059,7 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     comodidad.** Los catorce primeros por nombre están correlacionados con todo —cámara, fecha,
     resolución, ajustes— precisamente porque el nombre lleva la fecha dentro.
 
-    Con las cuatro familias arregladas (trampas 97 a 102) el barrido completo da **374 de 434**
+    Con las cuatro familias arregladas (trampas 97 a 102) el barrido completo daba entonces **374 de 434** (y **381 de 435** tras la trampa 112)
     exactos, y 392 dentro de dos muestras de miles. Lo que queda es la limitación que ya
     estaba: cada reenganche es una oportunidad de caer en un comienzo falso. Y hay un hilo que
     une todo lo que se arregló ese día: **datos falsos que se leen sin dar error.** Un camino
@@ -1394,6 +1394,40 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      La lección: **al acotar un recorrido hay que mover TODAS sus condiciones de parada, no la
      principal.** Aquí eran tres —la del `while`, la del tamaño a leer y la de salida
      anticipada— y mover dos de tres no deja el programa a medias, lo deja colgado.
+
+112. **El techo miraba hacia arriba y nadie miraba hacia abajo.** El segmentador rechazaba un
+     NAL que superara 20× la mediana del fichero (trampa 90) y no tenía el filtro simétrico: un
+     comienzo falso que produce "fotogramas" **ridículamente pequeños** pasaba sin más. Medido
+     en un `.MOV` real: la búsqueda cayó dentro del PCM casi en silencio, donde tres NALs falsos
+     de 260 B encadenan perfectamente; la mediana de lo ya recorrido era 6.809 B, o sea **1/26**.
+     El recorrido siguió, metió tres unidades fantasma y dejó todo corrido tres posiciones —
+     **30 muestras correctas de 1.926**, con un recorrido de aspecto sanísimo.
+
+     Seis ficheros fallaban así y los seis con la misma firma, `30 de N`: pierden el hilo justo
+     tras el primer bloque de entrelazado. **Y no es casualidad que sea el primero**: la
+     predicción del salto (trampa 91) no puede cubrirlo, porque `learned_gap` vale 0 hasta que
+     se ha visto un salto. El primer reenganche de cada fichero está estructuralmente
+     desprotegido, y ahí la búsqueda a ciegas es el único guardia.
+
+     **Lo primero que se probó y por qué NO vale.** Subir la cadena de 3 a 4 arregla los seis —
+     medido, `-avc-chain 4` los cuadra— pero el barrido completo destapa el precio: **+6 y −4**.
+     Los cuatro perdidos caen por el otro extremo: `avcFindStart` descarta un candidato si se
+     acaban los datos antes de completar la cadena, así que un eslabón más es más frágil
+     justo en la COLA, y tres de los cuatro perdían exactamente sus 3 últimas muestras. Un
+     cambio con firma de mejora (+2 neto) que en realidad rompe lo que ya funcionaba: **el neto
+     esconde el reparto, y el reparto es el dato.**
+
+     El arreglo bueno es el suelo: mediana/8, simétrico al techo. **381 de 435, seis ganados y
+     ninguno perdido.**
+
+     Y el matiz que costó una iteración, que vale para cualquier umbral de este tipo: **el suelo
+     solo puede aplicarse a NALs de imagen.** Los de prefijo (AUD, SPS, PPS, SEI) son
+     legítimamente diminutos —un AUD son 2 bytes— y muchas cámaras empiezan cada muestra con
+     uno. Aplicárselo rechaza el comienzo VERDADERO y deja el reenganche exactamente **6 bytes
+     tarde** (los 4 del prefijo de longitud más los 2 del AUD), en cada muestra y para siempre.
+     Los seis ficheros pasaron de `30 de 1926` a `1862 de 1926` y ahí se quedaron clavados
+     hasta que se vio que el error era siempre el mismo número. **Un error constante no es
+     ruido: es una regla que se está aplicando donde no toca.**
 
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien

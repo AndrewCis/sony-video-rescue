@@ -2,8 +2,7 @@
 
 > Documento vivo. Última actualización: **2026-08-18**.
 > Estado: **v0.5 ya trae cinco capacidades que no estaban en ningún plan** (ver abajo). Del
-> trabajo pendiente están **cerrados A3, A4 y B2**; **A1 es lo que queda de verdad** y su
-> medición decisiva está corriendo.
+> trabajo pendiente están **cerrados A3, A4 y B2**, y **A1 pasa de 374 a 381 sin perder ninguno**.
 >
 > Lo más gordo cerrado: **c0888, el clip más grande del rescate, no estaba roto — estaba dentro
 > de un ZIP**. Recuperado entero, 6.412 fotogramas, cero errores (trampa 108).
@@ -19,7 +18,7 @@ Eso no cabe en v0.4 y no debería disolverse dentro de él.
 
 | qué | medida |
 |---|---|
-| **El segmentador H.264, arreglado** | de **189 a 374** de 434 ficheros sanos exactos muestra a muestra (392 dentro de dos muestras) |
+| **El segmentador H.264, arreglado** | de **189 a 381** de 435 ficheros sanos exactos muestra a muestra (398 dentro de dos muestras) |
 | **Audio en `-avc-rebuild`** | no existía; seis clips reales recuperados con sonido |
 | **La comprobación dice DÓNDE falla** | "errores 1" → "1 fotograma roto en el segundo 14,014" |
 | **Los megabytes que el disco no pudo leer** | "hay artefactos" → "el megabyte 61 no se pudo leer, y es lo que habría que releer" |
@@ -47,28 +46,45 @@ plausible y equivocado, que es lo caro de encontrar.
 
 ## Bloque A — Corrección: cerrar límites conocidos
 
-### A1 — La deriva del reenganche ⬜ *(el grande)*
+### A1 — La deriva del reenganche ⚠️ **muy mejorado, no cerrado**
 
-**Es LA limitación del segmentador y lleva abierta desde que existe.** 60 de 434 ficheros
-sanos no cuadran exactos, y el reparto dice qué son:
+**381 de 435 ficheros sanos cuadran exactos** (eran 374 de 434; el fichero de más es
+`escena-d.MOV`, recuperado hoy). **Seis ganados, ninguno perdido.**
+
+Los seis tenían la misma firma —`30 de N`, o sea que perdían el hilo justo tras el primer
+bloque de entrelazado— y la causa es estructural: **el primer reenganche nunca estuvo
+protegido.** La predicción del salto (trampa 91) no puede cubrirlo porque `learned_gap` vale 0
+hasta que se ha visto un salto, así que ahí la búsqueda a ciegas es el único guardia.
+
+El arreglo NO fue subir la cadena, que fue lo primero que se probó y está medido: con cadena 4
+en todas partes se ganan esos seis pero **se pierden cuatro**, y por el otro extremo —
+`avcFindStart` descarta un candidato si se acaban los datos antes de completar la cadena, así
+que un eslabón más es más frágil justo en la cola; tres de los cuatro perdían exactamente sus
+3 últimas muestras.
+
+Lo que sí funcionó es un **suelo de tamaño, simétrico al techo que ya existía**. El código
+avisaba si una unidad era 20× la mediana y **nunca miraba hacia abajo**: el candidato falso
+producía "fotogramas" de 260 B donde la mediana era 6.809 — 1/26. Con el suelo en mediana/8,
+los seis cuadran y los cuatro siguen intactos.
+
+Y un matiz que costó una iteración y vale para cualquier umbral de este tipo: **el suelo solo
+puede aplicarse a NALs de imagen**. Los de prefijo (AUD, SPS, PPS, SEI) son legítimamente
+diminutos —un AUD son 2 bytes— y muchas cámaras empiezan cada muestra con uno. Aplicárselo
+rechaza el comienzo VERDADERO y deja el reenganche exactamente 6 bytes tarde, cada vez.
+
+**Lo que queda (54 ficheros)** ya no es un fallo con nombre, es la cola larga:
 
 | patrón | cuántos |
 |---|---|
-| les falta 1 o 2 muestras **de miles** | 17 |
-| cuadran todas pero sobra o falta una unidad | 1 |
-| se pierden pronto (≤30 muestras) | 9 |
 | parciales | 33 |
+| les falta 1 o 2 muestras **de miles** | 17 |
+| se pierden pronto (≤30) | 3 |
+| cuadran todas pero descuadra el conteo | 1 |
 
-Cada reenganche sobre otra pista entrelazada es una oportunidad de caer en un comienzo falso,
-y desde ahí el recorrido sigue produciendo unidades de tamaño creíble que ya no cuadran. **Es
-el error que no se ve**, y por eso `-avc-rebuild` sigue siendo un comando aparte y no el
-camino por defecto.
-
-Lo que ya se probó y funcionó: predecir el salto en vez de buscarlo (trampa 91), el tope
-aprendido del propio fichero (90), la alineación aprendida (101). Lo que queda es el caso en
-que la predicción falla y hay que buscar de verdad.
-
-**Se puede medir hoy**: `sh barrido-nal.sh` da el número sobre los 434.
+Los 17 de "1 o 2 de miles" son prácticamente exactos: **398 de 435 dentro de dos muestras**.
+Para 1.0 basta con la condición 1 de más abajo — o se cierran, **o se detectan y se avisan**.
+Lo segundo es más barato y más honesto, y con el suelo puesto ya hay por dónde: una unidad
+absurdamente pequeña es una señal que hoy se mide y no se reporta.
 
 ### A2 — `-mp4-carve` con `-dst` a un fichero colapsa las salidas ⬜
 
@@ -215,7 +231,7 @@ devuelve basura o se desconecta a media lectura. Sigue esperando.
 
 No es una lista de funciones, son tres condiciones:
 
-1. **Que el segmentador no falle en silencio.** Hoy acierta en 374 de 434 y, cuando falla,
+1. **Que el segmentador no falle en silencio.** Hoy acierta en 381 de 435 y, cuando falla,
    produce algo creíble. O se cierra A1, o se detecta y se avisa. Lo segundo vale.
 2. **Que alguien que no sea Juan pueda usarlo.** La GUI está, pero nadie la ha visto funcionar
    de punta a punta y la detección automática nunca se ha observado.
