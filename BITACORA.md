@@ -697,10 +697,19 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     offset que no era múltiplo ni de 4. No reparaba con ninguna referencia, y la razón es
     que el fichero no empezaba ahí.
 
-    Dato que lo confirma y que además descarta la explicación fácil: sus 48 primeros bytes
-    son **idénticos** a los del clip anterior (misma cámara, `mdat` de tamaño prealojado
-    fijo), pero de doce ventanas comparadas a lo largo de los dos ficheros, **once
-    difieren**. No es una copia: es una cabecera que aparece donde no empieza nada.
+    Dato que lo confirma: sus 48 primeros bytes son **idénticos** a los del clip anterior
+    (misma cámara, `mdat` de tamaño prealojado fijo), pero de doce ventanas comparadas a lo
+    largo de los dos ficheros, **once difieren**.
+
+    ⚠️ **CORREGIDO el 2026-08-18 — ver trampa 108.** La regla de alineación sobrevive intacta
+    y sale reforzada, pero la frase que seguía aquí ("No es una copia: es una cabecera que
+    aparece donde no empieza nada") era **falsa, y por el método de medida**. Las doce ventanas
+    se compararon **offset contra offset**, y ese test es ciego por construcción a un flujo que
+    se va corriendo: c888 gana 5 bytes cada 16.393 porque está dentro de una entrada ZIP, así
+    que a partir del byte 16.398 todas las ventanas difieren aunque los datos sean idénticos.
+    Comparando **con reenganche**, c888 y c887 son el mismo flujo byte a byte durante
+    1.811.415.040 bytes. **Sí era una copia**, y sí empezaba algo en ese offset: una entrada de
+    ZIP. El clip estaba entero y se recuperó completo (6.412 fotogramas, cero errores).
 
 71. **Cuando la huella no distingue, hay que PROBAR — y decirlo cuando no sirve.** Con los
     `.MOV` sin AUD no hay peso por fotograma, y si además la marca es genérica (`qt  `,
@@ -1276,6 +1285,83 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      habría dejado sin verde justo al modo "¿este vídeo está bien?" — un texto del motor y un
      lector de la interfaz atados por una cadena literal. El ancla pasa a ser la parte común
      ("abre y decodifica limpio") y hay un caso de banco que lo fija.
+
+108. **El clip más grande del rescate no estaba roto: estaba dentro de un ZIP.** `c0888`, 2,5 GB,
+     dado por perdido nueve días. El censo, el tallador, el detector de fantasmas y dos sesiones
+     de trabajo lo leyeron como "vídeo roto" porque el recorrido daba **28 unidades para 2,34 GB**
+     — 85 MB por "fotograma", que no existe.
+
+     Lo que había de verdad: una **cabecera local de ZIP** (`PK\x03\x04`) en el offset
+     425.358.262.272 de la imagen, alineada a 64 KiB, método 8 (deflate), con el nombre
+     `escena-d.MOV` dentro. El `ftyp` que vio el censo cae **78 bytes** después: 30 de cabecera
+     local + 11 del nombre + 32 de campo extra + 5 de la primera cabecera de bloque deflate. De
+     ahí sale, sin margen, el "offset ni múltiplo de 4" de la trampa 70 — 78 mod 4 = 2.
+
+     Y los "5 bytes de basura cada 16 KB" que reventaban el recorrido son **cabeceras de bloque
+     *stored* de deflate**: `00 nn 40 ~nn BF`, o sea BTYPE=00 + LEN + NLEN complementado. LEN
+     predice el siguiente marcador LEN+5 bytes más allá, y acertó en los seis comprobados.
+
+     Inflando el flujo salen **2.671.716.907 bytes sin un solo corte**: `ftyp` + `wide` + `mdat`
+     + **`moov` de 49.218 bytes**. Verificado decodificándolo entero: **6.412 fotogramas de
+     6.412, cero errores**, 3 min 33 s de 4K. No había que repararlo — había que desempaquetarlo.
+     Y el tallado estaba cortado 49.218 bytes ANTES de su `moov`, que es justo lo que le faltaba.
+
+     **La corrección que le debo a la trampa 70, y es la lección de verdad.** Aquella entrada
+     acierta en la regla (el fichero no empieza en ese `ftyp`) y se equivoca en la inferencia:
+     dice *"de doce ventanas comparadas, once difieren → no es una copia"*. Esa comparación se
+     hizo **offset contra offset**, y ese test es **ciego por construcción a un flujo que se va
+     corriendo**: aquí c0888 gana 5 bytes cada 16.393, así que a partir del byte 16.398 TODAS las
+     ventanas difieren aunque los datos sean idénticos. Comparando **con reenganche**, c0888 y
+     c0887 son el mismo flujo byte a byte durante 1.811.415.040 bytes. Sí era una copia.
+
+     No fue un fallo de razonamiento sino **de método de medida**, y costó el clip más grande del
+     rescate. Es de la misma familia que la 105 (unos ceros son solo unos ceros hasta que miras
+     su alineación) y la 97 (un camino apagado devuelve el resultado del otro): **la medida
+     equivocada no da error, da un número que parece una conclusión.**
+
+     Barato y pendiente: que el censo mire 1 KB hacia atrás buscando `PK\x03\x04` antes de
+     aceptar un candidato enraizado en `ftyp`. Hoy el marcado de sospechosos solo aplica a los
+     enraizados en `mdat` (`gui/CensusModel.h:40`), y por eso este se coló limpio. En este censo
+     el barrido da **1 de 1015**: no urge por volumen, urge porque cuando pasa se pierde un clip
+     entero y encima parece daño de vídeo.
+
+109. **La auditoría cazó una regresión grave introducida MIENTRAS se arreglaban bugs de
+     honestidad.** Una tanda multiagente arregló los tres hallazgos que llevaban desde v0.4
+     anotados sin cerrar (un dato ilegible debe decir "no se sabe", no elegir el valor más
+     tranquilizador). El arreglo era correcto en el fondo y traía dentro esto:
+
+     `confirmLabel()` pasó a devolver **"Nada que extraer: ningún vídeo cabe en el destino"**, y
+     esa misma cadena se usaba a la vez como texto del diálogo **y como etiqueta del botón de
+     ACEPTAR** — que al pulsarlo **lanzaba la extracción igual**, porque la puerta seguía siendo
+     `ok()`, que solo mira si hay filas. Una etiqueta que **afirma un no-op sobre la acción más
+     peligrosa de la herramienta** (escribir cientos de GB en discos ajenos), introducida
+     precisamente al arreglar mentiras del programa.
+
+     Lo que lo hizo visible: **tres auditores con lentes distintas** —corrección, honestidad,
+     acoplamiento— en vez de tres revisores iguales. La lente de honestidad buscaba exactamente
+     ese pecado. Tres revisores idénticos encuentran tres veces lo mismo.
+
+     El arreglo del arreglo no es cambiar la frase: es que **la ventana pueda PREGUNTAR en vez
+     de leer una cadena**. `ExtractPlan::extractable()` dice cuántos vídeos se van a escribir de
+     verdad, y si son cero se informa y se sale, **sin puerta que empujar**. Un estado que existe
+     solo como texto no es un estado.
+
+110. **Un banco que comprueba MENOS y no lo dice.** La misma tanda cambió tres contratos y no
+     tocó ni una línea de los dos bancos que los fijan. Eso deja 7 aserciones en rojo, que se ve.
+     Lo que no se ve: `test_extractplan.cpp` tenía un `if (s.size() == 5)` y el resumen pasó a 6
+     líneas, así que **cuatro comprobaciones dejaron de ejecutarse en silencio** — ni fallaban ni
+     se contaban como saltadas.
+
+     Es la trampa 100 otra vez (un banco que no arranca produce cero diferencias) pero por
+     dentro: no hace falta que el banco muera para que deje de comprobar, basta con que una
+     guarda de tamaño deje de casar. **Un banco tiene que afirmar cuánto midió, no solo que no
+     encontró nada.**
+
+     Y de paso, el arreglo de esos bancos deja escrito un detalle que muerde: `NaN` no es igual
+     ni a sí mismo, así que el `eqd()` de toda la vida (`fabs(got-want) < 1e-6`) da **falso
+     contra cualquier valor esperado**. Comprobar "esto vale no-se-sabe" necesita su propia
+     función; con la de igualdad, un banco que dice "no cuadra" en realidad está diciendo "no sé
+     comparar esto".
 
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien

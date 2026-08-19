@@ -1,8 +1,12 @@
 # PLAN v0.5 — Cerrar lo que se sabe que falla
 
-> Documento vivo. Abierto el **2026-08-16**.
-> Estado: **v0.5 ya trae cinco capacidades que no estaban en ningún plan** (ver abajo), y lo
-> que queda es sobre todo *cerrar límites conocidos*, no inventar nada nuevo.
+> Documento vivo. Última actualización: **2026-08-18**.
+> Estado: **v0.5 ya trae cinco capacidades que no estaban en ningún plan** (ver abajo). Del
+> trabajo pendiente están **cerrados A3, A4 y B2**; **A1 es lo que queda de verdad** y su
+> medición decisiva está corriendo.
+>
+> Lo más gordo cerrado: **c0888, el clip más grande del rescate, no estaba roto — estaba dentro
+> de un ZIP**. Recuperado entero, 6.412 fotogramas, cero errores (trampa 108).
 
 **Por qué existe este documento.** `PLAN-v0.4.md` está cerrado salvo su paso 15, que no se
 puede probar sin hardware que falle. Todo lo que se hizo el 2026-08-16 por la tarde salió de
@@ -75,7 +79,7 @@ que la predicción falla y hay que buscar de verdad.
 Hay que decidir el formato de nombre antes de tocar nada, y eso es decisión de producto, no
 de programación.
 
-### A3 — Los tres hallazgos medidos y no arreglados ⬜
+### A3 — Los tres hallazgos medidos y no arreglados ✅ **HECHO** (commit `4c02e39`)
 
 De la auditoría de v0.4, anotados con honestidad y nunca cerrados:
 
@@ -88,7 +92,17 @@ De la auditoría de v0.4, anotados con honestidad y nunca cerrados:
 Los tres son la misma familia que la trampa 93: *un dato que no se pudo leer no absuelve a
 nadie*. Son baratos y llevan demasiado tiempo anotados.
 
-### A4 — `readAllCensuses` sigue sin usarse desde la interfaz ⬜
+**Cerrados en la tanda multiagente del 2026-08-18**, con dos regresiones graves que cazó la
+fase de auditoría y que están arregladas (trampas **109** y **110**):
+
+- un botón cuya etiqueta decía *"Nada que extraer"* y que **extraía igual** — la ventana ahora
+  PREGUNTA (`ExtractPlan::extractable()`) en vez de leer una cadena;
+- los dos bancos que fijaban el contrato viejo quedaban en rojo **y uno dejaba de ejecutar
+  cuatro comprobaciones en silencio** por una guarda `if (s.size() == 5)` que ya no casaba.
+
+Verificado: los cinco bancos de la GUI en verde y 661 filas de comandos idénticas.
+
+### A4 — `readAllCensuses` sin usar desde la interfaz ✅ **HECHO** (commit `4c02e39`)
 
 Los censos se leen uno a uno. Función escrita, probada y apagada — exactamente el patrón de
 la trampa 97, que costó un día entero de encontrar.
@@ -97,30 +111,67 @@ la trampa 97, que costó un día entero de encontrar.
 
 ## Bloque B — Capacidad
 
-### B1 — Audio que hoy sale mudo y no tendría por qué ⬜
+### B1 — Audio AAC ⬜ *(la puerta se abrió, pero no es lo que parecía)*
 
-`rebuildAvcAudio` solo reconstruye PCM de 16 bits (`sowt` / `twos`). Con `mp4a` / AAC se
-niega a propósito —un flujo comprimido no se puede cortar por un offset cualquiera y esperar
-que suene, y entregar ruido es peor que entregar silencio— pero eso deja fuera a cualquier
-cámara que grabe en AAC.
+**Medido sobre los 469 ficheros reales de la biblioteca**, que era la condición que este mismo
+plan le ponía ("puede que sean cero, y entonces esto no se hace"):
 
-**Antes de escribir nada hay que medir cuántos ficheros reales caen ahí.** Puede que sean
-cero, y entonces esto no se hace.
+| códec de audio | ficheros | qué familia |
+|---|---|---|
+| `sowt` (PCM 16 LE) | 169 | Canon `.MOV` 1080p |
+| **`mp4a` (AAC)** | **150** | Canon 720p60, iPhone 8, GoPro |
+| `twos` (PCM 16 BE) | 97 | Sony XAVC 1080p |
+| sin pista de audio | 53 | 37 sin `soun`, 16 son los rotos sin `moov` |
 
-### B2 — c0888: el fantasma ⬜
+Así que **"B1 no se hace" queda descartado con números**: son 150 de 469, un tercio, y tres
+marcas que la herramienta dice cubrir. Los 150 son todos H.264, o sea que caen dentro del
+alcance de `-avc-rebuild` por códec de vídeo.
 
-2,5 GB, el clip más grande sin recuperar. El recorrido da **28 unidades para 2,34 GB**, o sea
-85 MB por "fotograma": eso no existe, son bytes que valen como cabecera por azar. Es un
-problema de **tallado**, no de reconstrucción — hay que encontrar dónde empieza de verdad
-dentro de la imagen del disco. Ya estaba en la lista desde el rescate (trampa 70: `ftyp` en
-offset no alineado).
+**Pero la medida trajo dos matices que cambian la prioridad, y los dos van en contra de hacerlo
+ya:**
+
+1. **B1 no es quitar la guarda, es escribir un método nuevo.** En PCM el límite del audio dentro
+   del hueco se pudo localizar por correlación (trampa 104: el escalón cae exactamente en
+   96.096). En AAC esa prueba **no existe**, y la moda de huecos asume muestras de tamaño
+   constante, cosa que el AAC no cumple. Además los kbps implicados en los huecos medidos van de
+   75 a 305 — 305 kbps se sale de lo que pesa un AAC estéreo, así que ahí dentro hay algo más.
+2. **Hoy no desbloquea nada del backlog.** El camino clásico YA conserva el AAC (medido:
+   `c0816_huecos-12pct.MOV_fixed-s1.MOV` sale con `mp4a` 44100 Hz), y de los 11 pacientes reales
+   solo 1 es familia AAC — `c0048`, que este plan da por probablemente perdido por otra razón.
+
+**Conclusión honesta: B1 es un seguro para el próximo rescate, no una necesidad de este.**
+Priorizarlo frente a A1 es decisión de Juan.
+
+### B2 — c0888 ✅ **CERRADO, y no era lo que decía el enunciado**
+
+No era un fantasma ni un vídeo roto: **estaba dentro de una entrada ZIP**. Cabecera local
+`PK\x03\x04` en el offset 425.358.262.272 de la imagen, alineada a 64 KiB, deflate, nombre
+`escena-d.MOV`. Los "5 bytes de basura cada 16 KB" que reventaban el recorrido son cabeceras de
+bloque *stored* de deflate.
+
+**Recuperado entero: 2.671.716.907 bytes, 6.412 fotogramas de 6.412, CERO errores**, 3 min 33 s
+de 4K. No hubo que reparar nada — hubo que desempaquetar. Está en
+`P:\videos-rescatados\sin-fecha_3840x2160_c0888_escena-d.MOV`.
+
+Deja además una corrección a la **trampa 70** y una trampa nueva (la **108**): la inferencia "no
+es una copia" venía de comparar ventanas **offset contra offset**, que es ciego por construcción
+a un flujo que se va corriendo. Sí era una copia de c0887, byte a byte durante 1,8 GB.
+
+**Queda un hilo suelto, medido y sin explicar**: el inflado y c0887 coinciden hasta el byte
+1.811.415.040 y ahí se separan. Si son la misma grabación, `escena-d.MOV` podría además servir
+para reparar c0887, que sigue sin recuperar. No está afirmado: hay que medirlo.
+
+Y un arreglo barato pendiente: que el censo mire 1 KB hacia atrás buscando `PK\x03\x04` antes de
+aceptar un candidato enraizado en `ftyp`. Hoy el marcado de sospechosos solo aplica a los
+enraizados en `mdat` (`gui/CensusModel.h:40`), y por eso este se coló limpio. En este censo es
+**1 de 1015**: no urge por volumen, urge porque cuando pasa se pierde un clip entero y encima
+parece daño de vídeo.
 
 ### B3 — c0048 ⬜ *(probablemente perdido)*
 
-3,7 MB con 25 % de daño y **ni un comienzo válido**. Se anota para no volver a intentarlo sin
-un motivo nuevo.
+3,7 MB con 25 % de daño y **ni un comienzo válido**. Se anota para no volver a intentarlo sin un
+motivo nuevo.
 
----
 
 ## Bloque C — Solo puede cerrarlos Juan
 
