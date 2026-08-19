@@ -179,7 +179,7 @@ int avcLengthSizeFromConfig(const uchar* avcc, size_t len) {
 
 AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
                 const SpsInfo* sps, int length_size, size_t max_units, int size_ratio,
-                uint32_t* learned_io, bool* aligned_io) {
+                uint32_t* learned_io, bool* aligned_io, uint32_t* min_io) {
 	AvcWalk w;
 	w.length_size = length_size;
 	w.used_sps = (sps != nullptr && sps->is_ok);
@@ -224,6 +224,7 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 	// pasar la siguiente.
 	const size_t APRENDER_CON = 12;
 	uint32_t max_nal = learned_io ? *learned_io : 0;
+	uint32_t min_nal = min_io ? *min_io : 0;
 	auto learnLimit = [&]() {
 		if (size_ratio <= 0 || max_nal || w.units.size() < APRENDER_CON) return;
 		vector<uint32_t> v;
@@ -236,6 +237,20 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 		// para no cortar un keyframe legitimo.
 		max_nal = max<uint32_t>((uint32_t)size_ratio * median, 1u * 1024 * 1024);
 		if (learned_io) *learned_io = max_nal;
+		// Y EL SUELO, que faltaba. El techo protege de tragarse medio fichero como si fuera
+		// un fotograma; el suelo protege del error simetrico y mas dificil de ver: aceptar un
+		// comienzo falso que produce "fotogramas" ridiculos.
+		//
+		// Medido en un .MOV real: en el primer reenganche la busqueda cayo dentro del PCM casi
+		// en silencio, donde tres NALs falsos de 260 B encadenaban perfectamente. La mediana de
+		// las 30 unidades ya recorridas era 6.809 B — el falso media 1/26 de eso. El recorrido
+		// siguio, metio tres unidades fantasma y dejo TODO corrido tres posiciones: 30 muestras
+		// correctas de 1.926, con un recorrido de aspecto sanisimo.
+		//
+		// Se usa mediana/8 y no algo mas estricto porque un fotograma pequeno de verdad existe
+		// (una escena quieta comprime muchisimo). Un octavo deja pasar eso y corta lo absurdo.
+		min_nal = median / 8;
+		if (min_io) *min_io = min_nal;
 	};
 
 	auto closeAu = [&](size_t end_rel) {
@@ -423,7 +438,7 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 }
 
 off_t avcFindStart(const uchar* data, size_t len, off_t base,
-                   int length_size, int chain, uint32_t max_nal, bool aligned) {
+                   int length_size, int chain, uint32_t max_nal, bool aligned, uint32_t min_nal) {
 	if (!data || len == 0) return -1;
 	if (length_size < 1 || length_size > 4) return -1;
 	if (chain < 1) chain = 1;
@@ -439,6 +454,16 @@ off_t avcFindStart(const uchar* data, size_t len, off_t base,
 		RawNal first = readNal(data + i, len - i, length_size);
 		if (!first.ok) continue;
 		if (max_nal && first.len > max_nal) continue;
+		// El suelo: un comienzo cuyo primer NAL es una fraccion ridicula de lo que mide un
+		// fotograma en ESTE fichero no es un comienzo. Ver la cabecera de nalfind.h.
+		//
+		// PERO SOLO SI ES UN NAL DE IMAGEN. Los de prefijo (AUD, SPS, PPS, SEI) son
+		// legitimamente diminutos —un AUD son 2 bytes— y muchas camaras empiezan cada muestra
+		// justo con uno. Aplicarles el suelo rechaza el comienzo VERDADERO y deja que el
+		// reenganche caiga en el NAL siguiente: medido, exactamente 6 bytes tarde (los 4 del
+		// prefijo de longitud mas los 2 del AUD) en cada muestra, en un fichero donde el suelo
+		// salia de 59 KB porque sus fotogramas son de 478 KB.
+		if (min_nal && isVcl(first.type) && first.len < min_nal) continue;
 		// El primero ademas tiene que poder ABRIR una unidad: reengancharse a mitad de
 		// imagen deja un fotograma cortado que decodifica basura, y basura que parece
 		// valida es peor que un hueco (freeze beats glitch).
@@ -748,6 +773,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 	off_t skipped = 0;
 	const int MAX_REENGAGES = 10000;
 	uint32_t learned_max = 0;   // el tope se aprende una vez y sobrevive a las ventanas
+	uint32_t learned_min = 0;   // y el SUELO, que es su simetrico (ver avcFindStart)
 	bool aligned = false;       // idem: que el fichero alinea sus muestras (ver nalfind.h)
 
 	// EL SALTO APRENDIDO. Un fichero de camara entrelaza sus pistas con un ciclo REGULAR:
@@ -787,7 +813,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 		} catch (...) { stop = "no se pudo leer del fichero"; bad_at = at; break; }
 
 		AvcWalk w = avcWalk(buf.data(), want, at, sps.is_ok ? &sps : nullptr, length_size, 0,
-		                    20, &learned_max, &aligned);
+		                    20, &learned_max, &aligned, &learned_min);
 
 		const bool at_eof = (at + (off_t)want >= total);
 		if (w.units.empty()) {
@@ -812,7 +838,7 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 				const size_t rel = (size_t)learned_gap;
 				if (cand < total && rel < want) {
 					const off_t v = avcFindStart(buf.data() + rel, want - rel, cand,
-					                             length_size, chain, learned_max, aligned);
+					                             length_size, chain, learned_max, aligned, learned_min);
 					if (v == cand) { found = cand; predicho = true; }
 				}
 			}
@@ -820,11 +846,29 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 			// 2) Y si no, buscar. Desde el byte SIGUIENTE, no desde 'at': si el recorrido
 			//    acaba de fracasar justo ahi, volver a proponer ese mismo offset es un
 			//    bucle — y era un bucle real, no teorico.
+			//
+			//    LA CADENA SUBE UN ESLABON CUANDO NO HAY PREDICCION. Sin salto aprendido, esta
+			//    busqueda es el UNICO guardia: si acepta un comienzo falso, no hay nada detras
+			//    que lo desmienta. Y eso pasa sobre todo en el PRIMER reenganche, que por
+			//    construccion nunca esta cubierto — learned_gap vale 0 porque no se ha visto
+			//    ningun salto todavia.
+			//
+			//    Medido sobre los 434 sanos: seis ficheros fallaban asi, y los seis con la
+			//    misma firma — "30 de N", o sea que perdian el hilo justo tras el primer
+			//    bloque de entrelazado. Con un eslabon mas, los seis cuadran.
+			//
+			//    Y por que NO se sube la cadena en general, que fue lo primero que se probo:
+			//    con cadena 4 en todas partes se ganan esos seis pero se pierden CUATRO, y se
+			//    pierden por el otro extremo — avcFindStart descarta el candidato si se acaban
+			//    los datos antes de completar la cadena (ver su comentario), asi que un eslabon
+			//    mas es mas fragil justo en la COLA. Tres de los cuatro perdian exactamente 3
+			//    muestras, las ultimas. Subirla solo donde no hay red se queda con lo bueno de
+			//    las dos: 374 -> 380, sin perder ninguno.
 			if (found < 0) {
 				const size_t from = 1;
 				found = (want > from)
 				        ? avcFindStart(buf.data() + from, want - from, at + (off_t)from,
-				                       length_size, chain, learned_max, aligned)
+				                       length_size, chain, learned_max, aligned, learned_min)
 				        : -1;
 			}
 

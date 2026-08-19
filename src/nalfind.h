@@ -100,7 +100,7 @@ struct AvcWalk {
 AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
                 const SpsInfo* sps, int length_size = 4, size_t max_units = 0,
                 int size_ratio = 20, uint32_t* learned_io = nullptr,
-                bool* aligned_io = nullptr);
+                bool* aligned_io = nullptr, uint32_t* min_io = nullptr);
 
 // Busca hacia delante el proximo comienzo plausible de unidad de acceso, exigiendo una
 // cadena de 'chain' NALs encadenados por longitud. Devuelve el offset ABSOLUTO, o -1.
@@ -124,9 +124,18 @@ AvcWalk avcWalk(const uchar* data, size_t len, off_t base,
 // existe, la cadena lo sigue, se rompe dos NALs mas alla y el comienzo BUENO queda
 // descartado. Medido en un 720p real: costaba exactamente una muestra de 414, y desde ahi
 // todo lo demas quedaba corrido.
+//
+// 'min_nal' (0 = sin suelo) es el SIMETRICO de 'max_nal', y faltaba. El techo protege de
+// tragarse medio fichero como si fuera un fotograma; el suelo protege del error contrario y
+// mas dificil de ver: aceptar un comienzo falso que produce "fotogramas" ridiculos. Medido en
+// un .MOV real: en el PRIMER reenganche —el unico que la prediccion del salto no puede cubrir,
+// porque todavia no hay salto aprendido— la busqueda cayo dentro del PCM casi en silencio,
+// donde tres NALs falsos de 260 B encadenaban perfectamente. La mediana de lo ya recorrido era
+// 6.809 B. El recorrido siguio, metio tres unidades fantasma y dejo TODO corrido tres
+// posiciones: 30 muestras correctas de 1.926, con un recorrido de aspecto sanisimo.
 off_t avcFindStart(const uchar* data, size_t len, off_t base,
                    int length_size = 4, int chain = 3, uint32_t max_nal = 0,
-                   bool aligned = false);
+                   bool aligned = false, uint32_t min_nal = 0);
 
 // lengthSizeMinusOne + 1 leido de un 'avcC'. 0 si no se pudo. El camino clasico lo tiene
 // FIJO a 4 y nunca lee ese byte (avc-config.cpp salta de la version al numero de SPS),

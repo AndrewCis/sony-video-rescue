@@ -58,6 +58,62 @@ struct Beacon {
 // siguiente baliza valida y se sigue desde ahi, igual que hacen los caminos Sony y TS.
 // Sin esto, un moov machacado — que es la averia mas comun — esconderia el mdat entero
 // y el clip no aparecería en el censo pese a estar completo en el disco.
+
+// ¿Este candidato es en realidad un fichero DENTRO de un ZIP?
+//
+// Nace del caso mas caro del proyecto. c0888, el clip mas grande del rescate (2,5 GB), estuvo
+// nueve dias dado por perdido: el censo lo marco "SOSPECHOSO: 'ftyp' sin alinear", el tallador
+// lo saco cortado y el recorrido de NALs daba 28 unidades para 2,34 GB. Todo el mundo lo leyo
+// como video roto. No lo estaba: era la entrada 'escena-d.MOV' de un ZIP, comprimida con
+// deflate. Inflandola sale entera —2.671.716.907 bytes, con su moov— y decodifica sin un solo
+// error.
+//
+// Por que el 'ftyp' aparece 78 bytes despues de la cabecera del ZIP: 30 de cabecera local + 11
+// del nombre + 32 de campo extra + 5 de la primera cabecera de bloque 'stored' de deflate. Y de
+// ahi sale, sin margen, el "offset ni multiplo de 4" que hacia saltar la alarma de alineacion:
+// 78 mod 4 = 2. La alarma acertaba (el fichero NO empieza ahi) y no sabia decir por que.
+//
+// La diferencia practica es todo: un candidato que no empieza donde parece no se sabe que
+// hacer con el, pero uno que esta dentro de un ZIP se DESEMPAQUETA, no se repara. Los "5 bytes
+// de basura cada 16 KB" que reventaban el recorrido son cabeceras de bloque stored, no dano.
+//
+// Medido sobre el censo real: 1 de 1015 candidatos. No urge por volumen — urge porque cuando
+// pasa se pierde un clip entero y encima parece una averia de video.
+bool zipEntryBefore(FileRead& file, off_t cand, string* name_out) {
+	const off_t VENTANA = 1024;
+	const off_t beg = cand > VENTANA ? cand - VENTANA : 0;
+	const size_t n = (size_t)(cand - beg);
+	if (n < 34) return false;
+	vector<uchar> buf(n);
+	try {
+		file.seek(beg);
+		file.readChar((char*)buf.data(), n);
+	} catch (...) { return false; }
+
+	// Se busca hacia atras: interesa la cabecera MAS CERCANA al candidato, no la primera.
+	for (off_t i = (off_t)n - 30; i >= 0; i--) {
+		if (buf[i] != 'P' || buf[i + 1] != 'K' || buf[i + 2] != 3 || buf[i + 3] != 4) continue;
+		const int metodo = buf[i + 8] | (buf[i + 9] << 8);
+		const int nlen   = buf[i + 26] | (buf[i + 27] << 8);
+		const int elen   = buf[i + 28] | (buf[i + 29] << 8);
+		if (nlen <= 0 || nlen > 255) continue;
+		if ((off_t)i + 30 + nlen > (off_t)n) continue;
+		// El candidato tiene que caer DESPUES de donde empiezan los datos de la entrada; si
+		// cae antes, esa cabecera ZIP no lo explica y seria una coincidencia de cuatro bytes.
+		const off_t datos = beg + i + 30 + nlen + elen;
+		if (datos > cand) continue;
+		if (name_out) {
+			string s;
+			for (int k = 0; k < nlen; k++) {
+				const uchar ch = buf[i + 30 + k];
+				s += (ch >= 0x20 && ch < 0x7f) ? (char)ch : '?';
+			}
+			*name_out = s + (metodo == 8 ? " (deflate)" : metodo == 0 ? " (sin comprimir)" : "");
+		}
+		return true;
+	}
+	return false;
+}
 void walkBoxes(FileRead& file, off_t image_size, const vector<Beacon>& beacons, Mp4Candidate& c) {
 	const off_t RESYNC_WINDOW = 64 * 1024 * 1024;
 	const int MAX_RESYNC = 8;
@@ -141,7 +197,26 @@ void walkBoxes(FileRead& file, off_t image_size, const vector<Beacon>& beacons, 
 vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 	FileRead file(filename);
 	const off_t file_size = file.length();
-	logg(I, "scanning ", filename, " (", file_size, " bytes) for generic MP4/MOV headers\n");
+
+	// '-range' tambien vale AQUI. Antes solo lo miraba el camino de reparacion
+	// (mp4.cpp), asi que sobre una imagen de 643 GB no habia forma de escanear solo la
+	// zona que interesa: '-recovery-plan' te decia exactamente que tramo merece la pena
+	// y luego el censo se leia el disco entero igual. Con un disco moribundo eso no es
+	// una molestia, son horas irrepetibles.
+	//
+	// El fin se acota al tamano real y el principio nunca pasa del fin: un rango
+	// disparatado escanea de menos, no se sale del fichero.
+	off_t scan_beg = 0, scan_end = file_size;
+	if (g_range_start != kRangeUnset || g_range_end != kRangeUnset) {
+		if (g_range_start > 0) scan_beg = min(g_range_start, file_size);
+		if (g_range_end > 0 && g_range_end != numeric_limits<int64_t>::max())
+			scan_end = min<off_t>(g_range_end, file_size);
+		if (scan_end < scan_beg) scan_end = scan_beg;
+		logg(I, "scanning ", filename, " (", file_size, " bytes), SOLO el rango ",
+		     scan_beg, ":", scan_end, " (", scan_end - scan_beg, " bytes)\n");
+	} else {
+		logg(I, "scanning ", filename, " (", file_size, " bytes) for generic MP4/MOV headers\n");
+	}
 
 	// Barrido byte a byte, no cada 512: el 'ftyp' si cae en el limite del cluster, pero
 	// el 'mdat' esta DENTRO del fichero (en el banco, en el offset 3.159.184) y buscarlo
@@ -157,9 +232,9 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 	// estan los datos; sin buscarlo tambien, un clip entero pasaria desapercibido.
 	vector<Beacon> beacons;
 	vector<pair<off_t, string>> ftyps;   // offset + major_brand
-	off_t pos = 0;
-	while (pos < file_size) {
-		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, file_size - pos));
+	off_t pos = scan_beg;
+	while (pos < scan_end) {
+		size_t to_read = to_size_t(min<off_t>((off_t)CHUNK, scan_end - pos));
 		file.seek(pos);
 		file.readChar((char*)buf.data(), to_read);
 
@@ -188,7 +263,13 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 				beacons.push_back({abs, type});
 			}
 		}
-		if (pos + to_int64(to_read) >= file_size) break;
+		// El corte mira el final DEL RANGO, no el del fichero. Mirarlo mal no da un
+		// resultado equivocado: da un BUCLE INFINITO. Cuando el tramo que queda es menor
+		// que el solape, 'to_read - OVERLAP' sale cero o negativo y 'pos' deja de avanzar;
+		// con el corte por 'file_size' esa ultima vuelta solo ocurre si el rango acaba antes
+		// del fichero, o sea justo en el caso que este cambio venia a permitir.
+		if (pos + to_int64(to_read) >= scan_end) break;
+		if (to_read <= OVERLAP) break;   // cinturon: sin esto 'pos' podria no avanzar
 		pos += to_int64(to_read) - to_int64(OVERLAP);
 	}
 	sort(beacons.begin(), beacons.end(),
@@ -268,9 +349,19 @@ vector<Mp4Candidate> mp4ScanImage(const string& filename) {
 		// 'mdat' plantado por azar reclamaba 8 MB y hacia desaparecer del censo el clip
 		// real siguiente. Un candidato del que se duda no puede decidir por los demas.
 		if (!unaligned_mdat) covered_until = claimed ? c.claim_from + 16 : c.end;
-		if (unaligned_mdat)        c.note = c.rooted_at_mdat
-			? "SOSPECHOSO: 'mdat' sin alinear a sector; puede ser azar dentro de otros datos, o un fichero que perdio ftyp y moov"
-			: "SOSPECHOSO: 'ftyp' sin alinear a sector; un fichero real empieza en un limite de cluster, asi que este no empieza aqui";
+		if (unaligned_mdat) {
+			// Antes de decir solo "no empieza aqui", mirar si hay una explicacion concreta
+			// detras: una entrada de ZIP. Ver zipEntryBefore — es el caso c0888.
+			string zip_name;
+			if (zipEntryBefore(file, c.off, &zip_name)) {
+				c.note = "DENTRO DE UN ZIP: entrada '" + zip_name + "'. NO se repara, se "
+				         "DESEMPAQUETA — el fichero esta entero ahi dentro y tallarlo lo corta";
+			} else {
+				c.note = c.rooted_at_mdat
+					? "SOSPECHOSO: 'mdat' sin alinear a sector; puede ser azar dentro de otros datos, o un fichero que perdio ftyp y moov"
+					: "SOSPECHOSO: 'ftyp' sin alinear a sector; un fichero real empieza en un limite de cluster, asi que este no empieza aqui";
+			}
+		}
 		else if (c.rooted_at_mdat) c.note = "sin cabecera: solo datos, necesita referencia";
 		else if (!c.has_moov)      c.note = "sin moov: necesita reconstruccion con referencia";
 		else if (c.gap_bytes > 0)  c.note = "cabecera danada, resincronizado en el mdat";

@@ -1363,6 +1363,38 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      función; con la de igualdad, un banco que dice "no cuadra" en realidad está diciendo "no sé
      comparar esto".
 
+111. **Un censo que dice "sospechoso" y no dice de qué, y un `-range` que solo obedecía la
+     mitad del programa.** Dos arreglos que salen del mismo caso, el de c0888 (trampa 108).
+
+     **El primero**: el censo marcaba aquel candidato como *"SOSPECHOSO: 'ftyp' sin alinear a
+     sector"*. Era verdad y no servía para nada — quien lo lee no sabe si es un fantasma, un
+     fichero que perdió su cabecera, o qué. Ahora mira 1 KB hacia atrás buscando una cabecera
+     local de ZIP y, si la encuentra, dice el nombre de la entrada y **qué hacer**: *"DENTRO DE
+     UN ZIP: entrada 'escena-d.MOV (deflate)'. NO se repara, se DESEMPAQUETA"*. Verificado sobre
+     la imagen real: acierta el nombre y el método.
+
+     Lo que evita que sea un colador: la cabecera tiene que **explicar** al candidato — se exige
+     que el candidato caiga después de donde empiezan los datos de la entrada. Sin eso, cuatro
+     bytes `PK\x03\x04` por azar marcarían medio censo.
+
+     **El segundo**: `-range` existía desde siempre y solo lo consumía el camino de reparación
+     (`mp4.cpp:1274`). `-mp4-scan` lo ignoraba, así que sobre una imagen de 643 GB no había
+     forma de mirar solo la zona que interesa — `-recovery-plan` te decía exactamente qué tramo
+     merece la pena y el censo se leía el disco entero igual. Con un disco moribundo eso no es
+     una molestia, son horas irrepetibles. Medido después del arreglo: la zona de c0888 en la
+     imagen real, **1 segundo**.
+
+     **Y el bug que introduje al arreglarlo, que es la parte que hay que recordar.** El corte
+     del bucle seguía mirando `file_size` en vez del final del rango. Eso no da un resultado
+     equivocado: da un **bucle infinito**. Cuando el tramo que queda es menor que el solape de
+     32 bytes, `to_read - OVERLAP` sale cero y `pos` deja de avanzar. Y solo ocurre **si el
+     rango acaba antes del fichero**, o sea exactamente en el caso que el cambio venía a
+     permitir: la imagen entera seguía funcionando y la funcionalidad nueva colgaba siempre.
+
+     La lección: **al acotar un recorrido hay que mover TODAS sus condiciones de parada, no la
+     principal.** Aquí eran tres —la del `while`, la del tamaño a leer y la de salida
+     anticipada— y mover dos de tres no deja el programa a medias, lo deja colgado.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—
