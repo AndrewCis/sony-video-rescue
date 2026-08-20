@@ -1849,6 +1849,32 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      mitad.** «TODO CUADRA» sale igual si pasaron treinta comprobaciones que si un `return`
      temprano dejó veintisiete sin ejecutar. `test_divisor` cierra ahora con **«TODO CUADRA (25
      comprobaciones)»**, y el número lo cuentan los propios `cierto`/`igual`, no la mano.
+
+132. **El permiso puesto donde se lee, pero ejecutado sin que nadie lo pidiera.** Al cerrar la
+     trampa 129 —«el permiso va donde se lee, no donde se navega»— el diálogo se metió dentro
+     de `refrescaLupa()`, que es donde estaba la lectura. Correcto de intención y mal de sitio:
+     a esa función la llaman **el constructor, `abre()`, `aplicaAjustes()` y el paso del ratón**.
+     Ninguno de esos es «quiero leer el disco». El resultado: **abrir la ventana del mapa sacaba
+     el diálogo modal antes de que el usuario tocara nada.**
+
+     Se vio porque **colgó el retrato**, que es la versión barata de lo que le habría pasado a
+     Juan. La regla completa, que necesitaba las dos mitades: **el permiso se pide donde se lee
+     Y en respuesta a un gesto.** Ahora solo pasan «por gesto» pulsar un aumento y pulsar una
+     celda; sin gesto la lupa cuenta lo que ya sabe el mapa y ofrece el botón.
+
+     **Y el banco se arregló por el lado correcto, que es lo que más vale de esta entrada.** La
+     trampa 122 había resuelto lo mismo dando *un solo clic*, porque el segundo cruzaba el fondo
+     del zoom. Esa tregua **dependía de un número que podía cambiar, y cambió**: con el grano
+     pasado a «el más común» (trampa 130), ya el primer clic lo cruzaba. Esquivar nunca fue el
+     arreglo. Ahora el banco hace lo que haría una persona —ve el diálogo y lo contesta— y el
+     modal deja de ser un estorbo para convertirse en una comprobación: *pulsar por debajo del
+     grano pide permiso, y decir que no significa que no pasa nada*. Sigue sin haber ninguna
+     puerta trasera en el producto, que era la línea que la trampa 122 no quiso cruzar.
+
+     De regalo, el diagnóstico costó una ronda a ciegas porque **el registro salió vacío**:
+     `printf` a un fichero redirigido no vuelca hasta que el proceso termina, y el proceso no
+     terminaba. `setvbuf(stdout, nullptr, _IONBF, 0)` al empezar. **Un banco que se cuelga tiene
+     que dejar dicho por dónde iba.**
      el disco `H:` vuelva a estar conectado — se desconectó a mitad de la tanda siguiente.
 
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice

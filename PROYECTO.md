@@ -1,6 +1,6 @@
-| **v0.5 — Lo que se leía sin dar error** | Segmentador H.264 de 189 a **381 de 435** ficheros sanos exactos; **audio** en `-avc-rebuild` sacado de los huecos del recorrido; la comprobación dice **en qué segundo** falla; informe de **los megabytes que el disco no pudo leer**; **los nombres y fechas ORIGINALES**, sacados de las entradas de directorio del propio disco (`-fs-names`) | ✅ (seis capacidades sin plan previo, salidas de perseguir una cifra mal medida y una pregunta de Juan. Trampas 96-116. Ver `PLAN-v0.5.md`) |# Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
+# Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
-> Documento vivo. Última actualización: 2026-08-16.
+> Documento vivo. Última actualización: 2026-08-20.
 > Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto privado: github.com/AndrewCis/sony-video-rescue.
 > Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
 >
@@ -61,7 +61,7 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 | **v0.3b — Rescate del MEDIO** | Clonar un disco moribundo y recuperar guiado por contenido | ⚠️ ~55% (clonador ✅ y **extractor con nombres `-extract` ✅**, los dos verificados sobre un disco real; el informe de daño sale como subproducto del extractor. Faltan el plan por valor y el clonador en C++ — ver `DISENO-v0.3-RESCATE-MEDIO.md`) |
 | **v0.3c — El programa se comprueba solo** | Autoverificación tras reparar, `-verify`, elección automática de referencia, firma de MODO | ✅ **Completa** (cada pieza nace de un fallo real del rescate; arnés byte-idéntico + banco de censo propio) |
 | **v0.4 — Endurecido y con vista** | Once arreglos de corrección; segmentador H.264 sin AUD y reconstrucción desde el recorrido; plan por valor; módulo de censo; la GUI con diez modos | ✅ ~95% (**bloques 1 y 2 completos**, GUI incluida. `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. Falta el clonador en C++ y lo que solo cierra el ojo de Juan. Ver `PLAN-v0.4.md`) |
-| **v0.5 — Lo que se leía sin dar error** | Segmentador H.264 de 189 a **381 de 435** ficheros sanos exactos; **audio** en `-avc-rebuild` sacado de los huecos del recorrido; la comprobación dice **en qué segundo** falla; informe de **los megabytes que el disco no pudo leer** | ✅ (cinco capacidades sin plan previo, salidas de perseguir una cifra mal medida. Trampas 96-107. Ver `PLAN-v0.5.md`) |
+| **v0.5 — Lo que se leía sin dar error** | Segmentador H.264 de 189 a **381 de 435** ficheros sanos exactos; **audio** en `-avc-rebuild` sacado de los huecos del recorrido; la comprobación dice **en qué segundo** falla; informe de **los megabytes que el disco no pudo leer**; **los nombres y fechas ORIGINALES**, sacados de las entradas de directorio del propio disco (`-fs-names`); y **el mapa del medio** — la ventana que enseña el disco entero, deja bajar hasta los bytes y convierte las marcas en el plan de relectura | ✅ (siete capacidades sin plan previo, salidas de perseguir una cifra mal medida y de dos preguntas de Juan. Trampas 96-131. Ver `PLAN-v0.5.md` y `DISENO-APARIENCIA.md`) |
 | **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia—; la GUI ya expone todo) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el

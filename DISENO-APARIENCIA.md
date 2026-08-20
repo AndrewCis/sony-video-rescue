@@ -383,3 +383,63 @@ y ninguna depende de esto.
 
 Dicho de otro modo: esto es el plan de a dónde va la interfaz, no una lista de tareas
 pendientes para mañana.
+
+---
+
+## 8. La auditoría que siguió a los ocho pasos (2026-08-20)
+
+Los ocho pasos quedaron construidos y con banco propio. Después se pasó **una auditoría
+adversarial de cuatro agentes**, cada uno con una lente distinta —corrección, honestidad de
+lo que la pantalla afirma, robustez, y *«¿los bancos prueban algo?»*— sobre las seis piezas
+nuevas. **Salieron trece fallos, y dos auditores llegaron por su cuenta a los mismos.**
+
+Están todos arreglados y contados uno a uno en las **trampas 125-131** de `BITACORA.md`.
+Aquí queda solo lo que cambia lo que este documento decía:
+
+### Lo que la auditoría obligó a cambiar de criterio
+
+- **El grano del mapa es el bloque MÁS COMÚN, no el más fino.** §3.4 daba por hecho que el
+  fondo del zoom es «la resolución más fina que midió el clonador». Es frágil: el más fino
+  es un mínimo global, y basta **una** entrada de cola corta —el clonador escribe el último
+  bloque recortado— para hundirlo. Sobre el clon real hay 153.322 tramos de 4 MB y 61.484
+  de 64 KB: decir «mide en bloques de 64 KB» era falso para el 71 % del disco.
+
+- **«Sin medir» ya no tapa el daño confirmado.** §3.3 describe tres estados; en la práctica
+  hay un cuarto —*medido y roto* **y además** *parte sin medir*— y son **dos hechos que
+  caben los dos**. Ahora el daño gana el fondo y lo sin medir se dice con una franja abajo.
+
+- **Sin mapa cargado no es lo mismo que un hueco dentro del mapa.** Contar lo sin medir como
+  riesgo hacía que, sin mapa, *toda* lectura saliera como «lo fuerza». Un aviso que suena
+  siempre deja de leerse, y entonces tampoco se lee el día que avisa de verdad.
+
+- **El permiso se pone donde se LEE, no donde se navega.** §3.5 lo ponía en un solo sitio
+  —bajar por debajo del grano— y la lupa ×2/×3 llegaba al disco por otro camino sin
+  preguntar nada.
+
+### Lo que la auditoría enseñó sobre los bancos
+
+Dos de los trece fallos vivían **debajo de un banco en verde**, y esa es la parte que más
+vale la pena recordar:
+
+- `test_divisor` tenía ocho secciones en verde mientras **la preferencia guardada no se
+  aplicaba nunca**, porque el banco hacía `resize()` + `show()` *antes* de pedir el reparto
+  y la ventana real hace justo lo contrario. **Un banco que no imita cómo se usa la cosa
+  está probando otra cosa.** Ahora la sección 9 reproduce el orden de la ventana.
+
+- Cambiar el criterio del grano **obligó a cambiar dos bancos**, y eso merece decirse en voz
+  alta: un banco en verde no demuestra que la decisión sea buena, solo que el código hace lo
+  que el banco esperaba. Los dos se apoyan ahora en `m.grano()` y no en una constante a
+  mano, y hay una sección nueva con el caso que motivó el cambio.
+
+- Y `test_divisor` cierra ahora diciendo **cuántas comprobaciones hizo** («TODO CUADRA (25
+  comprobaciones)»): sin esa cifra, un banco que se saltara media prueba imprimiría lo mismo
+  que uno completo.
+
+### El fallo que no era de esta pantalla
+
+Persiguiendo uno de los hallazgos apareció el más grave de todos, y no era del mapa sino del
+**parser del mapa de clonado, en el motor y en la GUI a la vez**: un mapfile en hexadecimal
+—el formato de **ddrescue**, la herramienta de clonado más extendida que existe— se leía
+como **cero tramos ilegibles**, o sea como *un disco entero sin un byte dañado*. El error se
+disfrazaba de buena noticia. Arreglado en los dos sitios, con la trampa añadida de que el
+arreglo obvio (`%lli`) leía `00000016` como 14 por tomarlo por octal.

@@ -102,7 +102,15 @@ private slots:
 private:
 	void refrescaMiga();
 	void refrescaPie();
-	void refrescaLupa();
+	// EL PERMISO SE PIDE POR UN GESTO, NO EN UN REFRESCO.
+	//
+	// Esta funcion la llaman el constructor, abre(), aplicaAjustes() y el paso del raton.
+	// Ninguno de esos es "quiero leer el disco". Con el permiso puesto aqui dentro sin
+	// distinguir, ABRIR LA VENTANA disparaba el dialogo modal antes de que el usuario
+	// tocara nada — y colgaba el banco del retrato, que fue como se vio.
+	// Solo pasan 'true' pulsar un aumento y pulsar una celda: los dos gestos que SI piden
+	// leer. Sin gesto, la lupa cuenta lo que ya sabe el mapa y no toca el disco.
+	void refrescaLupa(bool porGesto = false);
 	// Carga el censo de clips que deja '-mp4-carve' junto a la imagen, si esta.
 	void cargaCenso(const QString &rutaImagen);
 	void vaA(int nivel);

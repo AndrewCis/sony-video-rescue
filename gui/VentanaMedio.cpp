@@ -411,7 +411,9 @@ void VentanaMedio::gira() { divisor_->gira(); divisor_->guarda(); }
 
 void VentanaMedio::ponAumento(int x) {
 	aumento_ = x;
-	refrescaLupa();
+	// POR GESTO: pulsar x2 o x3 ES pedir que se lea, asi que aqui si puede salir el
+	// dialogo de permiso. Un refresco cualquiera no.
+	refrescaLupa(true);
 }
 
 void VentanaMedio::vaA(int nivel) {
@@ -439,7 +441,7 @@ void VentanaMedio::pulsaCelda(qint64 off, qint64 span) {
 		lupaOff_ = off;
 		lupaSpan_ = span;
 		aumento_ = 3;
-		refrescaLupa();
+		refrescaLupa(true);   // el permiso ya se pidio justo arriba
 		return;
 	}
 	if (!ruta_.baja(off, span)) return;
@@ -531,7 +533,7 @@ bool VentanaMedio::permiteLeer(qint64 off, qint64 span) {
 	return true;
 }
 
-void VentanaMedio::refrescaLupa() {
+void VentanaMedio::refrescaLupa(bool porGesto) {
 	const QString titulo = aumento_ == 1 ? tr("Lupa ×1 · la zona")
 	                     : aumento_ == 2 ? tr("Lupa ×2 · la estructura")
 	                                     : tr("Lupa ×3 · los bytes");
@@ -583,9 +585,26 @@ void VentanaMedio::refrescaLupa() {
 	// ese camino no preguntaba nada. Sobre un disco moribundo eso no es un detalle: cada
 	// reintento sobre sectores que ya fallaron es exactamente lo que mas lo desgasta.
 	const int cuanto = aumento_ == 2 ? 4096 : 288;
+
+	// SIN GESTO NO SE LEE, NI SIQUIERA PARA PREGUNTAR.
+	//
+	// Poner el permiso aqui dentro sin distinguir quien llama fue un arreglo a medias, y se
+	// vio en cuanto se corrio el retrato: 'refrescaLupa' la llaman tambien el constructor,
+	// abre() y aplicaAjustes(), asi que ABRIR LA VENTANA sacaba el dialogo modal antes de
+	// que el usuario tocara nada. Colgo el banco, que es la version barata de lo que le
+	// habria pasado a Juan.
+	//
+	// Un dialogo que aparece solo no es pedir permiso: es un obstaculo. Sin gesto, la lupa
+	// dice lo que sabe y ofrece el boton.
+	if (!porGesto) {
+		s += tr("Pulsa ×%1 para leer estos bytes del disco.\n"
+		        "Nada se lee sin que lo pidas.\n").arg(aumento_);
+		panel_->setPlainText(s);
+		return;
+	}
 	if (!permiteLeer(lupaOff_, cuanto)) {
 		s += tr("No se leyó: hace falta permiso para tocar el disco.\n"
-		        "Vuelve a pulsar el cuadro si quieres leerlo.\n");
+		        "Vuelve a pulsar ×%1 si quieres leerlo.\n").arg(aumento_);
 		panel_->setPlainText(s);
 		return;
 	}

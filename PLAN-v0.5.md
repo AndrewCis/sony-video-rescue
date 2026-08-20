@@ -282,6 +282,49 @@ parece daño de vídeo.
 motivo nuevo.
 
 
+
+## Bloque E — La interfaz del mapa del medio ✅ **CERRADO** (2026-08-20)
+
+No estaba en el plan de v0.5: salió de una conversación sobre diseño y creció hasta ser el
+bloque más grande de la versión. Está especificado en `DISENO-APARIENCIA.md` —**escrito
+antes de construir nada**, que fue una petición explícita de Juan— y construido en ocho
+pasos, todos con banco propio.
+
+| pieza | fichero | banco |
+|---|---|---|
+| Las dos pieles en OKLCH + el conmutador | `gui/Piel.{h,cpp}` | `test_piel` + `piel_shot` (retrata la ventana) |
+| El divisor que absorbe cuatro disposiciones | `gui/PanelDividido.{h,cpp}` | `test_divisor` (25 comprobaciones) |
+| El mapa del disco con muesca y tres estados | `gui/MapaModelo.{h,cpp}` | `test_mapamodelo` |
+| El zoom recursivo con su fondo declarado y el coste a la vista | `gui/Zoom.{h,cpp}` | `test_zoom` |
+| Las marcas fijadas = el plan de relectura | `gui/Marcas.{h,cpp}` | `test_marcas` |
+| La pantalla de Apariencia | `gui/Ajustes.{h,cpp}` | — |
+| La ventana que los junta | `gui/VentanaMedio.{h,cpp}` | `piel_shot` |
+
+### La auditoría de después, que es la parte que importa
+
+Con los ocho pasos construidos y en verde se pasó una **auditoría adversarial de cuatro
+agentes**, cada uno con una lente distinta: corrección, honestidad de lo que la pantalla
+afirma, robustez, y *«¿los bancos prueban algo?»*. **Salieron trece fallos**, y dos auditores
+llegaron por su cuenta a los mismos. Todos arreglados; trampas **125-131** de la BITÁCORA.
+
+Lo que conviene retener, porque no es sobre este código sino sobre el método:
+
+- **Dos de los trece vivían debajo de un banco en verde.** El peor: `test_divisor` tenía ocho
+  secciones pasando mientras la preferencia guardada **no se aplicaba nunca**, porque el banco
+  hacía `resize()` + `show()` antes de pedir el reparto y la ventana real hace lo contrario.
+- **El más grave no era de esta pantalla.** Persiguiendo un hallazgo apareció que un mapa de
+  clonado en hexadecimal —el formato de **ddrescue**— se leía como **cero tramos ilegibles**,
+  o sea *un disco entero sin un byte dañado*, en el motor y en la GUI a la vez.
+- **Y el arreglo obvio de ese fallo era otra trampa**: `%lli` lee `00000016` como 14, por
+  octal. Se midió antes de darlo por bueno, y por eso no entró.
+
+### Lo que sigue sin comprobarse de este bloque
+
+Que **funcione en manos de alguien**. Los bancos miden piezas y el retrato mide una ventana;
+nadie ha abierto todavía el mapa del medio sobre el clon real y ha navegado hasta los bytes.
+Eso es el bloque C, y solo lo puede cerrar Juan.
+
+---
 ## Bloque C — Solo puede cerrarlos Juan
 
 | qué | coste | por qué |
@@ -311,8 +354,13 @@ devuelve basura o se desconecta a media lectura. Sigue esperando.
   que el banco sí mira". Lo que de verdad cubre H.264 es `barrido-nal.sh` sobre los 434.
 - **El sincronismo fino del audio no lo ha verificado nadie.** Duraciones y correlación PCM,
   sí. Que suene bien, no.
-- **Cómo se VE la interfaz sigue sin comprobarse.** El banco mide el contrato interfaz↔motor,
-  que es texto comparable, no el diseño ni si el flujo tiene sentido.
+- **Cómo se VE la interfaz ya se comprueba a medias** *(corregido 2026-08-20)*. Este punto
+  decía que no se comprobaba en absoluto y dejó de ser cierto: `gui/tests/piel_shot.cpp`
+  **retrata la ventana de verdad** en las dos pieles, sin pantalla, y el primer día cazó un
+  fallo que ninguna medida global habría visto (casillas invisibles en la piel oscura, borde
+  `050505` sobre papel `070707`). Lo que **sigue** sin comprobarse es el **flujo**: si la
+  secuencia de pantallas tiene sentido para alguien que abre esto por primera vez. Un retrato
+  dice cómo se ve una ventana; no dice si el camino entero se entiende. Eso es el bloque C.
 - **La regla de los 8 MB del detector de regiones a cero es un umbral elegido**, no medido
   sobre una muestra grande: sale de que el relleno más grande visto en este proyecto fueron
   3 MB. Por debajo el informe dice que no puede distinguir —que es lo correcto— pero el

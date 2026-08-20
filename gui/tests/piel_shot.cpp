@@ -29,6 +29,9 @@
 
 #include "../MainWindow.h"
 #include "../Piel.h"
+#include <QDialog>
+#include <QTimer>
+
 #include "../VentanaMedio.h"
 
 // Media de luminosidad de la imagen. Es un numero tosco a proposito: no dice si la ventana
@@ -46,6 +49,11 @@ static double lumMedia(const QImage &img) {
 }
 
 int main(int argc, char **argv) {
+	// SIN BUFFER, para que un banco que se cuelga deje dicho DONDE se colgo. Con el buffer
+	// de serie, printf a un fichero redirigido no vuelca hasta que el proceso termina — y si
+	// no termina, el registro sale VACIO y no se sabe ni por que seccion iba. Costo una
+	// ronda entera de diagnostico a ciegas.
+	setvbuf(stdout, nullptr, _IONBF, 0);
 	QApplication app(argc, argv);
 	QApplication::setApplicationName("Untrunc GUI");
 	QApplication::setOrganizationName("OpenAI Prototype");
@@ -217,24 +225,63 @@ int main(int argc, char **argv) {
 					// grano del mapa y la ventana abre —correctamente— el dialogo que pide
 					// permiso para leer el disco. Un modal en un banco sin nadie delante se
 					// queda esperando para siempre: el retrato colgo la primera vez que se
-					// intento. El dialogo no es el fallo, es la funcion; lo que no puede
-					// hacer el banco es provocarlo.
+					// intento.
+					//
+					// PERO ESA SOLUCION ATABA EL BANCO A UN GRANO CONCRETO. En cuanto el
+					// grano paso a ser el bloque MAS COMUN (mas grueso que el mas fino), YA
+					// EL PRIMER clic cruzaba el fondo del zoom y el retrato volvio a colgarse
+					// exactamente igual. Esquivar el dialogo nunca fue el arreglo: era una
+					// tregua que dependia de un numero que podia cambiar, y cambio.
+					//
+					// La respuesta buena no es esquivarlo ni abrir una puerta trasera en el
+					// producto —eso se descarto en la trampa 122 y sigue descartado—, sino que
+					// el banco haga lo que haria una persona: ver el dialogo y contestarlo. Y
+					// asi el modal deja de ser un estorbo y pasa a ser una comprobacion:
+					// **pulsar por debajo del grano PIDE permiso, y decir que no significa que
+					// no pasa nada.**
+					int dialogos = 0;
+					QTimer reloj;
+					reloj.setInterval(10);
+					QObject::connect(&reloj, &QTimer::timeout, [&dialogos]() {
+						QWidget *w = QApplication::activeModalWidget();
+						if (QDialog *d = qobject_cast<QDialog *>(w)) { dialogos++; d->reject(); }
+					});
+					reloj.start();
+
 					const int antes = migas();
 					const QPointF p(30, 30);
 					QMouseEvent down(QEvent::MouseButtonPress, p, v.mapToGlobal(p.toPoint()),
 					                 Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
 					QApplication::sendEvent(mw, &down);
 					app.processEvents();
+					reloj.stop();
 					const int tras = migas();
-					if (tras <= antes) {
-						std::printf("    FALLO: pulsar el mapa no baja de nivel (la miga no crece)\n");
+
+					// Los dos regimenes son correctos, y cual toca depende del grano del mapa
+					// fabricado. Lo que el banco exige es que la ventana haga UNO de los dos y
+					// no se quede a medias: o baja de nivel, o pide permiso y respeta el no.
+					if (dialogos > 0) {
+						if (tras == antes) {
+							std::printf("    ok: bajo el grano se PIDE permiso, y al decir que no,"
+							            " no se baja (%d diálogo/s)\n", dialogos);
+						} else {
+							std::printf("    FALLO: se rechazo el permiso y aun asi bajo de nivel"
+							            " (%d -> %d)\n", antes, tras);
+							fallos++;
+						}
+					} else if (tras <= antes) {
+						std::printf("    FALLO: pulsar el mapa ni baja de nivel ni pide permiso\n");
 						fallos++;
 					} else {
 						std::printf("    ok: el zoom baja (%d -> %d botones en la ventana)\n",
 						            antes, tras);
 					}
 					// Y la vuelta, que es la mitad de la funcion: un zoom del que no se
-					// sale deja al usuario perdido dentro de cientos de GB.
+					// sale deja al usuario perdido dentro de cientos de GB. Solo tiene
+					// sentido comprobarla si de verdad se bajo: si se pidio permiso y se
+					// dijo que no, no hay a donde volver y exigir la vuelta seria exigir
+					// que deshaga algo que no hizo.
+					if (tras > antes) {
 					QList<QPushButton *> bs = v.findChildren<QPushButton *>();
 					bool volvio = false;
 					for (QPushButton *b : bs) {
@@ -253,6 +300,7 @@ int main(int argc, char **argv) {
 					}
 					if (volvio) std::printf("    ok: y de la miga se vuelve al nivel 0\n");
 					else { std::printf("    FALLO: no se pudo volver al nivel 0\n"); fallos++; }
+					}   // if (tras > antes)
 				}
 			}
 		}
