@@ -1,0 +1,109 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: oklch(0.55 0.22 25); } a:hover { color: oklch(0.15 0 0); }
+    .piel-clara {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0);
+    }
+    .piel-oscura {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0);
+    }
+  </style>
+</helmet>
+
+<div style="width: 900px; height: 700px; background: oklch(0.99 0 0); color: oklch(0.15 0 0); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid oklch(0.15 0 0); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Las dos pieles</span>
+    <span style="background: oklch(0.55 0.22 25); color: oklch(0.99 0 0); padding: 3px 9px;">Vale para las cuatro propuestas</span>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-grow: 1;">
+
+    <div class="piel-clara" style="background: var(--papel); color: var(--ink); padding: 22px; display: flex; flex-direction: column; gap: 16px; border-right: 3px solid oklch(0.15 0 0); box-sizing: border-box;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between;">
+        <span style="font-size: 15px; font-weight: 700; letter-spacing: 0.02em;">CLARO</span>
+        <span style="font-size: 10px; color: var(--tenue);">de día · para imprimir</span>
+      </div>
+
+      <div style="border: 3px solid var(--linea); padding: 11px;">
+        <div style="display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px;">
+          <div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--rojo);"></div><div style="aspect-ratio: 1; background: var(--rojo);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--rojo);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div>
+        </div>
+      </div>
+
+      <div style="border: 3px solid var(--linea); padding: 11px 12px; font-size: 10.5px; line-height: 1.85;">
+        <div style="display: flex; gap: 10px;"><span style="color: var(--tenue);">19342f30</span><span>77 69 64 65 6d 64 61 74</span></div>
+        <div style="display: flex; gap: 10px; background: var(--rojo); color: oklch(0.99 0 0); margin: 0 -12px; padding: 0 12px;"><span>19342f18</span><span>00 00 00 00 00 00 00 00</span></div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 6px; font-size: 10px;">
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.99 0 0); border: 2px solid var(--linea); flex-shrink: 0;"></span><span style="color: var(--tenue);">papel · 0.99</span></div>
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.15 0 0); flex-shrink: 0;"></span><span style="color: var(--tenue);">tinta · 0.15</span></div>
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.78 0 0); flex-shrink: 0;"></span><span style="color: var(--tenue);">leído · 0.78</span></div>
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.55 0.22 25); flex-shrink: 0;"></span><span style="color: var(--tenue);">rojo · 0.55 / 0.22 / 25</span></div>
+      </div>
+    </div>
+
+    <div class="piel-oscura" style="background: var(--papel); color: var(--ink); padding: 22px; display: flex; flex-direction: column; gap: 16px; box-sizing: border-box;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between;">
+        <span style="font-size: 15px; font-weight: 700; letter-spacing: 0.02em;">OSCURO</span>
+        <span style="font-size: 10px; color: var(--tenue);">de noche · sesiones largas</span>
+      </div>
+
+      <div style="border: 3px solid var(--linea); padding: 11px;">
+        <div style="display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px;">
+          <div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--rojo);"></div><div style="aspect-ratio: 1; background: var(--rojo);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--rojo);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--ink);"></div><div style="aspect-ratio: 1; background: var(--sano);"></div>
+        </div>
+      </div>
+
+      <div style="border: 3px solid var(--linea); padding: 11px 12px; font-size: 10.5px; line-height: 1.85;">
+        <div style="display: flex; gap: 10px;"><span style="color: var(--tenue);">19342f30</span><span>77 69 64 65 6d 64 61 74</span></div>
+        <div style="display: flex; gap: 10px; background: var(--rojo); color: oklch(0.13 0 0); margin: 0 -12px; padding: 0 12px;"><span>19342f18</span><span>00 00 00 00 00 00 00 00</span></div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 6px; font-size: 10px;">
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.13 0 0); border: 2px solid var(--linea); flex-shrink: 0;"></span><span style="color: var(--tenue);">papel · 0.13</span></div>
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.97 0 0); flex-shrink: 0;"></span><span style="color: var(--tenue);">tinta · 0.97</span></div>
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.36 0 0); flex-shrink: 0;"></span><span style="color: var(--tenue);">leído · 0.36</span></div>
+        <div style="display: flex; align-items: center; gap: 9px;"><span style="width: 34px; height: 22px; background: oklch(0.66 0.21 25); flex-shrink: 0;"></span><span style="color: var(--tenue);">rojo · 0.66 / 0.21 / 25</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div style="border-top: 3px solid oklch(0.15 0 0); padding: 15px 22px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; font-size: 11px; line-height: 1.55;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 5px; color: oklch(0.52 0 0);">LA REGLA</div>
+      <p style="margin: 0;">No se invierte todo: el rojo sube de luminosidad en oscuro (0,55 → 0,66) para que no se apague.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 5px; color: oklch(0.52 0 0);">EL GRIS</div>
+      <p style="margin: 0;">«Leído» es gris claro en claro y gris medio en oscuro. Es fondo, nunca protagonista.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 5px; color: oklch(0.52 0 0);">EN GRIS</div>
+      <p style="margin: 0;">Las dos aguantan en blanco y negro: el rojo se distingue del negro por saturación, no solo por tono.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

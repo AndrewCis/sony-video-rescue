@@ -1,0 +1,14 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 900, "h": 700, "title": "5 · Preferencias" },
+    { "file": "Divisor.dc.html", "x": 980, "y": 0, "w": 900, "h": 700, "title": "6 · Un divisor" },
+    { "file": "Lupa.dc.html", "x": 0, "y": 800, "w": 900, "h": 700, "title": "7 · La lupa" },
+    { "file": "Fijadas.dc.html", "x": 980, "y": 800, "w": 900, "h": 700, "title": "8 · Lupas fijadas" }
+  ],
+  "annotations": [
+    { "id": "la-idea", "x": -430, "y": 0, "w": 350, "text": "TU IDEA, LLEVADA MÁS LEJOS\n\nSeparaste dos cosas que yo tenía mezcladas:\n\n· DISPOSICIÓN — cómo se reparten mapa y bytes. Se elige una vez.\n· HERRAMIENTA — la lupa. Se usa todo el rato, en cualquier disposición.\n\nLas cuatro de aquí salen de esa separación." },
+    { "id": "tension", "x": -430, "y": 330, "w": 350, "text": "5 y 6 son RIVALES, no complementarias.\n\n5 pregunta al usuario qué disposición quiere.\n6 dice que no hace falta preguntar: es la misma pantalla con el divisor movido.\n\nElegir 6 borra la mitad de la pantalla de preferencias." },
+    { "id": "conecta", "x": -430, "y": 620, "w": 350, "text": "La 8 se engancha con algo que el motor YA HACE: '-recovery-plan' calcula qué merece releerse de un disco moribundo. Las marcas de la lupa son ese plan, dibujado." }
+  ],
+  "launch": { "view": "canvas" }
+}

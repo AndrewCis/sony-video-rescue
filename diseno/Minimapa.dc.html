@@ -1,0 +1,169 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: var(--rojo); } a:hover { color: var(--ink); }
+    [data-tema="claro"] {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0); --inv-bg: oklch(0.15 0 0); --inv-ink: oklch(0.99 0 0);
+    }
+    [data-tema="oscuro"] {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0); --inv-bg: oklch(0.97 0 0); --inv-ink: oklch(0.13 0 0);
+    }
+  </style>
+</helmet>
+
+<div data-tema="{{tema}}" style="width: 900px; height: 700px; background: var(--papel); color: var(--ink); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid var(--linea); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Propuesta 4 · Minimapa</span>
+    <span style="background: var(--rojo); color: oklch(0.99 0 0); padding: 3px 9px;">Los bytes mandan, el mapa te sitúa</span>
+  </div>
+
+  <div style="padding: 20px 22px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid var(--linea);">
+    <div style="display: flex; align-items: baseline; gap: 14px;">
+      <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.045em; line-height: 1;">SECTOR</h1>
+      <span style="font-size: 11px; color: var(--tenue); letter-spacing: 0.06em;">datos.img · 599 GB</span>
+    </div>
+    <div style="display: flex; border: 2px solid var(--linea);">
+      <div onClick="{{ ponClaro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgClaro }}; color: {{ fgClaro }};">CLARO</div>
+      <div onClick="{{ ponOscuro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgOscuro }}; color: {{ fgOscuro }};">OSCURO</div>
+    </div>
+  </div>
+
+  <div style="margin: 18px 22px 0; border: 3px solid var(--linea); display: flex; height: 288px; box-sizing: border-box; overflow: hidden;">
+
+    <div style="flex-grow: 1; padding: 14px 16px; font-size: 11.5px; line-height: 1.92; overflow: hidden;">
+      <sc-for list="{{ lineas }}" as="l" hint-placeholder-count="10">
+        <div style="display: flex; gap: 14px; background: {{ l.fondo }}; color: {{ l.tinta }}; margin: 0 -16px; padding: 0 16px;">
+          <span style="color: {{ l.tintaOff }};">{{ l.off }}</span>
+          <span>{{ l.hex }}</span>
+          <span style="color: {{ l.tintaOff }};">{{ l.ascii }}</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="width: 74px; flex-shrink: 0; border-left: 3px solid var(--linea); padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 9px; background: var(--panel);">
+      <span style="font-size: 8.5px; letter-spacing: 0.14em; color: var(--tenue);">MEDIO</span>
+      <div style="flex-grow: 1; width: 34px; display: flex; flex-direction: column; gap: 1px; position: relative;">
+        <sc-for list="{{ tira }}" as="t" hint-placeholder-count="30">
+          <div onClick="{{ t.pick }}" style="flex-grow: 1; background: {{ t.color }}; cursor: pointer; outline: {{ t.marco }}; outline-offset: -1px;"></div>
+        </sc-for>
+      </div>
+      <span style="font-size: 8.5px; letter-spacing: 0.1em; color: var(--rojo); font-weight: 700;">{{ pct }}%</span>
+    </div>
+  </div>
+
+  <div style="margin: 12px 22px 0; display: flex; gap: 20px; font-size: 10px; color: var(--tenue); letter-spacing: 0.04em;">
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--sano); display: inline-block;"></span>LEÍDO</span>
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--rojo); display: inline-block;"></span>ILEGIBLE</span>
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--ink); display: inline-block;"></span>VÍDEO</span>
+    <span style="margin-left: auto;">clic en la tira para saltar</span>
+  </div>
+
+  <div style="margin-top: auto; border-top: 3px solid var(--linea); padding: 16px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">POR QUÉ</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6;">Gesto conocido: cualquiera que haya usado un editor de código sabe leerlo sin que se lo expliquen.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">A CAMBIO DE</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6; color: var(--tenue);">El mapa queda pequeño: sirve para orientarse, no para diagnosticar. Y es la menos original de las cuatro.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"tema":{"editor":"enum","options":["claro","oscuro"],"default":"claro"}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tema: null, pos: 7 };
+  }
+  renderVals() {
+    const tema = this.state.tema ?? this.props.tema ?? 'claro';
+    const pos = this.state.pos;
+
+    const rotos = new Set([7, 8, 16, 23]);
+    const video = new Set([2, 3, 4, 5, 6, 11, 12, 13, 18, 19, 20, 26, 27]);
+    const tira = [];
+    for (let i = 0; i < 30; i++) {
+      let color = 'var(--sano)';
+      if (rotos.has(i)) color = 'var(--rojo)';
+      else if (video.has(i)) color = 'var(--ink)';
+      tira.push({
+        color,
+        marco: i === pos ? '2px solid var(--rojo)' : 'none',
+        pick: () => this.setState({ pos: i }),
+      });
+    }
+
+    const base = pos * 0x4d000000;
+    const hx = (n) => n.toString(16).padStart(8, '0');
+    const roto = rotos.has(pos);
+    const hayVideo = video.has(pos);
+
+    const cuerpo = roto
+      ? Array.from({ length: 10 }, () => ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'])
+      : hayVideo
+        ? [
+            ['00 00 00 18 66 74 79 70 71 74 20 20', '····ftypqt··'],
+            ['20 05 03 00 71 74 20 20 00 00 00 08', '····qt······'],
+            ['77 69 64 65 00 3f a2 c1 6d 64 61 74', 'wide·?··mdat'],
+            ['00 00 00 02 09 10 00 00 1a 41 65 88', '········Ae·'],
+            ['84 00 21 ff 9c 3e 12 b0 47 aa 6d 01', '··!··>··G·m·'],
+            ['e2 5b 90 37 c4 08 7f a6 1d 63 b8 24', '·[·7·····c·$'],
+            ['4f 96 0a d1 78 2e c3 55 91 06 bd 42', 'O···x.·U···B'],
+            ['a8 13 6e f0 39 84 cb 27 5d 92 08 e6', '··n·9··\x27]···'],
+            ['31 7c a5 18 6b d3 40 8f 22 f9 56 0d', '1|··k·@·"·V·'],
+            ['b4 29 61 ce 07 93 3a e8 15 7d a2 4b', '·)a···:··}·K'],
+          ]
+        : [
+            ['ff d9 3a 61 08 4c b2 e7 19 05 cd 44', '··:a·L······'],
+            ['72 8e 01 bb 5f a0 2d 91 c6 78 04 e3', 'r···_·-··x··'],
+            ['13 fa 6b 20 88 d7 4e 09 b1 3c e6 57', '··k ··N··<·W'],
+            ['a4 12 9f 60 05 db 7a 33 ce 81 48 2f', '···`··z3··H/'],
+            ['66 b9 07 e1 5d 30 92 ac 1f 74 c8 0b', 'f···]0···t··'],
+            ['3d 85 f2 4a 21 b6 09 df 6c 18 a3 70', '=··J!···l··p'],
+            ['c9 04 5e 97 32 eb 7f 20 a6 4d 11 88', '··^·2·· ·M··'],
+            ['1b 76 e0 39 8c 45 d2 6f 03 ba 27 94', '·v·9·E·o··\x27·'],
+            ['58 c1 2d 8a f6 13 6b 40 9e 07 d5 32', 'X·-···k@···2'],
+            ['e7 3f 91 08 bc 5a 24 d1 6e 83 1f a0', '·?···Z$·n···'],
+          ];
+
+    const lineas = cuerpo.map((c, k) => ({
+      off: hx(base + k * 12),
+      hex: c[0],
+      ascii: c[1],
+      fondo: roto ? 'var(--rojo)' : 'transparent',
+      tinta: roto ? 'oklch(0.99 0 0)' : 'var(--ink)',
+      tintaOff: roto ? 'oklch(0.99 0 0)' : 'var(--tenue)',
+    }));
+
+    const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
+    const pasivo = { bg: 'transparent', fg: 'var(--ink)' };
+    const t = tema === 'oscuro' ? [pasivo, activo] : [activo, pasivo];
+
+    return {
+      tema, tira, lineas,
+      pct: Math.round(((pos + 1) / 30) * 100),
+      ponClaro: () => this.setState({ tema: 'claro' }),
+      ponOscuro: () => this.setState({ tema: 'oscuro' }),
+      bgClaro: t[0].bg, fgClaro: t[0].fg,
+      bgOscuro: t[1].bg, fgOscuro: t[1].fg,
+    };
+  }
+}
+</script>
+</body>
+</html>

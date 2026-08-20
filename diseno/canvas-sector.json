@@ -1,0 +1,15 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 900, "h": 700, "title": "1 · Conmutador" },
+    { "file": "Vinculado.dc.html", "x": 980, "y": 0, "w": 900, "h": 700, "title": "2 · Vinculado" },
+    { "file": "Lente.dc.html", "x": 0, "y": 800, "w": 900, "h": 700, "title": "3 · Lente" },
+    { "file": "Minimapa.dc.html", "x": 980, "y": 800, "w": 900, "h": 700, "title": "4 · Minimapa" },
+    { "file": "Pieles.dc.html", "x": 1960, "y": 400, "w": 900, "h": 700, "title": "Las dos pieles" }
+  ],
+  "annotations": [
+    { "id": "como-usar", "x": -420, "y": 0, "w": 340, "text": "Los cuatro FUNCIONAN de verdad: pulsa CLARO / OSCURO y las pestañas, los bloques del mapa, el zoom y la tira lateral.\n\nCada uno resuelve de otra forma la misma pregunta: ¿el mapa y los bytes conviven, se turnan, o son la misma cosa?" },
+    { "id": "mezclar", "x": -420, "y": 320, "w": 340, "text": "No hay que elegir una entera. El conmutador de 1 se puede meter dentro de 2; la tira de 4 sirve de atajo en cualquiera." },
+    { "id": "pieles-nota", "x": 2380, "y": 180, "w": 300, "text": "La paleta es la misma para las cuatro: cambiar de propuesta no obliga a rehacer los colores." }
+  ],
+  "launch": { "view": "canvas" }
+}

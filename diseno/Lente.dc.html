@@ -1,0 +1,173 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: var(--rojo); } a:hover { color: var(--ink); }
+    [data-tema="claro"] {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0); --inv-bg: oklch(0.15 0 0); --inv-ink: oklch(0.99 0 0);
+    }
+    [data-tema="oscuro"] {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0); --inv-bg: oklch(0.97 0 0); --inv-ink: oklch(0.13 0 0);
+    }
+  </style>
+</helmet>
+
+<div data-tema="{{tema}}" style="width: 900px; height: 700px; background: var(--papel); color: var(--ink); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid var(--linea); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Propuesta 3 · Lente</span>
+    <span style="background: var(--rojo); color: oklch(0.99 0 0); padding: 3px 9px;">No son dos vistas: es una, a tres distancias</span>
+  </div>
+
+  <div style="padding: 20px 22px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid var(--linea);">
+    <div style="display: flex; align-items: baseline; gap: 14px;">
+      <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.045em; line-height: 1;">SECTOR</h1>
+      <span style="font-size: 11px; color: var(--tenue); letter-spacing: 0.06em;">{{ escala }}</span>
+    </div>
+    <div style="display: flex; border: 2px solid var(--linea);">
+      <div onClick="{{ ponClaro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgClaro }}; color: {{ fgClaro }};">CLARO</div>
+      <div onClick="{{ ponOscuro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgOscuro }}; color: {{ fgOscuro }};">OSCURO</div>
+    </div>
+  </div>
+
+  <div style="padding: 16px 22px 0; display: flex; align-items: center; gap: 14px;">
+    <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">ACERCAR</span>
+    <div style="display: flex; gap: 0; flex-grow: 1;">
+      <div onClick="{{ z0 }}" style="flex-grow: 1; text-align: center; padding: 7px 0; font-size: 10.5px; letter-spacing: 0.06em; cursor: pointer; border: 3px solid var(--linea); background: {{ bg0 }}; color: {{ fg0 }};">DISCO · 599 GB</div>
+      <div onClick="{{ z1 }}" style="flex-grow: 1; text-align: center; padding: 7px 0; font-size: 10.5px; letter-spacing: 0.06em; cursor: pointer; border: 3px solid var(--linea); border-left: none; background: {{ bg1 }}; color: {{ fg1 }};">ZONA · 8 GB</div>
+      <div onClick="{{ z2 }}" style="flex-grow: 1; text-align: center; padding: 7px 0; font-size: 10.5px; letter-spacing: 0.06em; cursor: pointer; border: 3px solid var(--linea); border-left: none; background: {{ bg2 }}; color: {{ fg2 }};">BYTES · 512 B</div>
+    </div>
+  </div>
+
+  <div style="margin: 14px 22px 0; border: 3px solid var(--linea); height: 250px; box-sizing: border-box; overflow: hidden; position: relative;">
+
+    <sc-if value="{{ nivel0 }}" hint-placeholder-val="{{ true }}">
+      <div style="padding: 16px; display: flex; flex-direction: column; gap: 12px; height: 100%; box-sizing: border-box;">
+        <div style="display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px; position: relative;">
+          <sc-for list="{{ bloques }}" as="b" hint-placeholder-count="40">
+            <div style="aspect-ratio: 1; background: {{ b.color }};"></div>
+          </sc-for>
+        </div>
+        <div style="border: 3px solid var(--rojo); padding: 7px 10px; display: inline-flex; align-self: flex-start; align-items: center; gap: 9px;">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--rojo)" stroke-width="2"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5L15 15" stroke-linecap="round"></path></svg>
+          <span style="font-size: 11px; color: var(--rojo); font-weight: 700;">LA LENTE ESTÁ AQUÍ · bloque 13</span>
+        </div>
+        <div style="margin-top: auto; font-size: 11px; color: var(--tenue); line-height: 1.6;">Cada cuadro son 7,5 GB. Los rojos no se pudieron leer; los negros llevan vídeo dentro.</div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ nivel1 }}" hint-placeholder-val="{{ false }}">
+      <div style="padding: 16px; display: flex; flex-direction: column; gap: 12px; height: 100%; box-sizing: border-box;">
+        <div style="display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px;">
+          <sc-for list="{{ zona }}" as="z" hint-placeholder-count="24">
+            <div style="aspect-ratio: 1; background: {{ z.color }};"></div>
+          </sc-for>
+        </div>
+        <div style="display: flex; gap: 20px; font-size: 10px; color: var(--tenue); letter-spacing: 0.04em;">
+          <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--sano); display: inline-block;"></span>LEÍDO</span>
+          <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--rojo); display: inline-block;"></span>ILEGIBLE</span>
+          <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--ink); display: inline-block;"></span>VÍDEO</span>
+        </div>
+        <div style="margin-top: auto; border-top: 3px solid var(--linea); padding-top: 11px; font-size: 11px; line-height: 1.7;">
+          <span style="font-weight: 700;">escena-a.MOV</span> empieza aquí · 1.767 MB · le faltan 2 MB del final
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ nivel2 }}" hint-placeholder-val="{{ false }}">
+      <div style="padding: 15px 16px; font-size: 11.5px; line-height: 1.92;">
+        <div style="display: flex; gap: 14px;"><span style="color: var(--tenue);">19342f00</span><span>00 00 00 18 66 74 79 70 71 74 20 20</span><span style="color: var(--tenue);">····ftypqt··</span></div>
+        <div style="display: flex; gap: 14px;"><span style="color: var(--tenue);">19342f0c</span><span>20 05 03 00 71 74 20 20 00 00 00 08</span><span style="color: var(--tenue);">····qt······</span></div>
+        <div style="display: flex; gap: 14px; background: var(--rojo); color: oklch(0.99 0 0); margin: 0 -16px; padding: 0 16px;"><span>19342f18</span><span>00 00 00 00 00 00 00 00 00 00 00 00</span><span>ILEGIBLE</span></div>
+        <div style="display: flex; gap: 14px; background: var(--rojo); color: oklch(0.99 0 0); margin: 0 -16px; padding: 0 16px;"><span>19342f24</span><span>00 00 00 00 00 00 00 00 00 00 00 00</span><span>ILEGIBLE</span></div>
+        <div style="display: flex; gap: 14px;"><span style="color: var(--tenue);">19342f30</span><span>77 69 64 65 00 3f a2 c1 6d 64 61 74</span><span style="color: var(--tenue);">wide·?··mdat</span></div>
+        <div style="display: flex; gap: 14px;"><span style="color: var(--tenue);">19342f3c</span><span>00 00 00 02 09 10 00 00 1a 41 65 88</span><span style="color: var(--tenue);">········Ae·</span></div>
+        <div style="height: 3px; background: var(--linea); margin: 11px -16px;"></div>
+        <div style="font-weight: 700;">2 SECTORES PERDIDOS · 1.924 RECUPERADOS</div>
+      </div>
+    </sc-if>
+  </div>
+
+  <div style="margin-top: auto; border-top: 3px solid var(--linea); padding: 16px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">POR QUÉ</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6;">Es la idea que nadie más tiene: el disco y el byte son lo mismo a distinta distancia. Se recuerda.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">A CAMBIO DE</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6; color: var(--tenue);">La más cara de construir con soltura, y si el zoom va a tirones queda peor que no tenerlo.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"tema":{"editor":"enum","options":["claro","oscuro"],"default":"claro"},"zoom":{"editor":"enum","options":["disco","zona","bytes"],"default":"disco"}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tema: null, zoom: null };
+  }
+  renderVals() {
+    const tema = this.state.tema ?? this.props.tema ?? 'claro';
+    const zoom = this.state.zoom ?? this.props.zoom ?? 'disco';
+
+    const ilegibles = new Set([13, 14, 27, 51, 52, 53, 78]);
+    const conVideo = new Set([4, 5, 6, 7, 20, 21, 22, 34, 35, 36, 37, 38, 60, 61, 62, 63, 70, 71]);
+    const bloques = [];
+    for (let i = 0; i < 80; i++) {
+      let color = 'var(--sano)';
+      if (ilegibles.has(i)) color = 'var(--rojo)';
+      else if (conVideo.has(i)) color = 'var(--ink)';
+      bloques.push({ color });
+    }
+
+    // Un nivel mas cerca: el bloque 13 abierto en 48 sub-bloques.
+    const rotosZona = new Set([18, 19, 20, 33]);
+    const videoZona = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25]);
+    const zona = [];
+    for (let i = 0; i < 48; i++) {
+      let color = 'var(--sano)';
+      if (rotosZona.has(i)) color = 'var(--rojo)';
+      else if (videoZona.has(i)) color = 'var(--ink)';
+      zona.push({ color });
+    }
+
+    const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
+    const pasivo = { bg: 'transparent', fg: 'var(--ink)' };
+    const t = tema === 'oscuro' ? [pasivo, activo] : [activo, pasivo];
+    const niveles = ['disco', 'zona', 'bytes'];
+    const z = niveles.map((n) => (n === zoom ? activo : pasivo));
+
+    return {
+      tema, bloques, zona,
+      nivel0: zoom === 'disco',
+      nivel1: zoom === 'zona',
+      nivel2: zoom === 'bytes',
+      escala: zoom === 'disco' ? '1 cuadro = 7,5 GB' : zoom === 'zona' ? '1 cuadro = 160 MB' : '1 línea = 12 bytes',
+      ponClaro: () => this.setState({ tema: 'claro' }),
+      ponOscuro: () => this.setState({ tema: 'oscuro' }),
+      z0: () => this.setState({ zoom: 'disco' }),
+      z1: () => this.setState({ zoom: 'zona' }),
+      z2: () => this.setState({ zoom: 'bytes' }),
+      bgClaro: t[0].bg, fgClaro: t[0].fg,
+      bgOscuro: t[1].bg, fgOscuro: t[1].fg,
+      bg0: z[0].bg, fg0: z[0].fg,
+      bg1: z[1].bg, fg1: z[1].fg,
+      bg2: z[2].bg, fg2: z[2].fg,
+    };
+  }
+}
+</script>
+</body>
+</html>

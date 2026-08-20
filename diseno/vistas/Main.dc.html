@@ -1,0 +1,180 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: var(--rojo); } a:hover { color: var(--ink); }
+    [data-tema="claro"] {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0); --inv-bg: oklch(0.15 0 0); --inv-ink: oklch(0.99 0 0);
+    }
+    [data-tema="oscuro"] {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0); --inv-bg: oklch(0.97 0 0); --inv-ink: oklch(0.13 0 0);
+    }
+  </style>
+</helmet>
+
+<div data-tema="{{tema}}" style="width: 900px; height: 700px; background: var(--papel); color: var(--ink); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid var(--linea); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Idea 5 · Preferencias</span>
+    <span style="background: var(--rojo); color: oklch(0.99 0 0); padding: 3px 9px;">Se elige una vez, no cada rato</span>
+  </div>
+
+  <div style="padding: 18px 22px 14px; display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid var(--linea);">
+    <div style="display: flex; align-items: baseline; gap: 13px;">
+      <h1 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.04em; line-height: 1;">DISPOSICIÓN</h1>
+      <span style="font-size: 11px; color: var(--tenue);">cómo se reparten el mapa y los bytes</span>
+    </div>
+    <div style="display: flex; border: 2px solid var(--linea);">
+      <div onClick="{{ ponClaro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgClaro }}; color: {{ fgClaro }};">CLARO</div>
+      <div onClick="{{ ponOscuro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgOscuro }}; color: {{ fgOscuro }};">OSCURO</div>
+    </div>
+  </div>
+
+  <div style="padding: 18px 22px 0; display: grid; grid-template-columns: 300px 1fr; gap: 20px;">
+
+    <div style="display: flex; flex-direction: column; gap: 9px;">
+      <sc-for list="{{ opciones }}" as="o" hint-placeholder-count="4">
+        <div onClick="{{ o.pick }}" style="border: 3px solid var(--linea); padding: 10px 12px; cursor: pointer; display: flex; align-items: center; gap: 12px; background: {{ o.bg }}; color: {{ o.fg }};">
+          <div style="width: 42px; height: 30px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px;">
+            <div style="flex-grow: {{ o.gA }}; background: {{ o.cA }};"></div>
+            <div style="flex-grow: {{ o.gB }}; background: {{ o.cB }};"></div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
+            <span style="font-size: 12px; font-weight: 700; letter-spacing: 0.03em;">{{ o.nombre }}</span>
+            <span style="font-size: 10px; opacity: 0.75;">{{ o.pie }}</span>
+          </div>
+        </div>
+      </sc-for>
+
+      <div style="border-top: 3px solid var(--linea); margin-top: 6px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px;">
+        <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">LA LUPA</span>
+        <div onClick="{{ toggleLupa }}" style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 11.5px;">
+          <span style="width: 17px; height: 17px; border: 3px solid var(--linea); flex-shrink: 0; background: {{ lupaBg }};"></span>
+          <span>Siempre disponible (tecla L)</span>
+        </div>
+        <p style="margin: 0; font-size: 10px; line-height: 1.55; color: var(--tenue);">Funciona en cualquiera de las cuatro. No es una vista: es una herramienta.</p>
+      </div>
+    </div>
+
+    <div style="border: 3px solid var(--linea); display: flex; flex-direction: column;">
+      <div style="border-bottom: 3px solid var(--linea); padding: 7px 12px; font-size: 10px; letter-spacing: 0.14em; color: var(--tenue); display: flex; justify-content: space-between;">
+        <span>VISTA PREVIA</span><span>{{ nombreSel }}</span>
+      </div>
+      <div style="flex-grow: 1; padding: 13px; display: flex; flex-direction: {{ dirPreview }}; gap: 5px;">
+        <div style="flex-grow: {{ pesoMapa }}; background: var(--panel); border: 2px solid var(--linea); padding: 8px; display: {{ verMapa }}; flex-direction: column; gap: 6px; min-height: 0; min-width: 0;">
+          <span style="font-size: 8.5px; letter-spacing: 0.12em; color: var(--tenue);">MAPA</span>
+          <div style="display: grid; grid-template-columns: repeat({{ colsMapa }}, minmax(0, 1fr)); gap: 2px;">
+            <sc-for list="{{ mini }}" as="m" hint-placeholder-count="24">
+              <div style="aspect-ratio: 1; background: {{ m.color }};"></div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="flex-grow: {{ pesoBytes }}; background: var(--panel); border: 2px solid var(--linea); padding: 8px; display: {{ verBytes }}; flex-direction: column; gap: 5px; min-height: 0; min-width: 0; overflow: hidden;">
+          <span style="font-size: 8.5px; letter-spacing: 0.12em; color: var(--tenue);">BYTES</span>
+          <div style="font-size: 8.5px; line-height: 1.75; color: var(--tenue);">
+            <div>19342f00 &nbsp;00 00 00 18 66 74 79 70</div>
+            <div>19342f0c &nbsp;20 05 03 00 71 74 20 20</div>
+            <div style="background: var(--rojo); color: oklch(0.99 0 0);">19342f18 &nbsp;00 00 00 00 00 00 00 00</div>
+            <div>19342f30 &nbsp;77 69 64 65 6d 64 61 74</div>
+            <div>19342f3c &nbsp;00 00 00 02 09 10 00 00</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-top: auto; border-top: 3px solid var(--linea); padding: 15px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">POR QUÉ</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6;">Nadie tiene que acertar por ti. Cada disposición gana en un caso y pierde en otro, y quien trabaja sabe cuál es el suyo.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">A CAMBIO DE</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6; color: var(--tenue);">Cuatro disposiciones son cuatro cosas que mantener. Y una preferencia mal puesta la primera vez arruina la impresión.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"tema":{"editor":"enum","options":["claro","oscuro"],"default":"claro"}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tema: null, sel: 'apilado', lupa: true };
+  }
+  renderVals() {
+    const tema = this.state.tema ?? this.props.tema ?? 'claro';
+    const sel = this.state.sel;
+
+    const defs = [
+      { id: 'apilado', nombre: 'APILADO', pie: 'mapa arriba, bytes abajo', gA: 4, gB: 6, dir: 'column', pm: 4, pb: 6, cols: 24 },
+      { id: 'lateral', nombre: 'LATERAL', pie: 'bytes anchos, mapa en tira', gA: 1, gB: 9, dir: 'row', pm: 2, pb: 8, cols: 4 },
+      { id: 'solo-mapa', nombre: 'SOLO MAPA', pie: 'para barrer el disco entero', gA: 10, gB: 0, dir: 'row', pm: 10, pb: 0, cols: 24 },
+      { id: 'solo-bytes', nombre: 'SOLO BYTES', pie: 'para leer una zona a fondo', gA: 0, gB: 10, dir: 'row', pm: 0, pb: 10, cols: 24 },
+    ];
+
+    const opciones = defs.map((d) => {
+      const activa = d.id === sel;
+      return {
+        nombre: d.nombre,
+        pie: d.pie,
+        gA: d.gA || 0.001,
+        gB: d.gB || 0.001,
+        cA: d.gA ? (activa ? 'var(--inv-ink)' : 'var(--ink)') : 'transparent',
+        cB: d.gB ? (activa ? 'var(--inv-ink)' : 'var(--tenue)') : 'transparent',
+        bg: activa ? 'var(--inv-bg)' : 'transparent',
+        fg: activa ? 'var(--inv-ink)' : 'var(--ink)',
+        pick: () => this.setState({ sel: d.id }),
+      };
+    });
+
+    const d = defs.find((x) => x.id === sel) || defs[0];
+
+    // La miniatura del mapa: menos cuadros en la tira lateral, mas en el mapa completo.
+    const total = d.cols === 4 ? 24 : 72;
+    const rotos = new Set(d.cols === 4 ? [6, 7, 15] : [13, 14, 27, 51, 52, 53]);
+    const video = new Set(d.cols === 4 ? [2, 3, 10, 11, 18] : [4, 5, 6, 7, 20, 21, 22, 34, 35, 36, 60, 61, 62]);
+    const mini = [];
+    for (let i = 0; i < total; i++) {
+      let color = 'var(--sano)';
+      if (rotos.has(i)) color = 'var(--rojo)';
+      else if (video.has(i)) color = 'var(--ink)';
+      mini.push({ color });
+    }
+
+    const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
+    const pasivo = { bg: 'transparent', fg: 'var(--ink)' };
+    const t = tema === 'oscuro' ? [pasivo, activo] : [activo, pasivo];
+
+    return {
+      tema, opciones, mini,
+      nombreSel: d.nombre,
+      dirPreview: d.dir,
+      pesoMapa: d.pm || 0.001,
+      pesoBytes: d.pb || 0.001,
+      colsMapa: d.cols,
+      verMapa: d.pm ? 'flex' : 'none',
+      verBytes: d.pb ? 'flex' : 'none',
+      lupaBg: this.state.lupa ? 'var(--ink)' : 'transparent',
+      toggleLupa: () => this.setState({ lupa: !this.state.lupa }),
+      ponClaro: () => this.setState({ tema: 'claro' }),
+      ponOscuro: () => this.setState({ tema: 'oscuro' }),
+      bgClaro: t[0].bg, fgClaro: t[0].fg,
+      bgOscuro: t[1].bg, fgOscuro: t[1].fg,
+    };
+  }
+}
+</script>
+</body>
+</html>

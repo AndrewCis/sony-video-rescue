@@ -128,6 +128,16 @@ convirtió 87 horas de lectura ciega en tres comandos dirigidos. Ya funcionan el
 (`clonar.ps1`) y el **extractor con nombres** (`-extract`, que de paso emite el informe de
 daño); quedan el plan por valor y el clonador en C++).
 
+Y **`DISENO-APARIENCIA.md`** (2026-08-20): a dónde va la INTERFAZ. Sale de ocho maquetas que
+Juan revisó una a una, y de una decisión suya que ordena todo lo demás — **las disposiciones
+se eligen una vez, las herramientas se usan todo el rato, y no pueden depender unas de
+otras**. Fija la dirección visual («Sector»), las dos pieles con sus tokens exactos, el
+divisor que absorbe cuatro disposiciones en un solo mecanismo, la lupa de tres aumentos, y
+el mapa con columnas ajustables — con los números de cuánta precisión gana cada forma.
+⚠️ **Nada de eso está implementado**: los datos existen todos en el motor, falta la
+superficie que los dibuje, y es el trozo de GUI más grande que se ha planteado el proyecto.
+No bloquea la 1.0 y no debería adelantarla.
+
 ---
 
 ## Cómo compilar (Windows, ya está todo instalado en esta máquina)

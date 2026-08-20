@@ -1,0 +1,201 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: var(--rojo); } a:hover { color: var(--ink); }
+    [data-tema="claro"] {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0); --inv-bg: oklch(0.15 0 0); --inv-ink: oklch(0.99 0 0);
+    }
+    [data-tema="oscuro"] {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0); --inv-bg: oklch(0.97 0 0); --inv-ink: oklch(0.13 0 0);
+    }
+  </style>
+</helmet>
+
+<div data-tema="{{tema}}" style="width: 900px; height: 700px; background: var(--papel); color: var(--ink); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid var(--linea); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Idea 7 · La lupa</span>
+    <span style="background: var(--rojo); color: oklch(0.99 0 0); padding: 3px 9px;">Herramienta, no vista</span>
+  </div>
+
+  <div style="padding: 16px 22px 13px; display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid var(--linea);">
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="var(--ink)" stroke-width="2"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5L15 15" stroke-linecap="round"></path></svg>
+      <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">AUMENTO</span>
+      <sc-for list="{{ niveles }}" as="n" hint-placeholder-count="3">
+        <div onClick="{{ n.pick }}" style="padding: 5px 11px; font-size: 10px; cursor: pointer; border: 2px solid var(--linea); background: {{ n.bg }}; color: {{ n.fg }};">{{ n.txt }}</div>
+      </sc-for>
+    </div>
+    <div style="display: flex; border: 2px solid var(--linea);">
+      <div onClick="{{ ponClaro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgClaro }}; color: {{ fgClaro }};">CLARO</div>
+      <div onClick="{{ ponOscuro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgOscuro }}; color: {{ fgOscuro }};">OSCURO</div>
+    </div>
+  </div>
+
+  <div style="margin: 16px 22px 0; border: 3px solid var(--linea); padding: 16px; position: relative; height: 300px; box-sizing: border-box;">
+
+    <div style="display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px;">
+      <sc-for list="{{ bloques }}" as="b" hint-placeholder-count="40">
+        <div onClick="{{ b.pick }}" style="aspect-ratio: 1; background: {{ b.color }}; cursor: crosshair; outline: {{ b.marco }}; outline-offset: 1px;"></div>
+      </sc-for>
+    </div>
+
+    <div style="position: absolute; left: {{ lupaX }}; top: 96px; width: 316px; border: 3px solid var(--rojo); background: var(--papel); box-shadow: 6px 6px 0 var(--linea);">
+      <div style="background: var(--rojo); color: oklch(0.99 0 0); padding: 5px 10px; font-size: 10px; letter-spacing: 0.1em; display: flex; justify-content: space-between;">
+        <span>{{ offsetSel }}</span><span>{{ etiqueta }}</span>
+      </div>
+      <div style="padding: 10px 11px; font-size: 10.5px; line-height: 1.8;">
+        <sc-for list="{{ lineas }}" as="l" hint-placeholder-count="4">
+          <div style="display: flex; gap: 11px; background: {{ l.fondo }}; color: {{ l.tinta }}; margin: 0 -11px; padding: 0 11px;">
+            <span style="color: {{ l.tintaOff }};">{{ l.off }}</span><span>{{ l.hex }}</span>
+          </div>
+        </sc-for>
+        <div style="border-top: 2px solid var(--linea); margin-top: 8px; padding-top: 7px; font-size: 10px; color: var(--tenue); line-height: 1.5;">{{ resumen }}</div>
+      </div>
+    </div>
+
+    <div style="position: absolute; left: 16px; bottom: 14px; display: flex; gap: 18px; font-size: 10px; color: var(--tenue);">
+      <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--sano); display: inline-block;"></span>LEÍDO</span>
+      <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--rojo); display: inline-block;"></span>ILEGIBLE</span>
+      <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--ink); display: inline-block;"></span>VÍDEO</span>
+    </div>
+  </div>
+
+  <div style="margin: 12px 22px 0; font-size: 10.5px; color: var(--tenue); line-height: 1.6;">
+    La lupa sigue al cursor por el mapa y enseña lo que hay debajo <span style="color: var(--ink); font-weight: 700;">sin cambiar de pantalla</span>. Los tres aumentos son los tres niveles de la propuesta 3, pero sin salir del sitio.
+  </div>
+
+  <div style="margin-top: auto; border-top: 3px solid var(--linea); padding: 15px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">POR QUÉ</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6;">Mirar un sitio deja de costar un viaje. Es lo que uno hace de verdad: pasar por encima y comprobar.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">A CAMBIO DE</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6; color: var(--tenue);">Tapa lo que hay debajo. Si se pega al cursor y estorba, se acaba apagando — por eso lleva interruptor.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"tema":{"editor":"enum","options":["claro","oscuro"],"default":"claro"}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tema: null, sel: 13, aumento: 3 };
+  }
+  renderVals() {
+    const tema = this.state.tema ?? this.props.tema ?? 'claro';
+    const sel = this.state.sel;
+    const aum = this.state.aumento;
+
+    const ilegibles = new Set([13, 14, 27, 51, 52, 53, 78]);
+    const conVideo = new Set([4, 5, 6, 7, 20, 21, 22, 34, 35, 36, 37, 38, 60, 61, 62, 63, 70, 71]);
+    const bloques = [];
+    for (let i = 0; i < 80; i++) {
+      let color = 'var(--sano)';
+      if (ilegibles.has(i)) color = 'var(--rojo)';
+      else if (conVideo.has(i)) color = 'var(--ink)';
+      bloques.push({
+        color,
+        marco: i === sel ? '3px solid var(--rojo)' : 'none',
+        pick: () => this.setState({ sel: i }),
+      });
+    }
+
+    const roto = ilegibles.has(sel);
+    const hayVideo = conVideo.has(sel);
+    const base = sel * 0x1d000000;
+    const hx = (n) => n.toString(16).padStart(8, '0');
+
+    // El aumento no cambia de vista: cambia CUANTO detalle cabe en la lupa.
+    // x1 resume la zona, x2 ensena los saltos, x3 baja al byte.
+    const cuerpos = {
+      1: roto
+        ? [['zona ilegible · 7,5 GB', '']]
+        : hayVideo
+          ? [['1 clip · 1.767 MB', ''], ['escena-a.MOV', '']]
+          : [['sin vídeo · 7,5 GB', '']],
+      2: roto
+        ? [['00000000  ' + '·'.repeat(24), ''], ['00000000  ' + '·'.repeat(24), '']]
+        : hayVideo
+          ? [['ftyp qt  ', ''], ['mdat 1.852.986.407 B', ''], ['moov presente', '']]
+          : [['sin estructura', '']],
+      3: roto
+        ? [
+            ['00 00 00 00 00 00 00 00'],
+            ['00 00 00 00 00 00 00 00'],
+            ['00 00 00 00 00 00 00 00'],
+            ['00 00 00 00 00 00 00 00'],
+          ]
+        : hayVideo
+          ? [
+              ['00 00 00 18 66 74 79 70'],
+              ['20 05 03 00 71 74 20 20'],
+              ['77 69 64 65 6d 64 61 74'],
+              ['00 00 00 02 09 10 00 00'],
+            ]
+          : [
+              ['ff d9 3a 61 08 4c b2 e7'],
+              ['72 8e 01 bb 5f a0 2d 91'],
+              ['13 fa 6b 20 88 d7 4e 09'],
+              ['a4 12 9f 60 05 db 7a 33'],
+            ],
+    };
+
+    const filas = cuerpos[aum] || cuerpos[3];
+    const lineas = filas.map((f, k) => ({
+      off: aum === 3 ? hx(base + k * 8) : '',
+      hex: f[0],
+      fondo: roto ? 'var(--rojo)' : 'transparent',
+      tinta: roto ? 'oklch(0.99 0 0)' : 'var(--ink)',
+      tintaOff: roto ? 'oklch(0.99 0 0)' : 'var(--tenue)',
+    }));
+
+    const niveles = [1, 2, 3].map((v) => ({
+      txt: '×' + v,
+      bg: v === aum ? 'var(--inv-bg)' : 'transparent',
+      fg: v === aum ? 'var(--inv-ink)' : 'var(--ink)',
+      pick: () => this.setState({ aumento: v }),
+    }));
+
+    const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
+    const pasivo = { bg: 'transparent', fg: 'var(--ink)' };
+    const t = tema === 'oscuro' ? [pasivo, activo] : [activo, pasivo];
+
+    // La lupa se coloca cerca del bloque mirado, sin salirse del marco.
+    const col = sel % 40;
+    const x = Math.max(16, Math.min(16 + col * 20, 900 - 44 - 316));
+
+    return {
+      tema, bloques, lineas, niveles,
+      lupaX: x + 'px',
+      offsetSel: hx(base),
+      etiqueta: roto ? 'ILEGIBLE' : hayVideo ? 'VÍDEO' : 'LEÍDO',
+      resumen: roto
+        ? 'El disco no pudo leer estos 7,5 GB. Es lo que habría que releer.'
+        : hayVideo
+          ? 'Aquí empieza un clip. La lupa dice cuál sin abrirlo.'
+          : 'Leído bien, pero sin vídeo dentro.',
+      ponClaro: () => this.setState({ tema: 'claro' }),
+      ponOscuro: () => this.setState({ tema: 'oscuro' }),
+      bgClaro: t[0].bg, fgClaro: t[0].fg,
+      bgOscuro: t[1].bg, fgOscuro: t[1].fg,
+    };
+  }
+}
+</script>
+</body>
+</html>

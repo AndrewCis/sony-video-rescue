@@ -1,0 +1,14 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 900, "h": 760, "title": "A · Vestigio" },
+    { "file": "Ambar.dc.html", "x": 980, "y": 0, "w": 900, "h": 760, "title": "B · Ámbar" },
+    { "file": "Sector.dc.html", "x": 0, "y": 860, "w": 900, "h": 760, "title": "C · Sector" },
+    { "file": "Revelar.dc.html", "x": 980, "y": 860, "w": 900, "h": 760, "title": "D · Revelar" }
+  ],
+  "annotations": [
+    { "id": "brief", "x": -420, "y": 0, "w": 340, "text": "Cuatro apuestas distintas sobre QUÉ ES esto.\n\nA · Un instrumento de medida.\nB · Un archivo de recuerdos.\nC · El dato crudo, sin maquillar.\nD · La imagen que vuelve.\n\nNo hay que elegir entera: se puede tomar el nombre de una, la paleta de otra y el tono de una tercera." },
+    { "id": "nombres", "x": -420, "y": 380, "w": 340, "text": "Los nombres son propuestas, no decisiones. Ninguno está comprobado como libre — eso hay que mirarlo antes de casarse con uno." },
+    { "id": "datos", "x": -420, "y": 620, "w": 340, "text": "Todas las cifras que aparecen son reales y medidas: 381/435, 6.412 fotogramas, 260,8 GB, 3.686 nombres, 118 trampas." }
+  ],
+  "launch": { "view": "canvas" }
+}

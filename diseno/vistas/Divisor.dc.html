@@ -1,0 +1,166 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: var(--rojo); } a:hover { color: var(--ink); }
+    [data-tema="claro"] {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0); --inv-bg: oklch(0.15 0 0); --inv-ink: oklch(0.99 0 0);
+    }
+    [data-tema="oscuro"] {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0); --inv-bg: oklch(0.97 0 0); --inv-ink: oklch(0.13 0 0);
+    }
+  </style>
+</helmet>
+
+<div data-tema="{{tema}}" style="width: 900px; height: 700px; background: var(--papel); color: var(--ink); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid var(--linea); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Idea 6 · Un divisor, no cuatro vistas</span>
+    <span style="background: var(--rojo); color: oklch(0.99 0 0); padding: 3px 9px;">2 y 4 eran la misma pantalla girada</span>
+  </div>
+
+  <div style="padding: 16px 22px 13px; display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid var(--linea); gap: 14px;">
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">DIVISOR</span>
+      <div onClick="{{ giraH }}" style="padding: 5px 10px; font-size: 10px; cursor: pointer; border: 2px solid var(--linea); background: {{ bgH }}; color: {{ fgH }};">— HORIZONTAL</div>
+      <div onClick="{{ giraV }}" style="padding: 5px 10px; font-size: 10px; cursor: pointer; border: 2px solid var(--linea); background: {{ bgV }}; color: {{ fgV }};">│ VERTICAL</div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">ARRASTRA</span>
+      <sc-for list="{{ topes }}" as="p" hint-placeholder-count="5">
+        <div onClick="{{ p.pick }}" style="padding: 5px 9px; font-size: 10px; cursor: pointer; border: 2px solid var(--linea); background: {{ p.bg }}; color: {{ p.fg }};">{{ p.txt }}</div>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="margin: 16px 22px 0; border: 3px solid var(--linea); height: 300px; box-sizing: border-box; display: flex; flex-direction: {{ dir }}; overflow: hidden;">
+
+    <div style="flex-grow: {{ pesoMapa }}; display: {{ verMapa }}; flex-direction: column; padding: 12px 14px; gap: 9px; min-height: 0; min-width: 0; overflow: hidden;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between;">
+        <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">EL MEDIO</span>
+        <span style="font-size: 10px; color: var(--tenue);">{{ notaMapa }}</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat({{ cols }}, minmax(0, 1fr)); gap: 2px;">
+        <sc-for list="{{ bloques }}" as="b" hint-placeholder-count="40">
+          <div style="aspect-ratio: 1; background: {{ b.color }};"></div>
+        </sc-for>
+      </div>
+    </div>
+
+    <div onClick="{{ colapsa }}" style="flex-shrink: 0; background: var(--linea); display: {{ verDivisor }}; align-items: center; justify-content: center; cursor: {{ cursorDiv }}; width: {{ divW }}; height: {{ divH }};">
+      <div style="background: var(--papel); width: {{ agarreW }}; height: {{ agarreH }};"></div>
+    </div>
+
+    <div style="flex-grow: {{ pesoBytes }}; display: {{ verBytes }}; flex-direction: column; padding: 12px 14px; gap: 8px; min-height: 0; min-width: 0; overflow: hidden;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between;">
+        <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">BYTES</span>
+        <span style="font-size: 10px; color: var(--rojo); font-weight: 700;">19342f18 · ILEGIBLE</span>
+      </div>
+      <div style="font-size: 11px; line-height: 1.85;">
+        <div style="display: flex; gap: 12px;"><span style="color: var(--tenue);">19342f00</span><span>00 00 00 18 66 74 79 70 71 74 20 20</span></div>
+        <div style="display: flex; gap: 12px;"><span style="color: var(--tenue);">19342f0c</span><span>20 05 03 00 71 74 20 20 00 00 00 08</span></div>
+        <div style="display: flex; gap: 12px; background: var(--rojo); color: oklch(0.99 0 0); margin: 0 -14px; padding: 0 14px;"><span>19342f18</span><span>00 00 00 00 00 00 00 00 00 00 00 00</span></div>
+        <div style="display: flex; gap: 12px; background: var(--rojo); color: oklch(0.99 0 0); margin: 0 -14px; padding: 0 14px;"><span>19342f24</span><span>00 00 00 00 00 00 00 00 00 00 00 00</span></div>
+        <div style="display: flex; gap: 12px;"><span style="color: var(--tenue);">19342f30</span><span>77 69 64 65 00 3f a2 c1 6d 64 61 74</span></div>
+        <div style="display: flex; gap: 12px;"><span style="color: var(--tenue);">19342f3c</span><span>00 00 00 02 09 10 00 00 1a 41 65 88</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin: 12px 22px 0; font-size: 10.5px; color: var(--tenue); line-height: 1.6;">
+    Arrastrado al extremo, el divisor <span style="color: var(--ink); font-weight: 700;">colapsa</span> una de las dos: eso es «solo mapa» y «solo bytes» sin ser dos modos aparte.
+  </div>
+
+  <div style="margin-top: auto; border-top: 3px solid var(--linea); padding: 15px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">POR QUÉ</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6;">Un solo mecanismo cubre las cuatro disposiciones. Sin preferencia que configurar: el usuario mueve el divisor y ya está.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">A CAMBIO DE</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6; color: var(--tenue);">Hay que descubrirlo. Un divisor que nadie arrastra es una función que no existe — necesita señal la primera vez.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"tema":{"editor":"enum","options":["claro","oscuro"],"default":"claro"}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tema: null, dir: 'column', reparto: 40 };
+  }
+  renderVals() {
+    const tema = this.state.tema ?? this.props.tema ?? 'claro';
+    const dir = this.state.dir;
+    const r = this.state.reparto;       // % que se lleva el MAPA
+    const horizontal = dir === 'column';
+
+    const ilegibles = new Set([13, 14, 27, 51, 52, 53, 78]);
+    const conVideo = new Set([4, 5, 6, 7, 20, 21, 22, 34, 35, 36, 37, 38, 60, 61, 62, 63, 70, 71]);
+    // En vertical el mapa es estrecho, asi que se dibuja en menos columnas.
+    const cols = horizontal ? 40 : 10;
+    const total = horizontal ? 80 : 60;
+    const bloques = [];
+    for (let i = 0; i < total; i++) {
+      let color = 'var(--sano)';
+      if (ilegibles.has(i)) color = 'var(--rojo)';
+      else if (conVideo.has(i)) color = 'var(--ink)';
+      bloques.push({ color });
+    }
+
+    const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
+    const pasivo = { bg: 'transparent', fg: 'var(--ink)' };
+    const t = tema === 'oscuro' ? [pasivo, activo] : [activo, pasivo];
+    const dh = horizontal ? activo : pasivo;
+    const dv = horizontal ? pasivo : activo;
+
+    const topes = [0, 25, 40, 60, 100].map((v) => ({
+      txt: v === 0 ? 'SOLO BYTES' : v === 100 ? 'SOLO MAPA' : v + '%',
+      bg: v === r ? 'var(--inv-bg)' : 'transparent',
+      fg: v === r ? 'var(--inv-ink)' : 'var(--ink)',
+      pick: () => this.setState({ reparto: v }),
+    }));
+
+    const colapsado = r === 0 || r === 100;
+
+    return {
+      tema, bloques, topes, cols,
+      dir,
+      pesoMapa: r === 0 ? 0.001 : r,
+      pesoBytes: r === 100 ? 0.001 : 100 - r,
+      verMapa: r === 0 ? 'none' : 'flex',
+      verBytes: r === 100 ? 'none' : 'flex',
+      verDivisor: colapsado ? 'none' : 'flex',
+      divW: horizontal ? 'auto' : '9px',
+      divH: horizontal ? '9px' : 'auto',
+      agarreW: horizontal ? '46px' : '3px',
+      agarreH: horizontal ? '3px' : '46px',
+      cursorDiv: horizontal ? 'row-resize' : 'col-resize',
+      notaMapa: r === 100 ? 'el disco entero' : horizontal ? '1 cuadro = 7,5 GB' : 'tira de posición',
+      colapsa: () => this.setState({ reparto: r === 40 ? 100 : 40 }),
+      giraH: () => this.setState({ dir: 'column' }),
+      giraV: () => this.setState({ dir: 'row' }),
+      ponClaro: () => this.setState({ tema: 'claro' }),
+      ponOscuro: () => this.setState({ tema: 'oscuro' }),
+      bgClaro: t[0].bg, fgClaro: t[0].fg,
+      bgOscuro: t[1].bg, fgOscuro: t[1].fg,
+      bgH: dh.bg, fgH: dh.fg,
+      bgV: dv.bg, fgV: dv.fg,
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -434,6 +434,17 @@ El resto es el untrunc heredado (parser de átomos MP4, tracks, escritura).
 
 Ideas que discutimos y queremos hacer, para tener presentes:
 
+- **La interfaz visual del medio** (2026-08-20) — el mapa del disco y el visor de bytes
+  conviviendo en una sola superficie, con una **lupa** de tres aumentos que va de «aquí
+  empieza *escena-a.MOV*» al volcado hexadecimal sin cambiar de pantalla, y marcas
+  fijadas que **son** el plan de relectura que `-recovery-plan` ya calcula. Especificado
+  entero en **`DISENO-APARIENCIA.md`**: dirección visual elegida, las dos pieles al valor
+  exacto, el divisor que absorbe cuatro disposiciones en un mecanismo, y los números de
+  cuánta precisión gana el mapa según su forma (de 18,2 GB por celda a 2,3 GB sin ocupar
+  un píxel más). Los datos ya existen todos en el motor; falta la superficie que los
+  dibuje. **Es el trozo de GUI más grande que se ha planteado el proyecto y no debería
+  adelantar a la 1.0.**
+
 - **Frames negros reales** (v0.1 fase 4, descartada a propósito): el freeze
   resultó mejor y más compatible. Solo si algún día se quiere el efecto
   "pantalla negra" en vez de congelado — requiere recompilar FFmpeg con

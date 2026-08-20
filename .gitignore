@@ -63,3 +63,10 @@ clonar*.log
 # banco de fs-names: la imagen y sus salidas las FABRICA make-fsnames-image.ps1,
 # asi que no tiene sentido guardarlas (y el script si esta en git)
 testbed/fsnames/
+
+# canvas de diseno ya publicados (el .html seeded pesa ~2 MB de editor);
+# los .dc.html y los canvas.json SI se guardan: son la fuente
+diseno/*.html
+diseno/vistas/*.html
+!diseno/*.dc.html
+!diseno/vistas/*.dc.html
