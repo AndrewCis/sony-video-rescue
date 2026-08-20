@@ -4,10 +4,15 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QApplication>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QMessageBox>
+#include <QTextStream>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QFont>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -77,6 +82,17 @@ void MapaWidget::ponColumnas(int n) {
 	update();
 }
 
+void MapaWidget::ponLado(int px) {
+	// Un lado por debajo de 4 px no se puede ni ver ni pulsar; por encima de 32 caben tan
+	// pocas celdas que el mapa deja de ser un mapa.
+	ladoPedido_ = px < 4 ? 4 : (px > 32 ? 32 : px);
+	update();
+}
+
+void MapaWidget::ponMarcarVideo(bool si) { marcarVideo_ = si; update(); }
+
+void MapaWidget::ponMarcas(const Marcas *ms) { marcas_ = ms; update(); }
+
 void MapaWidget::geometria(int *cols, int *filas, int *lado) const {
 	const int paso = ladoPedido_ + 2;
 	const int anchoUtil = qMax(1, width() - 8);
@@ -114,7 +130,7 @@ void MapaWidget::paintEvent(QPaintEvent *) {
 
 		QColor fondo = t.sano;
 		if (c.todoRoto) fondo = t.rojo;
-		else if (c.conVideo) fondo = t.ink;
+		else if (c.conVideo && marcarVideo_) fondo = t.ink;
 		if (c.sinDato) {
 			// SIN MEDIR no es sano. A medio camino del papel, para que se lea como "aqui
 			// no hay dato" y no como "esto esta bien".
@@ -129,6 +145,26 @@ void MapaWidget::paintEvent(QPaintEvent *) {
 		if (c.algoRoto) {
 			const int m = qMax(3, lado * 2 / 5);
 			p.fillRect(x + lado - m, y, m, m, t.rojo);
+		}
+		// LA MARCA. Va DESPUES de la muesca y del fondo: es lo que el usuario puso a mano,
+		// asi que tiene que ganar a todo lo demas. Se pinta el numero encima si cabe; si la
+		// celda es diminuta, el marco solo — un numero de 3 px es un borron, no un dato.
+		if (marcas_) {
+			const int n = marcas_->numeroDe(c.off);
+			if (n > 0) {
+				p.setPen(QPen(t.rojo, 2));
+				p.setBrush(Qt::NoBrush);
+				p.drawRect(x - 1, y - 1, lado + 2, lado + 2);
+				if (lado >= 9) {
+					QFont fu = p.font();
+					fu.setPixelSize(qMax(7, lado - 2));
+					fu.setBold(true);
+					p.setFont(fu);
+					p.setPen(fondo == t.sano ? t.ink : t.papel);
+					p.drawText(QRect(x, y, lado, lado), Qt::AlignCenter, QString::number(n));
+				}
+				p.setPen(Qt::NoPen);
+			}
 		}
 		if (i == hover_) {
 			p.setPen(QPen(t.rojo, 2));
@@ -218,8 +254,28 @@ VentanaMedio::VentanaMedio(QWidget *parent) : QMainWindow(parent) {
 		connect(b, &QPushButton::clicked, this, [this, x]() { ponAumento(x); });
 		barra->addWidget(b);
 	}
+	barra->addSpacing(18);
+	QPushButton *bAp = new QPushButton(tr("Apariencia…"), central);
+	connect(bAp, &QPushButton::clicked, this, &VentanaMedio::abreApariencia);
+	barra->addWidget(bAp);
 	barra->addStretch(1);
 	v->addLayout(barra);
+
+	// LA BARRA DEL PLAN. Las marcas no se tiran: se convierten en "que merece la pena
+	// releer de este disco", que es lo que '-recovery-plan' ya calcula en consola. Este es
+	// el unico punto de toda la interfaz nueva que se enchufa con motor que ya existe.
+	QHBoxLayout *barraPlan = new QHBoxLayout();
+	barraPlan->setSpacing(6);
+	planLabel_ = new QLabel(central);
+	planLabel_->setWordWrap(true);
+	barraPlan->addWidget(planLabel_, 1);
+	btnExporta_ = new QPushButton(tr("Exportar el plan…"), central);
+	connect(btnExporta_, &QPushButton::clicked, this, &VentanaMedio::exportaPlan);
+	barraPlan->addWidget(btnExporta_);
+	btnLimpia_ = new QPushButton(tr("Quitar las marcas"), central);
+	connect(btnLimpia_, &QPushButton::clicked, this, &VentanaMedio::limpiaMarcas);
+	barraPlan->addWidget(btnLimpia_);
+	v->addLayout(barraPlan);
 
 	divisor_ = new PanelDividido(QStringLiteral("apariencia/medio"), central);
 	mapa_ = new MapaWidget(divisor_);
@@ -248,6 +304,9 @@ VentanaMedio::VentanaMedio(QWidget *parent) : QMainWindow(parent) {
 	resize(1060, 720);
 
 	mapa_->ponModelo(&modelo_);
+	mapa_->ponMarcas(&marcas_);
+	ajustes_ = AjustesApariencia::lee();
+	aplicaAjustes();
 	connect(mapa_, &MapaWidget::celdaPulsada, this, &VentanaMedio::pulsaCelda);
 	connect(mapa_, &MapaWidget::celdaMirada, this, &VentanaMedio::miraCelda);
 	connect(divisor_, &PanelDividido::disposicionCambio, this, [this]() {
@@ -288,6 +347,15 @@ void VentanaMedio::vaA(int nivel) {
 }
 
 void VentanaMedio::pulsaCelda(qint64 off, qint64 span) {
+	// CON CONTROL, la celda se MARCA en vez de bajar. Dos gestos distintos para dos
+	// intenciones distintas: "meterme aqui" y "acuerdate de esto". Mezclarlos —marcar al
+	// bajar— llenaria el mapa de numeros que nadie pidio.
+	if (QApplication::keyboardModifiers() & Qt::ControlModifier) {
+		marcas_.alterna(off, span);
+		mapa_->update();
+		refrescaPie();
+		return;
+	}
 	// EL FONDO DEL ZOOM. Por debajo del grano con que se clono, el mapa no sabe mas y
 	// seguir dividiendo daria cuadros creibles y vacios. Bajar de verdad obliga a LEER el
 	// disco, y eso se pide.
@@ -456,6 +524,74 @@ void VentanaMedio::refrescaLupa() {
 	panel_->setPlainText(s);
 }
 
+
+// --- las marcas y los ajustes ---------------------------------------------------------
+
+void VentanaMedio::aplicaAjustes() {
+	mapa_->ponColumnas(ajustes_.columnas);
+	mapa_->ponLado(ajustes_.ladoCelda);
+	mapa_->ponMarcarVideo(ajustes_.marcarVideo);
+	marcas_.ponMaximo(ajustes_.maxMarcas);
+	marcas_.ponDescartarLaVieja(ajustes_.descartarLaVieja);
+	aumento_ = ajustes_.aumento;
+	if (planLabel_) planLabel_->setVisible(ajustes_.mostrarPlan);
+	if (btnExporta_) btnExporta_->setVisible(ajustes_.mostrarPlan);
+	if (btnLimpia_) btnLimpia_->setVisible(ajustes_.mostrarPlan);
+	refrescaPie();
+	refrescaLupa();
+}
+
+void VentanaMedio::abreApariencia() {
+	DialogoApariencia d(ajustes_, this);
+	if (d.exec() != QDialog::Accepted) return;
+	ajustes_ = d.ajustes();
+	ajustes_.guarda();
+	// La piel se aplica a TODA la aplicacion, no solo a esta ventana: si solo se tinera
+	// esta, la principal se quedaria con la anterior y pareceria que el tema se aplico a
+	// medias.
+	if (qApp) aplicaPiel(*qApp, ajustes_.piel);
+	for (QWidget *w : QApplication::topLevelWidgets()) {
+		w->update();
+		for (QWidget *h : w->findChildren<QWidget *>()) h->update();
+	}
+	aplicaAjustes();
+}
+
+void VentanaMedio::limpiaMarcas() {
+	marcas_.limpia();
+	mapa_->update();
+	refrescaPie();
+}
+
+void VentanaMedio::exportaPlan() {
+	if (modelo_.vacio()) return;
+	const PlanRelectura p = marcas_.plan(modelo_);
+	if (!p.hayAlgo()) {
+		QMessageBox::information(this, tr("Nada que releer"),
+		    tr("Ninguna de las marcas cae sobre una zona ilegible.\n\n"
+		       "Una marca sobre una zona sana es un recordatorio, no trabajo pendiente: "
+		       "meterla en el plan inflaría la cifra con sitios que ya se leyeron bien."));
+		return;
+	}
+	const QString destino = QFileDialog::getSaveFileName(
+	    this, tr("Guardar el plan de relectura"),
+	    (imagen_.isEmpty() ? QString("plan") : imagen_) + ".plan.txt",
+	    tr("Texto (*.txt);;Todos los archivos (*.*)"));
+	if (destino.isEmpty()) return;
+	QFile f(destino);
+	if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+		QMessageBox::warning(this, tr("No se pudo escribir"), destino);
+		return;
+	}
+	QTextStream o(&f);
+	o << marcas_.planComoTexto(modelo_, imagen_);
+	f.close();
+	QMessageBox::information(this, tr("Plan guardado"),
+	    tr("%1\n\nLleva los offsets y los tamaños en crudo, que es lo que hace falta para "
+	       "volver a leer esas zonas — no un resumen del que luego no se pueda hacer nada.")
+	        .arg(destino));
+}
+
 void VentanaMedio::refrescaMiga() {
 	for (QPushButton *b : migaBotones_) { migaLayout_->removeWidget(b); b->deleteLater(); }
 	migaBotones_.clear();
@@ -492,4 +628,19 @@ void VentanaMedio::refrescaPie() {
 	if (modelo_.bajoElGrano(porCelda))
 		s += tr("  ·  ⚠ por debajo del grano: pulsar un cuadro pide leer el disco");
 	pie_->setText(s);
+
+	// El plan. Solo cuenta lo que cae sobre zona ILEGIBLE: una marca sobre zona sana es un
+	// recordatorio, no trabajo pendiente, y meterla inflaria la cifra por la que alguien
+	// decide si merece la pena volver a conectar un disco moribundo.
+	if (planLabel_) {
+		const PlanRelectura p = marcas_.plan(modelo_);
+		if (marcas_.cuantas() == 0)
+			planLabel_->setText(tr("Sin marcas. Ctrl+clic en un cuadro para fijar una."));
+		else if (!p.hayAlgo())
+			planLabel_->setText(tr("%1 marca(s), ninguna sobre zona ilegible: nada que releer.")
+			                        .arg(marcas_.cuantas()));
+		else
+			planLabel_->setText(tr("<b>%1 por releer</b> en %2 zona(s) — desbloquean %3 clip(s).")
+			                        .arg(tam(p.bytes)).arg(p.zonas).arg(p.clips));
+	}
 }

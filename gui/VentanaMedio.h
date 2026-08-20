@@ -3,7 +3,9 @@
 #include <QMainWindow>
 #include <QWidget>
 
+#include "Ajustes.h"
 #include "MapaModelo.h"
+#include "Marcas.h"
 #include "Zoom.h"
 
 class PanelDividido;
@@ -38,6 +40,10 @@ public:
 	void ponModelo(MapaModelo *m);
 	void ponVista(qint64 base, qint64 span);
 	void ponColumnas(int n);
+	void ponLado(int px);
+	void ponMarcarVideo(bool si);
+	// Las marcas se PINTAN aqui pero no viven aqui: el mapa dibuja, la ventana decide.
+	void ponMarcas(const Marcas *ms);
 	int columnas() const { return columnas_; }
 
 	qint64 base() const { return base_; }
@@ -65,6 +71,8 @@ private:
 	qint64 span_ = 0;
 	int columnas_ = 0;
 	int ladoPedido_ = 9;
+	bool marcarVideo_ = true;
+	const Marcas *marcas_ = nullptr;
 	int hover_ = -1;
 	QVector<CeldaMapa> celdas_;
 };
@@ -83,6 +91,9 @@ private slots:
 	void pulsaCelda(qint64 off, qint64 span);
 	void miraCelda(qint64 off, qint64 span);
 	void ponAumento(int x);
+	void abreApariencia();
+	void exportaPlan();
+	void limpiaMarcas();
 
 private:
 	void refrescaMiga();
@@ -95,12 +106,19 @@ private:
 	// Pregunta si se puede leer, con el coste delante. Devuelve false si dicen que no.
 	bool permiteLeer(qint64 off, qint64 span);
 
+	void aplicaAjustes();
+
 	MapaModelo modelo_;
+	Marcas marcas_;
+	AjustesApariencia ajustes_;
 	RutaZoom ruta_;
 	PanelDividido *divisor_ = nullptr;
 	MapaWidget *mapa_ = nullptr;
 	QPlainTextEdit *panel_ = nullptr;
 	QLabel *pie_ = nullptr;
+	QLabel *planLabel_ = nullptr;
+	QPushButton *btnExporta_ = nullptr;
+	QPushButton *btnLimpia_ = nullptr;
 	QLabel *tituloLupa_ = nullptr;
 	QHBoxLayout *migaLayout_ = nullptr;
 	QVector<QPushButton *> migaBotones_;

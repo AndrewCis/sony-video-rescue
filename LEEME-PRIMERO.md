@@ -93,8 +93,12 @@ en vez de ruido) que fingir magia.
   recursivo** con su miga de vuelta, y la **lupa** de tres aumentos (la zona, la estructura,
   los bytes). Bajar por debajo del grano del mapa **pide permiso con el coste delante** — y
   el coste que se enseña es el TIEMPO, no los bytes: los mismos 15,7 KB son «menos de 1 s,
-  sin riesgo» en una zona sana y «hasta 3 min, lo fuerza» en una que ya falló. Trampas
-  119-122.
+  sin riesgo» en una zona sana y «hasta 3 min, lo fuerza» en una que ya falló.
+  **Ctrl+clic** fija una marca, y las marcas **son el plan de relectura**: la barra de abajo
+  dice «15 GB por releer en 2 zonas, desbloquean 8 clips» — lo mismo que calcula
+  `-recovery-plan`, y el único punto donde la interfaz nueva se enchufa con motor que ya
+  existía. Y la **pantalla de Apariencia** reúne los nueve ajustes en un sitio.
+  Trampas 119-123. Los ocho pasos de `DISENO-APARIENCIA.md` están hechos.
 - **Los nombres originales** (v0.5, 2026-08-19): `src/fsnames.{h,cpp}` recupera de las
   **entradas de directorio del sistema de ficheros** el nombre y la fecha con que se grabó
   cada clip. No están dentro del vídeo —ninguna cámara guarda su propio nombre de fichero— y

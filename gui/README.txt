@@ -223,6 +223,58 @@ EL MAPA DEL MEDIO (v0.5, pasos 2-3 de DISENO-APARIENCIA.md)
   retrato se colgo asi la primera vez. El dialogo no es el fallo — es la funcion; lo
   que no puede hacer el banco es provocarlo.
 
+
+  LAS MARCAS Y LA PANTALLA DE APARIENCIA (v0.5, pasos 7-8)
+
+  CTRL+CLIC en un cuadro lo MARCA; sin Ctrl, baja un nivel. Dos gestos distintos
+  para dos intenciones distintas —"acuerdate de esto" y "meterme aqui"— porque
+  marcar al bajar llenaria el mapa de numeros que nadie pidio.
+
+  Y lo que hace que esto valga la pena NO es comparar dos zonas: LAS MARCAS SON EL
+  PLAN DE RELECTURA. La barra de abajo suma solo las que caen sobre zona ilegible y
+  dice "15 GB por releer en 2 zonas, desbloquean 8 clips" — que es exactamente lo
+  que '-recovery-plan' calcula en consola. Es el unico punto de toda la interfaz
+  nueva que se enchufa con motor que ya existia.
+
+  DOS FORMAS DE INFLAR ESA CIFRA, y las dos estan cerradas:
+    - contar marcas sobre zonas SANAS. Una marca ahi es un recordatorio, no trabajo
+      pendiente: meterla sumaria sitios que ya se leyeron bien.
+    - sumar el TAMANO de la marca en vez de los bytes ilegibles. Un cuadro de 8 GB
+      con 1 MB roto son 1 MB por releer, no 8 GB — y sobre un disco entero eso
+      serian cientos de GB inventados.
+  La cifra del plan es la que decide si merece la pena volver a conectar un disco
+  moribundo. Si sale inflada, nadie lo intenta.
+
+  "Exportar el plan..." lo guarda con los offsets y los tamanos EN CRUDO, que es lo
+  que hace falta para volver a leer esas zonas — no un resumen bonito del que luego
+  no se pueda hacer nada.
+
+  LA PANTALLA DE APARIENCIA: menu Apariencia -> "Apariencia...", o el boton de la
+  ventana del mapa. Todo lo que se puede ajustar, en un sitio:
+
+      tema                      claro / oscuro / seguir al sistema
+      columnas del mapa         ajustar al ancho, o 1/2/4/8/16/32
+      tamano de celda           fino 6 px · medio 9 px · grueso 14 px
+      marcar donde hay video    si / no
+      lupa disponible           si / no
+      aumento por defecto       x1 / x2 / x3
+      marcas a la vez           1 / 2 / 3 / 6 / 12
+      al llegar al maximo       descartar la mas vieja / no aceptar mas
+      mostrar el plan           si / no
+
+  LA REGLA QUE ORDENA ESA PANTALLA, y que hay que defender: APARIENCIA GOBIERNA
+  COMO SE VE, NO QUE HACE. No entran el motor, la tolerancia, los destinos ni el
+  formato de nombres —ese ultimo cambia lo que se escribe en disco, no como se
+  pinta—. Una pantalla de ajustes sin frontera acaba siendo el cajon donde va todo
+  lo que no se sabe donde poner.
+
+  Sobre las COLUMNAS, que es lo que mas precision gana: sobre 599 GB en un panel de
+  300 px, 1 columna son 18,2 GB por cuadro y 8 columnas son 2,3 GB. Ocho veces mas
+  precision sin ocupar un pixel mas — en una tira estrecha el ancho sobra y el alto
+  no.
+
+  BANCO: gui\build\test_marcas.exe (39 comprobaciones)
+
   QUE MERECE LA PENA RELEER DEL DISCO ('-check-full' sobre el fichero DANADO):
 
      Al final del informe salen las REGIONES A CERO. Cuando el rescate no puede leer un

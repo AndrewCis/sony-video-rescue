@@ -48,6 +48,7 @@ set(UNTRUNC_GUI_LOGICA
     ExtractPlan.h  ExtractPlan.cpp
     MapaModelo.h   MapaModelo.cpp
     Zoom.h         Zoom.cpp
+    Marcas.h       Marcas.cpp
 )
 target_sources(UntruncGui PRIVATE ${UNTRUNC_GUI_LOGICA})
 target_sources(PreviewDump PRIVATE ${UNTRUNC_GUI_LOGICA})
@@ -55,8 +56,8 @@ target_sources(PreviewDump PRIVATE ${UNTRUNC_GUI_LOGICA})
 # La piel va APARTE del grupo de logica pura: usa QColor y QStyleHints, o sea Qt6::Gui, y
 # los bancos de ese grupo enlazan solo contra Qt6::Core. Meterla ahi los rompe a los cuatro
 # con un error de enlazado que no menciona los colores por ningun lado.
-target_sources(UntruncGui PRIVATE Piel.h Piel.cpp)
-target_sources(PreviewDump PRIVATE Piel.h Piel.cpp)
+target_sources(UntruncGui PRIVATE Piel.h Piel.cpp Ajustes.h Ajustes.cpp)
+target_sources(PreviewDump PRIVATE Piel.h Piel.cpp Ajustes.h Ajustes.cpp)
 
 # El divisor. Es un QWidget, asi que va con Widgets y aparte del grupo de logica pura,
 # igual que la piel. Su banco necesita QApplication pero no pantalla.
@@ -99,6 +100,8 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/piel_shot.cpp)
         PanelDividido.h PanelDividido.cpp
         VentanaMedio.h VentanaMedio.cpp
         MapaModelo.h MapaModelo.cpp
+        Marcas.h Marcas.cpp
+        Ajustes.h Ajustes.cpp
         mainwindow.ui
         resources.qrc
         ${UNTRUNC_GUI_LOGICA}
@@ -107,7 +110,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/piel_shot.cpp)
 endif()
 # Cada banco se anade solo si su fichero existe: asi el arbol sigue compilando aunque
 # falte uno, en vez de romper la configuracion entera de CMake por un fichero ausente.
-foreach(t checkreport censusmodel extractplan mapamodelo zoom)
+foreach(t checkreport censusmodel extractplan mapamodelo zoom marcas)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${t}.cpp)
         qt_add_executable(test_${t} tests/test_${t}.cpp ${UNTRUNC_GUI_LOGICA})
         target_link_libraries(test_${t} PRIVATE Qt6::Core)

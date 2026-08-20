@@ -7,6 +7,7 @@
 // sin un solo QWidget para poder probarse sin pantalla — ver gui/tests/.
 #include "CensusModel.h"
 #include "ExtractPlan.h"
+#include "Ajustes.h"
 #include "VentanaMedio.h"
 
 #include <QAction>

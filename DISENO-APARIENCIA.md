@@ -309,12 +309,12 @@ Por coste creciente y por cuánto desbloquea cada pieza:
 |---|---|---|
 | 1 | ✅ **HECHO** (2026-08-20) — Las dos pieles + el conmutador de tema | Es tokens y CSS. No toca lógica y ya está especificado al valor exacto |
 | 2 | ✅ **HECHO** (2026-08-20) — El divisor (§3.2) | Absorbe cuatro disposiciones de golpe. Es la mejor relación esfuerzo/resultado |
-| 3 | ⚠️ **a medias** — El mapa con columnas ajustables + la muesca (§3.3, §3.4) | Hecho: la rejilla que se ajusta al ancho, los tres estados y la muesca. Falta elegir columnas a mano y el tamaño de celda. Necesita el divisor puesto para saber qué sitio tiene. La muesca entra aquí: es una esquina de color, no una función aparte |
+| 3 | ✅ **HECHO** (2026-08-20) — El mapa con columnas ajustables + la muesca (§3.3, §3.4) | La rejilla ajustable, los tres estados, la muesca, y las columnas y el tamaño de celda desde Apariencia. Necesita el divisor puesto para saber qué sitio tiene. La muesca entra aquí: es una esquina de color, no una función aparte |
 | 4 | ✅ **HECHO** (2026-08-20) — El zoom recursivo con su fondo declarado (§3.4) | Es lo que hace útil a la muesca. Y el fondo —«aquí se acaba lo que el mapa sabe»— entra con él, no después: sin el aviso, el zoom miente |
 | 5 | ✅ **HECHO** (2026-08-20) — La lupa ×3 (§3.5) | La favorita, y la que más se nota. Va después porque necesita el mapa asentado |
 | 6 | ✅ **HECHO** (2026-08-20) — Los aumentos ×1 y ×2 | Necesitan leer el `moov` desde la imagen — eso ya existe (`mp4meta.h`) |
-| 7 | Marcas fijadas (§3.6) | Solo vale la pena con el plan de relectura enganchado de verdad |
-| 8 | La pantalla de Apariencia | Se escribe al final, cuando ya se sabe qué hay que configurar |
+| 7 | ✅ **HECHO** (2026-08-20) — Marcas fijadas (§3.6) | Solo vale la pena con el plan de relectura enganchado de verdad |
+| 8 | ✅ **HECHO** (2026-08-20) — La pantalla de Apariencia | Se escribe al final, cuando ya se sabe qué hay que configurar |
 
 ---
 
@@ -363,6 +363,8 @@ siempre con otra cara: *una medida global no ve un fallo local*.
 | El divisor y el mapa con sus tres estados | ✅ v0.5 | `gui/PanelDividido.{h,cpp}`, `gui/MapaModelo.{h,cpp}`, menú Ver |
 | El zoom recursivo, la miga y la petición de lectura | ✅ v0.5 | `gui/Zoom.{h,cpp}`, `gui/VentanaMedio.{h,cpp}` |
 | La lupa de tres aumentos | ✅ v0.5 | `gui/VentanaMedio.cpp`, panel derecho |
+| Las marcas y el plan de relectura | ✅ v0.5 | `gui/Marcas.{h,cpp}` — se enchufa con `-recovery-plan` |
+| La pantalla de Apariencia | ✅ v0.5 | `gui/Ajustes.{h,cpp}` |
 | **El lienzo con zoom, el divisor y la lupa** | ❌ | **todo por construir, en `gui/`** |
 
 O sea: **los datos están todos**. Lo que falta es la superficie que los dibuje.

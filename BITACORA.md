@@ -1674,6 +1674,26 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      que llama a métodos —prueba el camino que recorre un dedo, no el que recorre el
      programador— pero hay que escribirlo sabiendo que hay modales y borrados aplazados.
 
+123. **Un plan que exagera es peor que no tener plan.** Las marcas del mapa producen la
+     cifra de «cuánto hay que releer de este disco», y esa cifra es la que decide si merece
+     la pena volver a conectar un medio moribundo. Si sale inflada, nadie lo intenta — y se
+     pierde material que se podía haber recuperado.
+
+     Hay **dos formas de inflarla**, las dos naturales al escribir el código y las dos
+     cerradas en `Marcas::plan`:
+
+     - **Contar las marcas que caen sobre zona SANA.** Una marca ahí es un recordatorio, no
+       trabajo pendiente. Sumarla mete en «lo que falta por releer» sitios que ya se leyeron
+       bien.
+     - **Sumar el TAMAÑO de la marca en vez de los bytes ilegibles.** Un cuadro de 8 GB con
+       1 MB roto son **1 MB** por releer, no 8 GB. Sobre un disco entero esa confusión son
+       cientos de gigabytes inventados, y convierte un plan de una tarde en uno imposible.
+
+     Las dos son la misma familia que la trampa 89 —*un porcentaje de bytes dañados no
+     predice cuánto vídeo se pierde*— y la regla que dejan es más general: **cuando una
+     cifra sirve para decidir si hacer algo, errar por exceso NO es la opción prudente.**
+     Aquí, pasarse hace que se abandone un rescate que era viable.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

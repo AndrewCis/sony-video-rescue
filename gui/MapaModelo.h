@@ -91,6 +91,11 @@ public:
 	// La rejilla de 'n' celdas que reparte [base, base+span).
 	QVector<CeldaMapa> celdas(qint64 base, qint64 span, int n) const;
 
+	// Cuantos clips del censo tocan [beg, end). Es lo que convierte "15 GB por releer" en
+	// "15 GB que desbloquean 8 clips", que es la cifra por la que alguien decide si merece
+	// la pena volver a conectar un disco moribundo.
+	int clipsEn(qint64 beg, qint64 end) const;
+
 	// Bytes ilegibles dentro de [beg, end). Busqueda binaria sobre los tramos ordenados.
 	qint64 malosEn(qint64 beg, qint64 end) const;
 

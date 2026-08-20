@@ -131,3 +131,15 @@ QVector<CeldaMapa> MapaModelo::celdas(qint64 base, qint64 span, int n) const {
 	}
 	return out;
 }
+
+int MapaModelo::clipsEn(qint64 beg, qint64 end) const {
+	if (clips_.isEmpty() || beg >= end) return 0;
+	// Se cuenta el clip que SOLAPA, no el que empieza dentro: un video de 2 GB que arranca
+	// antes de la zona rota y la cruza tambien se pierde por ella, y no contarlo dejaria el
+	// plan diciendo "0 clips" justo en el caso mas caro.
+	auto it = std::lower_bound(clips_.begin(), clips_.end(), beg,
+	                           [](const TramoClip &t, qint64 x) { return t.end <= x; });
+	int n = 0;
+	for (; it != clips_.end() && it->beg < end; ++it) n++;
+	return n;
+}
