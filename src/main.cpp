@@ -546,6 +546,29 @@ int main(int argc, char *argv[]) {
 			chkC();
 			auto clips = mp4ScanImage(corrupt);
 			if (clips.empty()) return 0;
+
+			// A2: '-dst' A UN FICHERO CON VARIOS CLIPS PIERDE TODOS MENOS UNO.
+			//
+			// Los ficheros extraidos salen bien —abajo se nombran 'carved_N.MP4'— pero los
+			// RECONSTRUIDOS no: repair() los nombra con getPathRepaired(), que pasa por
+			// rewriteDestination(), y esa funcion, cuando '-dst' apunta a un fichero,
+			// devuelve esa misma ruta SIEMPRE. O sea que los N reconstruidos se escriben
+			// uno encima de otro y solo sobrevive el ultimo.
+			//
+			// No se arregla cambiando el nombre de salida: getPathRepaired lo usan los tres
+			// caminos de reparacion Y TAMBIEN '-skip', asi que tocarlo romperia la
+			// reanudacion de trabajos a medias — y en un rescate de 87 horas eso importa
+			// mas que este caso. Se arregla DICIENDOLO: una perdida silenciosa de N-1
+			// ficheros se convierte en un error que explica que hacer.
+			if (clips.size() > 1 && g_dst_path.size() && !isdir(g_dst_path)) {
+				logg(E, "'-dst ", g_dst_path, "' apunta a un FICHERO, y aqui hay ",
+				     clips.size(), " clips.\n");
+				logg(E, "  Los reconstruidos se escribirian todos en esa misma ruta y solo\n");
+				logg(E, "  quedaria el ultimo: se perderian ", clips.size() - 1, ".\n");
+				logg(E, "  Usa una CARPETA que exista, o quita '-dst' para escribir junto a\n");
+				logg(E, "  la imagen.\n");
+				return 1;
+			}
 			// El destino es un directorio (-dst); si no se dio, se escribe junto a la imagen.
 			string base;
 			if (g_dst_path.size() && isdir(g_dst_path)) base = g_dst_path;

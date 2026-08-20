@@ -1,8 +1,8 @@
 # PLAN v0.5 — Cerrar lo que se sabe que falla
 
-> Documento vivo. Última actualización: **2026-08-18**.
+> Documento vivo. Última actualización: **2026-08-20**.
 > Estado: **v0.5 ya trae cinco capacidades que no estaban en ningún plan** (ver abajo). Del
-> trabajo pendiente están **cerrados A3, A4 y B2**, y **A1 pasa de 374 a 381 sin perder ninguno**.
+> trabajo pendiente están **cerrados A2, A3, A4 y B2**, y **A1 pasa de 374 a 381 sin perder ninguno**.
 >
 > Lo más gordo cerrado: **c0888, el clip más grande del rescate, no estaba roto — estaba dentro
 > de un ZIP**. Recuperado entero, 6.412 fotogramas, cero errores (trampa 108).
@@ -86,7 +86,7 @@ Para 1.0 basta con la condición 1 de más abajo — o se cierran, **o se detect
 Lo segundo es más barato y más honesto, y con el suelo puesto ya hay por dónde: una unidad
 absurdamente pequeña es una señal que hoy se mide y no se reporta.
 
-### A2 — El nombre de salida ⚠️ **la decisión está tomada, y cambió el problema**
+### A2 — El nombre de salida ✅ **CERRADO** (2026-08-19 y 20)
 
 `mp4.cpp:2233-2237`: `-mp4-carve` con `-dst` a un fichero colapsa las salidas. Lo que se
 arregló en v0.4 fue solo la ruta intermedia.
@@ -147,9 +147,16 @@ y otro a 4 MB que NO.
 | c0909 | `DSC_0030.MOV` | 217.063.632 | 217.325.776 |
 | c0912 | `DSC_0019.MOV` | 128.217.414 | 127.884.389 |
 
-**Lo que sigue abierto de A2**, y es lo de menos ahora: `-mp4-carve` con `-dst` a un fichero
-sigue colapsando. Con la opción de nombres ya construida el arreglo es mecánico, pero toca
-`-skip` y no entra sin banco.
+**A2, CERRADO el 2026-08-20.** `-mp4-carve` con `-dst` a un fichero colapsaba las salidas
+RECONSTRUIDAS —las extraídas ya salían bien como `carved_N.MP4`— porque `repair()` las nombra
+con `getPathRepaired`, que devuelve la misma ruta siempre cuando `-dst` es un fichero.
+
+NO se arregló cambiando el nombre de salida: `getPathRepaired` lo usan los tres caminos de
+reparación **y también `-skip`**, así que tocarlo rompería la reanudación de trabajos a
+medias, y en un rescate de 87 horas eso pesa más que este caso. Se arregló **diciéndolo**: el
+carve comprueba al empezar si `-dst` apunta a un fichero habiendo más de un clip, y sale con
+un error que explica qué se perdería y qué hacer. Medido sobre la imagen del banco: 8 clips,
+«se perderían 7». Una pérdida silenciosa convertida en un error accionable.
 
 ### A3 — Los tres hallazgos medidos y no arreglados ✅ **HECHO** (commit `4c02e39`)
 
