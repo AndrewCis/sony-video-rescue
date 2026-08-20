@@ -84,6 +84,8 @@ private slots:
     void handleDetectFinished(int exitCode, QProcess::ExitStatus exitStatus);
     // v0.5, paso 1 de DISENO-APARIENCIA.md: cambiar de piel en caliente.
     void cambiaPiel(Piel p);
+    // Abre la ventana del mapa del medio sobre la imagen que haya en el campo de arriba.
+    void abreMapaDelMedio();
 
 private:
     void setupUiState();
@@ -119,6 +121,9 @@ private:
     QAction *accionSistema_ = nullptr;
     QAction *accionClaro_ = nullptr;
     QAction *accionOscuro_ = nullptr;
+    // La ventana del medio es UNA sola: abrirla dos veces la trae al frente en vez de
+    // apilar copias que se pisan y confunden sobre cual mira que imagen.
+    class VentanaMedio *ventanaMedio_ = nullptr;
     QProcess *process;
     QDateTime processStart_;
 

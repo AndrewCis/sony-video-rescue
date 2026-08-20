@@ -7,6 +7,7 @@
 // sin un solo QWidget para poder probarse sin pantalla — ver gui/tests/.
 #include "CensusModel.h"
 #include "ExtractPlan.h"
+#include "VentanaMedio.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -129,6 +130,13 @@ void MainWindow::montaMenuApariencia()
     accionClaro_   = anade(Piel::Claro);
     accionOscuro_  = anade(Piel::Oscuro);
 
+    // El mapa del medio va en su propio menu y en su propia ventana: la principal es un
+    // formulario y esto es un lienzo, y meterlo dentro moveria la unica pantalla que ya
+    // funciona.
+    QMenu *ver = menuBar()->addMenu(tr("&Ver"));
+    QAction *aMapa = ver->addAction(tr("Mapa del medio…"));
+    connect(aMapa, &QAction::triggered, this, &MainWindow::abreMapaDelMedio);
+
     // Se marca lo GUARDADO, no lo efectivo: si alguien pidio seguir al sistema, el menu
     // tiene que decir "Seguir al sistema" aunque hoy el sistema este en claro. Marcar
     // 'Claro' ahi convertiria la eleccion en otra cosa sin avisar.
@@ -148,6 +156,33 @@ void MainWindow::cambiaPiel(Piel p)
     // llegado ahi.
     update();
     for (QWidget *w : findChildren<QWidget *>()) w->update();
+}
+
+
+void MainWindow::abreMapaDelMedio()
+{
+    const QString img = ui->editDamagedPath->text().trimmed();
+    if (img.isEmpty()) {
+        QMessageBox::information(this, tr("Falta la imagen"),
+            tr("Pon arriba la imagen de disco (.img, .dd…) que quieres mirar.\n\n"
+               "El mapa se lee de «<imagen>.mapa.txt», que es lo que deja el clonador "
+               "al copiar el disco. Sin ese fichero no hay nada que dibujar: el mapa "
+               "sale de lo que se MIDIÓ al clonar, no del vídeo."));
+        return;
+    }
+    if (!ventanaMedio_) ventanaMedio_ = new VentanaMedio(this);
+    if (!ventanaMedio_->abre(img)) {
+        // Se avisa y se abre igual: la ventana vacia dice de donde deberia salir el mapa,
+        // que es mas util que no abrir nada y dejar al usuario adivinando.
+        QMessageBox::warning(this, tr("Sin mapa del clonado"),
+            tr("No se pudo leer «%1.mapa.txt».\n\n"
+               "Ese fichero lo escribe el clonador (clonar.ps1) mientras copia el disco, "
+               "y es el que sabe qué se pudo leer y qué no. Sin él, el censo dice dónde "
+               "hay vídeo pero nadie sabe qué partes están rotas.").arg(img));
+    }
+    ventanaMedio_->show();
+    ventanaMedio_->raise();
+    ventanaMedio_->activateWindow();
 }
 
 void MainWindow::setupUiState()

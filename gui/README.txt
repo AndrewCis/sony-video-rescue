@@ -120,6 +120,53 @@ APARIENCIA: CLARO Y OSCURO (v0.5, paso 1 de DISENO-APARIENCIA.md)
       texto sale como cuadraditos. Es del renderizado, no de la piel — los colores,
       los bordes y la geometria si son reales.
 
+
+EL MAPA DEL MEDIO (v0.5, pasos 2-3 de DISENO-APARIENCIA.md)
+
+  Menu "Ver -> Mapa del medio...". Pide arriba la imagen de disco y lee su
+  "<imagen>.mapa.txt", que es lo que deja el clonador: el mapa NO sale del video,
+  sale de lo que se MIDIO al clonar. Sin ese fichero no hay nada que dibujar.
+
+  Va en VENTANA APARTE y no dentro de la principal, por tres motivos: la principal
+  es un formulario y esto es un lienzo; la regla desde v0.4 es que los cambios no
+  muevan lo que ya esta colocado; y asi el banco de comandos sigue saliendo
+  identico, porque esta ventana no genera ningun comando.
+
+  EL DIVISOR. Las cuatro disposiciones que se habian dibujado por separado no eran
+  cuatro cosas: eran la misma pantalla con el divisor en otro sitio.
+
+      horizontal + 40 %   = mapa arriba, bytes abajo
+      vertical + 20 %     = bytes anchos, mapa en tira lateral
+      0 %                 = solo bytes      100 % = solo mapa
+
+  Un solo mecanismo cubre las cuatro, y de paso borra media pantalla de
+  preferencias: no hay que preguntarle a nadie que disposicion quiere. Los cinco
+  atajos de la barra estan porque un divisor que nadie arrastra es una funcion que
+  no existe.
+
+  LOS TRES ESTADOS QUE PINTA EL MAPA, y por que son tres y no dos:
+
+    rojo entero   el tramo NO se pudo leer
+    muesca        hay dano DENTRO pero no entero. La muesca es de TAMANO FIJO: dice
+                  "aqui hay algo roto" sin pretender decir cuanto. Pintar la celda
+                  roja exagera (un disco con dano disperso saldria rojo del todo) y
+                  mezclarla proporcionalmente esconde el dano pequeno — y 1 MB roto
+                  dentro de 18 GB puede llevarse un clip entero.
+    mas claro     SIN MEDIR. El clonador no dijo nada de ese tramo, y eso NO es lo
+                  mismo que "leido bien". Confundirlos es la trampa 93 otra vez.
+
+  Y EL FONDO DEL ZOOM. El clonador midio con un grano —64 KB en el rescate real— y
+  por debajo de eso el mapa no sabe mas. Al pulsar un tramo mas pequeno, en vez de
+  dibujar cuadros creibles y vacios, el panel de la derecha lo dice: "aqui se acaba
+  lo que el mapa sabe". Bajar de verdad obligaria a LEER el disco, y eso se pide
+  aparte con el coste delante (§3.4 del documento) porque en un medio que ya falla
+  releer una zona rota la fuerza.
+
+  BANCOS:
+    gui\build\test_mapamodelo.exe                 la logica del mapa, 32 comprobaciones
+    gui\build\test_divisor.exe -platform offscreen las cuatro disposiciones
+    gui\build\piel_shot.exe -platform offscreen <carpeta>   retrata tambien esta ventana
+
   QUE MERECE LA PENA RELEER DEL DISCO ('-check-full' sobre el fichero DANADO):
 
      Al final del informe salen las REGIONES A CERO. Cuando el rescate no puede leer un

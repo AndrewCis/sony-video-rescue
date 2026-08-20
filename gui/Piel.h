@@ -56,6 +56,16 @@ enum class Piel {
 // Los tokens de una piel. 'Sistema' devuelve los de la que toque segun el sistema.
 PielTokens tokensDe(Piel p);
 
+// Los tokens de la piel que esta PUESTA ahora mismo.
+//
+// Es lo que tiene que usar cualquier widget que se pinte a mano, y no 'tokensDe(
+// pielGuardada())'. La diferencia parece nula y no lo es: 'pielGuardada()' lee los ajustes
+// del usuario, no lo que se aplico. Se separan en dos momentos —justo despues de cambiar
+// de piel y antes de guardar, y en cualquier banco que aplique una piel sin tocar los
+// ajustes— y ahi el widget se pinta con la piel EQUIVOCADA sin dar ningun error. Cazado
+// por el retrato: el mapa salia claro dentro de una ventana oscura.
+PielTokens tokensActuales();
+
 // Que piel toca de verdad: resuelve 'Sistema' preguntando al sistema operativo. Si el
 // sistema no lo dice (Qt devuelve 'Unknown'), se queda en claro — que es el defecto
 // historico de esta ventana y no sorprende a nadie.

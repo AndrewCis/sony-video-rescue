@@ -20,10 +20,14 @@
 #include <QImage>
 #include <QPixmap>
 #include <QDir>
+#include <QFile>
+#include <QSet>
+#include <QTextStream>
 #include <cstdio>
 
 #include "../MainWindow.h"
 #include "../Piel.h"
+#include "../VentanaMedio.h"
 
 // Media de luminosidad de la imagen. Es un numero tosco a proposito: no dice si la ventana
 // esta bien, dice si esta CLARA u OSCURA — que es exactamente lo que hay que comprobar.
@@ -138,8 +142,68 @@ int main(int argc, char **argv) {
 		std::printf("  ok   : se distinguen de sobra (%.0f de diferencia)\n", lum[0] - lum[1]);
 	}
 
+	// --- la ventana del medio ---------------------------------------------------------
+	//
+	// Se retrata con un mapa FABRICADO, no con el del rescate: aqui se sabe donde tiene que
+	// haber rojo y donde muesca, asi que el retrato puede comprobarlo en vez de solo
+	// guardarlo. Y no depende de un disco de 750 GB que puede no estar conectado.
+	std::printf("\n=== la ventana del medio ===\n");
+	{
+		const qint64 MB = 1024 * 1024;
+		const QString rutaImg = QDir::tempPath() + "/untrunc-shot.img";
+		const QString rutaMapa = rutaImg + ".mapa.txt";
+		{
+			QFile f(rutaMapa);
+			if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+				QTextStream o(&f);
+				for (int k = 0; k < 400; k++) {
+					// islas rotas enteras, una franja sin medir, y esquirlas sueltas de
+					// 64 KB dentro de bloques por lo demas sanos: los tres casos que el
+					// mapa tiene que saber distinguir de un vistazo.
+					if (k >= 300 && k < 320) continue;                 // sin medir
+					const bool roto = (k >= 40 && k < 55) || (k >= 210 && k < 218);
+					o << (qint64)k * MB << " " << MB << " " << (roto ? "-" : "+") << "\n";
+				}
+				for (int k : { 90, 91, 140, 260, 261, 262 })
+					o << (qint64)k * MB + 3 * 65536 << " " << 65536 << " -\n";
+				f.close();
+			}
+		}
+
+		for (const Caso &c : casos) {
+			aplicaPiel(app, c.piel);
+			VentanaMedio v;
+			const bool ok = v.abre(rutaImg);
+			v.resize(1000, 700);
+			v.show();
+			app.processEvents();
+			if (!ok) { std::printf("  FALLO: no se pudo leer el mapa fabricado\n"); fallos++; }
+
+			const QImage img = v.grab().toImage();
+			const QString ruta = dir + "/medio-" + QString(c.nombre) + ".png";
+			img.save(ruta);
+			std::printf("  %-7s -> %s\n", c.nombre, ruta.toLocal8Bit().constData());
+
+			// SE VE EL MAPA? Se cuentan los tonos distintos dentro del area del mapa. Un
+			// mapa que no pinta —o que pinta todo del mismo color— da uno o dos; uno que
+			// distingue sano / roto / video / sin medir da varios. Es tosco a proposito:
+			// no juzga el diseno, caza el caso de "no se dibujo nada".
+			QSet<QRgb> tonos;
+			for (int y = 60; y < img.height() / 2 && y < img.height(); y += 2)
+				for (int x = 10; x < img.width() - 10; x += 2)
+					tonos.insert(img.pixel(x, y));
+			if (tonos.size() < 3) {
+				std::printf("    FALLO: el mapa no distingue estados (%d tonos)\n", tonos.size());
+				fallos++;
+			} else {
+				std::printf("    ok: el mapa distingue estados (%d tonos)\n", tonos.size());
+			}
+		}
+		QFile::remove(rutaMapa);
+	}
+
 	std::printf("\n");
-	if (fallos == 0) { std::printf("RETRATO piel: LAS DOS LLEGAN\n"); return 0; }
-	std::printf("RETRATO piel: %d FALLO(S)\n", fallos);
+	if (fallos == 0) { std::printf("RETRATO: TODO LLEGA\n"); return 0; }
+	std::printf("RETRATO: %d FALLO(S)\n", fallos);
 	return 1;
 }

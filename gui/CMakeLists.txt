@@ -46,6 +46,7 @@ set(UNTRUNC_GUI_LOGICA
     CheckReport.h  CheckReport.cpp
     CensusModel.h  CensusModel.cpp
     ExtractPlan.h  ExtractPlan.cpp
+    MapaModelo.h   MapaModelo.cpp
 )
 target_sources(UntruncGui PRIVATE ${UNTRUNC_GUI_LOGICA})
 target_sources(PreviewDump PRIVATE ${UNTRUNC_GUI_LOGICA})
@@ -55,6 +56,15 @@ target_sources(PreviewDump PRIVATE ${UNTRUNC_GUI_LOGICA})
 # con un error de enlazado que no menciona los colores por ningun lado.
 target_sources(UntruncGui PRIVATE Piel.h Piel.cpp)
 target_sources(PreviewDump PRIVATE Piel.h Piel.cpp)
+
+# El divisor. Es un QWidget, asi que va con Widgets y aparte del grupo de logica pura,
+# igual que la piel. Su banco necesita QApplication pero no pantalla.
+target_sources(UntruncGui PRIVATE PanelDividido.h PanelDividido.cpp VentanaMedio.h VentanaMedio.cpp)
+target_sources(PreviewDump PRIVATE PanelDividido.h PanelDividido.cpp VentanaMedio.h VentanaMedio.cpp)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_divisor.cpp)
+    qt_add_executable(test_divisor tests/test_divisor.cpp PanelDividido.h PanelDividido.cpp)
+    target_link_libraries(test_divisor PRIVATE Qt6::Widgets)
+endif()
 
 # El banco de las tres piezas juntas, contra datos REALES del repo. Necesita saber donde
 # esta el repo para encontrarlos, y se lo decimos en tiempo de compilacion en vez de
@@ -85,6 +95,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/piel_shot.cpp)
         MainWindow.h MainWindow.cpp
         TimelineWidget.h TimelineWidget.cpp
         Piel.h Piel.cpp
+        PanelDividido.h PanelDividido.cpp
+        VentanaMedio.h VentanaMedio.cpp
+        MapaModelo.h MapaModelo.cpp
         mainwindow.ui
         resources.qrc
         ${UNTRUNC_GUI_LOGICA}
@@ -93,7 +106,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/piel_shot.cpp)
 endif()
 # Cada banco se anade solo si su fichero existe: asi el arbol sigue compilando aunque
 # falte uno, en vez de romper la configuracion entera de CMake por un fichero ausente.
-foreach(t checkreport censusmodel extractplan)
+foreach(t checkreport censusmodel extractplan mapamodelo)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${t}.cpp)
         qt_add_executable(test_${t} tests/test_${t}.cpp ${UNTRUNC_GUI_LOGICA})
         target_link_libraries(test_${t} PRIVATE Qt6::Core)

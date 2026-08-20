@@ -1604,6 +1604,52 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      nueve `#RRGGBB` convertidos a ojo, y volver a hacerlo en cada ajuste, es como se acaba
      con un token distinto del que dice la especificación sin que nadie lo note.
 
+120. **Un widget se pintaba con la piel GUARDADA, no con la puesta.** Al construir el mapa
+     del medio (paso 2-3 de `DISENO-APARIENCIA.md`), su `paintEvent` pedía los colores con
+     `tokensDe(pielGuardada())`. Parece lo mismo que preguntar por la piel actual y no lo es:
+     `pielGuardada()` lee los **ajustes del usuario**, no lo que se aplicó.
+
+     Los dos valores se separan en dos momentos: justo después de cambiar de piel y antes de
+     guardar, y en **cualquier banco** que aplique una piel sin tocar los ajustes. El
+     resultado, cazado por el retrato: **el mapa salía claro dentro de una ventana oscura**,
+     sin dar ningún error. En la aplicación real coincidirían casi siempre, que es lo que lo
+     habría dejado ahí durante meses.
+
+     Arreglado con `tokensActuales()`, que devuelve los de la última piel **aplicada**. Y la
+     regla que queda: **un widget que se pinta a mano nunca consulta la preferencia — mira lo
+     que está puesto.** El resto de la ventana no tenía el problema porque hereda de la
+     paleta de Qt, que sí es la aplicada.
+
+121. **Las cuatro disposiciones que habíamos dibujado eran una sola.** Al maquetar cómo
+     conviven el mapa del disco y el visor de bytes salieron cuatro pantallas —conmutador,
+     vinculado, lente, minimapa— y la discusión iba sobre cuál elegir. Juan separó lo que
+     estaba mezclado: unas son **disposiciones** (se eligen una vez, según la tarea) y la
+     lente es una **herramienta** (se usa todo el rato). Y de ahí salió lo demás.
+
+     Puestas una al lado de otra bajo esa luz, las tres disposiciones **eran la misma
+     pantalla con el divisor en otro sitio**:
+
+     | disposición | = |
+     |---|---|
+     | «Vinculado» | horizontal, 40 % al mapa |
+     | «Minimapa» | vertical, 20 % al mapa |
+     | «Solo mapa» / «Solo bytes» | 100 % / 0 % |
+     | «Conmutador» | el atajo que salta entre 0 y 100 |
+
+     Un mecanismo cubre las cuatro. Y **borra media pantalla de preferencias**: ya no hay que
+     preguntarle a nadie qué disposición quiere. Está probado en `test_divisor`, que llega a
+     las cuatro sin ningún caso especial — que es lo que convierte la afirmación en un hecho.
+
+     La lección de método: **cuando aparecen N opciones que hay que "elegir", conviene mirar
+     si no son N posiciones de una sola cosa.** Elegir entre cuatro pantallas es un problema
+     de producto; mover un divisor no es un problema.
+
+     Dos trampas de `QSplitter` que salieron por el camino y no dan error ninguna: un reparto
+     pedido **antes de que el widget tenga tamaño** se ignora en silencio (Qt reparte por
+     `sizeHint` y la preferencia guardada parece no aplicarse), y **«divisor horizontal» es
+     `Qt::Vertical`** — el nombre describe la barra, no la dirección en que se apilan los
+     paneles, así que confundirlos deja el giro al revés sin quejarse.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

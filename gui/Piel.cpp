@@ -89,7 +89,13 @@ Piel pielEfectiva(Piel p) {
 	return Piel::Claro;
 }
 
+// La ultima piel aplicada de verdad. No es lo mismo que la guardada (ver Piel.h).
+static Piel g_piel_puesta = Piel::Sistema;
+
+PielTokens tokensActuales() { return tokensDe(g_piel_puesta); }
+
 void aplicaPiel(QApplication &app, Piel p) {
+	g_piel_puesta = p;
 	const PielTokens t = tokensDe(p);
 	const bool oscuro = pielEfectiva(p) == Piel::Oscuro;
 

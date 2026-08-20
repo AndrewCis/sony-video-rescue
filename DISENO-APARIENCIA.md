@@ -2,7 +2,8 @@
 
 > Escrito el **2026-08-20**. Nace de ocho propuestas visuales que Juan revisó una por una
 > (canvas publicados abajo). Es una **especificación de producto**, no código: nada de esto
-> existe todavía en la GUI salvo lo que se indica en §7.
+> existe todavía en la GUI salvo lo que se indica en §7 — donde ya hay **tres piezas
+> construidas** (la piel, el divisor y el mapa con sus tres estados).
 
 ---
 
@@ -307,8 +308,8 @@ Por coste creciente y por cuánto desbloquea cada pieza:
 | # | pieza | por qué en este orden |
 |---|---|---|
 | 1 | ✅ **HECHO** (2026-08-20) — Las dos pieles + el conmutador de tema | Es tokens y CSS. No toca lógica y ya está especificado al valor exacto |
-| 2 | El divisor (§3.2) | Absorbe cuatro disposiciones de golpe. Es la mejor relación esfuerzo/resultado |
-| 3 | El mapa con columnas ajustables + la muesca (§3.3, §3.4) | Necesita el divisor puesto para saber qué sitio tiene. La muesca entra aquí: es una esquina de color, no una función aparte |
+| 2 | ✅ **HECHO** (2026-08-20) — El divisor (§3.2) | Absorbe cuatro disposiciones de golpe. Es la mejor relación esfuerzo/resultado |
+| 3 | ⚠️ **a medias** — El mapa con columnas ajustables + la muesca (§3.3, §3.4) | Hecho: la rejilla que se ajusta al ancho, los tres estados y la muesca. Falta elegir columnas a mano y el tamaño de celda. Necesita el divisor puesto para saber qué sitio tiene. La muesca entra aquí: es una esquina de color, no una función aparte |
 | 4 | **El zoom recursivo con su fondo declarado (§3.4)** | Es lo que hace útil a la muesca. Y el fondo —«aquí se acaba lo que el mapa sabe»— entra con él, no después: sin el aviso, el zoom miente |
 | 5 | La lupa ×3 (§3.5) | La favorita, y la que más se nota. Va después porque necesita el mapa asentado |
 | 6 | Los aumentos ×1 y ×2 | Necesitan leer el `moov` desde la imagen — eso ya existe (`mp4meta.h`) |
@@ -359,6 +360,7 @@ siempre con otra cara: *una medida global no ve un fallo local*.
 | Los bytes de un offset concreto | ✅ lectura por rango | `FileRead::getPtrAt` |
 | La estructura en `×2` (ftyp/mdat/moov) | ✅ | `mp4meta.cpp`, `readMediaMeta` |
 | Las dos pieles y su conmutador | ✅ v0.5 | `gui/Piel.{h,cpp}`, menú Apariencia |
+| El divisor y el mapa con sus tres estados | ✅ v0.5 | `gui/PanelDividido.{h,cpp}`, `gui/MapaModelo.{h,cpp}`, `gui/VentanaMedio.{h,cpp}`, menú Ver |
 | **El lienzo con zoom, el divisor y la lupa** | ❌ | **todo por construir, en `gui/`** |
 
 O sea: **los datos están todos**. Lo que falta es la superficie que los dibuje.
