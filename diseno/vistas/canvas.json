@@ -1,14 +1,17 @@
 {
   "artboards": [
+    { "file": "Zoom.dc.html", "x": 0, "y": -840, "w": 900, "h": 700, "title": "9 · Zoom recursivo ⭐" },
     { "file": "Main.dc.html", "x": 0, "y": 0, "w": 900, "h": 700, "title": "5 · Preferencias" },
     { "file": "Divisor.dc.html", "x": 980, "y": 0, "w": 900, "h": 700, "title": "6 · Un divisor" },
     { "file": "Lupa.dc.html", "x": 0, "y": 800, "w": 900, "h": 700, "title": "7 · La lupa" },
     { "file": "Fijadas.dc.html", "x": 980, "y": 800, "w": 900, "h": 700, "title": "8 · Lupas fijadas" }
   ],
   "annotations": [
+    { "id": "zoom-idea", "x": 980, "y": -840, "w": 350, "text": "IDEA DE JUAN: la celda con muesca se pulsa y BAJA UN NIVEL.\n\nEntra en el cuadro de arriba y pulsa los que tienen la esquina roja. Sube con la miga de pan.\n\nCon 80 cuadros por nivel:\ndisco 599 GB → 8 GB → 100 MB → 1,26 MB → 15,7 KB\n\nCuatro saltos y estás en el byte." },
+    { "id": "zoom-limite", "x": 980, "y": -520, "w": 350, "text": "Y EL LÍMITE, que es lo que la hace honesta:\n\nel clonado midió en bloques de 64 KB, así que por debajo de eso el mapa NO SABE MÁS. Seguir dividiendo daría cuadrados creíbles y vacíos — exactamente el fallo que este proyecto lleva 118 trampas persiguiendo.\n\nEn la maqueta el aviso se pone rojo cuando llegas ahí." },
     { "id": "la-idea", "x": -430, "y": 0, "w": 350, "text": "TU IDEA, LLEVADA MÁS LEJOS\n\nSeparaste dos cosas que yo tenía mezcladas:\n\n· DISPOSICIÓN — cómo se reparten mapa y bytes. Se elige una vez.\n· HERRAMIENTA — la lupa. Se usa todo el rato, en cualquier disposición.\n\nLas cuatro de aquí salen de esa separación." },
     { "id": "tension", "x": -430, "y": 330, "w": 350, "text": "5 y 6 son RIVALES, no complementarias.\n\n5 pregunta al usuario qué disposición quiere.\n6 dice que no hace falta preguntar: es la misma pantalla con el divisor movido.\n\nElegir 6 borra la mitad de la pantalla de preferencias." },
     { "id": "conecta", "x": -430, "y": 620, "w": 350, "text": "La 8 se engancha con algo que el motor YA HACE: '-recovery-plan' calcula qué merece releerse de un disco moribundo. Las marcas de la lupa son ese plan, dibujado." }
   ],
-  "launch": { "view": "canvas" }
+  "launch": { "view": "focused", "file": "Zoom.dc.html" }
 }

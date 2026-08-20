@@ -1,0 +1,264 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+  <style>
+    body { margin: 0; }
+    a { color: var(--rojo); } a:hover { color: var(--ink); }
+    [data-tema="claro"] {
+      --papel: oklch(0.99 0 0); --panel: oklch(0.96 0 0); --ink: oklch(0.15 0 0);
+      --tenue: oklch(0.52 0 0); --linea: oklch(0.15 0 0); --rojo: oklch(0.55 0.22 25);
+      --sano: oklch(0.78 0 0); --inv-bg: oklch(0.15 0 0); --inv-ink: oklch(0.99 0 0);
+    }
+    [data-tema="oscuro"] {
+      --papel: oklch(0.13 0 0); --panel: oklch(0.185 0 0); --ink: oklch(0.97 0 0);
+      --tenue: oklch(0.62 0 0); --linea: oklch(0.97 0 0); --rojo: oklch(0.66 0.21 25);
+      --sano: oklch(0.36 0 0); --inv-bg: oklch(0.97 0 0); --inv-ink: oklch(0.13 0 0);
+    }
+  </style>
+</helmet>
+
+<div data-tema="{{tema}}" style="width: 900px; height: 700px; background: var(--papel); color: var(--ink); font-family: 'Space Mono', monospace; display: flex; flex-direction: column; box-sizing: border-box;">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; border-bottom: 3px solid var(--linea); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;">
+    <span>Idea 9 · Zoom recursivo</span>
+    <span style="background: var(--rojo); color: oklch(0.99 0 0); padding: 3px 9px;">La muesca invita, el zoom responde</span>
+  </div>
+
+  <div style="padding: 13px 22px 11px; border-bottom: 3px solid var(--linea); display: flex; align-items: center; justify-content: space-between; gap: 14px;">
+    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;">
+      <sc-for list="{{ miga }}" as="m" hint-placeholder-count="2">
+        <div onClick="{{ m.pick }}" style="display: flex; align-items: center; gap: 6px;">
+          <span style="padding: 4px 9px; font-size: 10.5px; cursor: pointer; border: 2px solid var(--linea); background: {{ m.bg }}; color: {{ m.fg }};">{{ m.txt }}</span>
+          <span style="color: var(--tenue); font-size: 11px; display: {{ m.flecha }};">›</span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: flex; border: 2px solid var(--linea); flex-shrink: 0;">
+      <div onClick="{{ ponClaro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgClaro }}; color: {{ fgClaro }};">CLARO</div>
+      <div onClick="{{ ponOscuro }}" style="padding: 5px 11px; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; background: {{ bgOscuro }}; color: {{ fgOscuro }};">OSCURO</div>
+    </div>
+  </div>
+
+  <div style="padding: 12px 22px 0; display: flex; align-items: baseline; justify-content: space-between;">
+    <span style="font-size: 10px; letter-spacing: 0.14em; color: var(--tenue);">NIVEL {{ nivel }} · 1 CUADRO = {{ porCelda }}</span>
+    <span style="font-size: 10px; color: {{ colorFuente }};">{{ fuente }}</span>
+  </div>
+
+  <div style="margin: 10px 22px 0; border: 3px solid var(--linea); padding: 13px; height: 232px; box-sizing: border-box; overflow: hidden;">
+
+    <sc-if value="{{ hayRejilla }}" hint-placeholder-val="{{ true }}">
+      <div style="display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px;">
+        <sc-for list="{{ celdas }}" as="c" hint-placeholder-count="40">
+          <div onClick="{{ c.pick }}" style="aspect-ratio: 1; background: {{ c.color }}; cursor: {{ c.cursor }}; position: relative; outline: {{ c.marco }}; outline-offset: 1px;">
+            <span style="position: absolute; top: 0; right: 0; width: 40%; height: 40%; background: {{ c.muesca }};"></span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ hayBytes }}" hint-placeholder-val="{{ false }}">
+      <div style="font-size: 11.5px; line-height: 1.95;">
+        <sc-for list="{{ lineas }}" as="l" hint-placeholder-count="6">
+          <div style="display: flex; gap: 14px; background: {{ l.fondo }}; color: {{ l.tinta }}; margin: 0 -13px; padding: 0 13px;">
+            <span style="color: {{ l.tintaOff }};">{{ l.off }}</span><span>{{ l.hex }}</span><span style="color: {{ l.tintaOff }};">{{ l.ascii }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+  </div>
+
+  <div style="margin: 11px 22px 0; display: flex; gap: 17px; font-size: 10px; color: var(--tenue); align-items: center;">
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--sano); display: inline-block;"></span>LEÍDO</span>
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--rojo); display: inline-block;"></span>TODO ILEGIBLE</span>
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--sano); display: inline-block; position: relative;"><span style="position: absolute; top: 0; right: 0; width: 40%; height: 40%; background: var(--rojo);"></span></span>ALGO ROTO · entra</span>
+    <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; background: var(--ink); display: inline-block;"></span>VÍDEO</span>
+  </div>
+
+  <div style="margin: 12px 22px 0; border: 3px solid {{ bordeAviso }}; padding: 10px 13px; font-size: 11px; line-height: 1.55; color: {{ tintaAviso }}; background: {{ fondoAviso }};">
+    {{ aviso }}
+  </div>
+
+  <div style="margin-top: auto; border-top: 3px solid var(--linea); padding: 14px 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;">
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">POR QUÉ</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6;">La celda ambigua deja de ser un compromiso: si dudas, entras. Tres saltos y estás en el byte.</p>
+    </div>
+    <div>
+      <div style="font-size: 10px; letter-spacing: 0.14em; margin-bottom: 6px; color: var(--tenue);">A CAMBIO DE</div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.6; color: var(--tenue);">Hay un fondo real: por debajo de lo que el mapa midió, seguir dividiendo serían cuadrados creíbles y vacíos.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"tema":{"editor":"enum","options":["claro","oscuro"],"default":"claro"}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    // Cada entrada de la ruta es el indice de celda por el que se bajo.
+    this.state = { tema: null, ruta: [] };
+  }
+  renderVals() {
+    const tema = this.state.tema ?? this.props.tema ?? 'claro';
+    const ruta = this.state.ruta;
+    const nivel = ruta.length;
+
+    const TOTAL = 643171352576;        // los 599 GB del clon real
+    const CELDAS = 80;                 // 40 x 2 por pantalla
+    const GRANO_MAPA = 65536;          // lo mas fino que midio el clonador: 64 KB
+
+    // Donde empieza y cuanto abarca lo que se esta mirando.
+    let base = 0;
+    let span = TOTAL;
+    for (const i of ruta) { span = span / CELDAS; base = base + i * span; }
+    const porCelda = span / CELDAS;
+
+    const tam = (b) => {
+      if (b >= 1073741824) return (b / 1073741824).toFixed(b >= 10737418240 ? 0 : 1) + ' GB';
+      if (b >= 1048576) return (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + ' MB';
+      if (b >= 1024) return (b / 1024).toFixed(b >= 10240 ? 0 : 1) + ' KB';
+      return Math.round(b) + ' B';
+    };
+    const hx = (n) => Math.round(n).toString(16).padStart(10, '0');
+
+    // El dano real del clon, en offsets absolutos. Dos islas y una esquirla pequena
+    // metida dentro de una zona por lo demas sana — que es el caso que hace falta para
+    // que el zoom sirva de algo.
+    const danos = [
+      [16000000000, 24000000000],
+      [104300000000, 104900000000],
+      [402653184000, 402653184000 + 1048576],   // 1 MB suelto: la esquirla
+      [500000000000, 501000000000],
+    ];
+    const videos = [
+      [30000000000, 96000000000],
+      [180000000000, 260000000000],
+      [402000000000, 440000000000],
+      [560000000000, 599000000000],
+    ];
+    const solapa = (a0, a1, r) => a0 < r[1] && a1 > r[0];
+    const dentro = (a0, a1, r) => a0 >= r[0] && a1 <= r[1];
+
+    // Por debajo del grano del mapa no hay mas resolucion que dar. Decirlo es la
+    // diferencia entre una herramienta honesta y una que dibuja cuadrados bonitos.
+    const bajoElGrano = porCelda < GRANO_MAPA;
+    const hayBytes = span <= GRANO_MAPA;
+
+    const celdas = [];
+    if (!hayBytes) {
+      for (let i = 0; i < CELDAS; i++) {
+        const a0 = base + i * porCelda;
+        const a1 = a0 + porCelda;
+        const roto = danos.filter((r) => solapa(a0, a1, r));
+        const todoRoto = roto.some((r) => dentro(a0, a1, r));
+        const algoRoto = roto.length > 0 && !todoRoto;
+        const conVideo = videos.some((r) => solapa(a0, a1, r));
+
+        let color = 'var(--sano)';
+        if (todoRoto) color = 'var(--rojo)';
+        else if (conVideo) color = 'var(--ink)';
+
+        celdas.push({
+          color,
+          // LA MUESCA: tamano FIJO, no proporcional. Dice "aqui hay algo roto" sin
+          // pretender decir cuanto — para eso se entra.
+          muesca: algoRoto ? 'var(--rojo)' : 'transparent',
+          marco: 'none',
+          cursor: bajoElGrano ? 'not-allowed' : 'zoom-in',
+          pick: () => {
+            if (bajoElGrano) return;
+            this.setState({ ruta: this.state.ruta.concat([i]) });
+          },
+        });
+      }
+    }
+
+    // Al fondo del todo: los bytes de verdad.
+    const rotoAqui = danos.some((r) => solapa(base, base + span, r));
+    const cuerpo = rotoAqui
+      ? [
+          ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'],
+          ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'],
+          ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'],
+          ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'],
+          ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'],
+          ['00 00 00 00 00 00 00 00 00 00 00 00', 'ILEGIBLE'],
+        ]
+      : [
+          ['00 00 00 18 66 74 79 70 71 74 20 20', '····ftypqt··'],
+          ['20 05 03 00 71 74 20 20 00 00 00 08', '····qt······'],
+          ['77 69 64 65 00 3f a2 c1 6d 64 61 74', 'wide·?··mdat'],
+          ['00 00 00 02 09 10 00 00 1a 41 65 88', '········Ae·'],
+          ['84 00 21 ff 9c 3e 12 b0 47 aa 6d 01', '··!··>··G·m·'],
+          ['e2 5b 90 37 c4 08 7f a6 1d 63 b8 24', '·[·7·····c·$'],
+        ];
+    const lineas = cuerpo.map((c, k) => ({
+      off: hx(base + k * 12),
+      hex: c[0],
+      ascii: c[1],
+      fondo: rotoAqui ? 'var(--rojo)' : 'transparent',
+      tinta: rotoAqui ? 'oklch(0.99 0 0)' : 'var(--ink)',
+      tintaOff: rotoAqui ? 'oklch(0.99 0 0)' : 'var(--tenue)',
+    }));
+
+    // La miga de pan es tambien el camino de vuelta.
+    const miga = [{ txt: 'DISCO · 599 GB', nivel: 0 }];
+    let b2 = 0, s2 = TOTAL;
+    for (let k = 0; k < ruta.length; k++) {
+      s2 = s2 / CELDAS;
+      b2 = b2 + ruta[k] * s2;
+      miga.push({ txt: tam(s2) + ' · ' + hx(b2), nivel: k + 1 });
+    }
+    const migaVals = miga.map((m, k) => ({
+      txt: m.txt,
+      bg: k === nivel ? 'var(--inv-bg)' : 'transparent',
+      fg: k === nivel ? 'var(--inv-ink)' : 'var(--ink)',
+      flecha: k === miga.length - 1 ? 'none' : 'inline',
+      pick: () => this.setState({ ruta: this.state.ruta.slice(0, m.nivel) }),
+    }));
+
+    let aviso, bordeAviso, tintaAviso, fondoAviso;
+    if (hayBytes) {
+      aviso = 'Fondo del recorrido: aquí ya son bytes leídos de la imagen, no estimaciones.';
+      bordeAviso = 'var(--linea)'; tintaAviso = 'var(--ink)'; fondoAviso = 'transparent';
+    } else if (bajoElGrano) {
+      aviso = 'AQUÍ SE ACABA LO QUE EL MAPA SABE. El clonado midió en bloques de 64 KB, y un '
+            + 'cuadro de aquí sería más pequeño que eso: seguir dividiendo daría cuadrados '
+            + 'creíbles y vacíos. Para bajar más hay que leer la imagen.';
+      bordeAviso = 'var(--rojo)'; tintaAviso = 'oklch(0.99 0 0)'; fondoAviso = 'var(--rojo)';
+    } else {
+      aviso = 'Las celdas con muesca tienen daño DENTRO, pero no entero. Pulsa una para bajar '
+            + 'un nivel y ver dónde está exactamente.';
+      bordeAviso = 'var(--linea)'; tintaAviso = 'var(--tenue)'; fondoAviso = 'transparent';
+    }
+
+    const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
+    const pasivo = { bg: 'transparent', fg: 'var(--ink)' };
+    const t = tema === 'oscuro' ? [pasivo, activo] : [activo, pasivo];
+
+    return {
+      tema, celdas, lineas,
+      miga: migaVals,
+      nivel,
+      porCelda: hayBytes ? '12 B por línea' : tam(porCelda),
+      hayRejilla: !hayBytes,
+      hayBytes,
+      fuente: hayBytes ? 'leído de la imagen' : bajoElGrano ? 'sin más resolución' : 'mapa del clonado',
+      colorFuente: bajoElGrano && !hayBytes ? 'var(--rojo)' : 'var(--tenue)',
+      aviso, bordeAviso, tintaAviso, fondoAviso,
+      ponClaro: () => this.setState({ tema: 'claro' }),
+      ponOscuro: () => this.setState({ tema: 'oscuro' }),
+      bgClaro: t[0].bg, fgClaro: t[0].fg,
+      bgOscuro: t[1].bg, fgOscuro: t[1].fg,
+    };
+  }
+}
+</script>
+</body>
+</html>

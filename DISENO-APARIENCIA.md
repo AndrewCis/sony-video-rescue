@@ -28,7 +28,10 @@ Antes de eso estaban mezcladas: la lupa se había dibujado como si fuera una vis
 |---|---|
 | [Identidad del Rescate](https://claude.ai/code/artifact/b115ec19-cea4-4d33-aa40-70c2bf44c2e6) | las cuatro direcciones visuales (A Vestigio · B Ámbar · **C Sector** ✅ · D Revelar) |
 | [Sector · Mapa y Bytes](https://claude.ai/code/artifact/a54ae63e-2d9b-48ae-b8f1-1d744a686a58) | 1 Conmutador · **2 Vinculado** · **3 Lente** · **4 Minimapa** · las dos pieles |
-| [Vistas y Lupa](https://claude.ai/code/artifact/4a5e9c68-03c4-4d40-9240-eb1d15fae1ac) | 5 Preferencias · **6 Un divisor** · **7 La lupa** ⭐ · **8 Lupas fijadas** |
+| [Vistas y Lupa](https://claude.ai/code/artifact/4a5e9c68-03c4-4d40-9240-eb1d15fae1ac) | 5 Preferencias · **6 Un divisor** · **7 La lupa** ⭐ · **8 Lupas fijadas** · **9 Zoom recursivo** ⭐ |
+
+Los artboards **funcionan de verdad**: se puede pulsar el tema, mover el divisor, cambiar el
+aumento de la lupa, fijar marcas y bajar niveles en el zoom. No son capturas.
 
 Lo que Juan retuvo: **6, 7 y 8**, con la 7 como favorita, y todo gobernado desde una
 pantalla de **Apariencia**.
@@ -122,26 +125,70 @@ más**. Y en una tira estrecha las columnas extra caben: el ancho sobra, el alto
 **El «ajustar» por defecto** calcula cuántas columnas (o filas) caben con el tamaño de celda
 elegido y usa todas — que es literalmente lo que Juan pidió: llenar los espacios vacíos.
 
-### 3.4 · La celda parcialmente dañada — **la decisión que falta**
+### 3.4 · La celda parcialmente dañada — **resuelta: muesca + zoom recursivo**
 
-Este es el punto delicado de todo el apartado, y **no está decidido**.
-
-Si una celda son 18 GB y solo 1 MB está roto, ¿de qué color se pinta? Las tres respuestas
-posibles y lo que cuesta cada una:
+Este era el punto delicado del apartado. Si una celda son 18 GB y solo 1 MB está roto, ¿de
+qué color se pinta? Las tres respuestas posibles y lo que cuesta cada una:
 
 | opción | qué hace | el problema |
 |---|---|---|
 | **Todo o nada** | roja si tiene un solo byte malo | **exagera brutalmente**: un disco con daño disperso sale rojo entero y el mapa deja de decir nada |
 | **Proporcional** | mezcla de color según el % dañado | **esconde el daño pequeño**: 1 MB de 18 GB es un rosa invisible, y ese 1 MB puede llevarse un clip entero |
-| **Marcada** | gris de fondo + una muesca roja de tamaño fijo en la esquina | dos lenguajes visuales en la misma celda, más difícil de leer de un vistazo |
+| **Marcada** | gris de fondo + una muesca roja de **tamaño fijo** en la esquina | dos lenguajes visuales en la misma celda |
 
-**Recomendación: la marcada.** Es la única que no miente en ninguno de los dos extremos, y
-encaja con la línea del proyecto — *freeze beats glitch, and honesty beats both*. Una celda
-tiene que poder decir «aquí hay daño» **y** «pero es poco» sin que una cosa tape a la otra.
+Se eligió **la marcada**, y Juan añadió lo que la completa: **la celda con muesca se pulsa y
+baja un nivel**. Y ahí la pregunta cambia de naturaleza — la celda ya no tiene que resolver
+la ambigüedad, solo tiene que **señalarla**:
 
-Es exactamente la familia de las trampas 89 y 93 de la BITÁCORA: **un porcentaje de bytes
-dañados no predice cuánto vídeo se pierde**, y un dato que no se pudo leer no absuelve a
-nadie. Pintar 18 GB de rojo por 1 MB roto es el mismo error con otra cara.
+> La muesca invita, el zoom responde. La muesca dice «aquí dentro hay algo roto» sin
+> pretender decir cuánto; para saber cuánto, se entra.
+
+Eso es lo que la hace honesta en los dos extremos, y es la línea del proyecto —
+*freeze beats glitch, and honesty beats both*. La muesca es **de tamaño fijo a propósito**:
+si creciera con el porcentaje volvería a ser la opción proporcional con otro nombre.
+
+**Y el zoom es recursivo**: cada nivel reparte lo que estabas mirando entre las mismas
+celdas, así que baja muy deprisa. Con 80 celdas por pantalla y los 599 GB del clon real:
+
+| nivel | 1 cuadro son | fuente del dato |
+|---|---|---|
+| 0 | **8,0 GB** | el mapa del clonado |
+| 1 | **100 MB** | el mapa del clonado |
+| 2 | **1,26 MB** | el mapa del clonado |
+| 3 | **15,7 KB** | ⚠️ **por debajo del grano del mapa** |
+| 4 | 196 B | hay que leer la imagen |
+
+**Cuatro saltos y estás en el byte.** Y la miga de pan del recorrido es también el camino de
+vuelta: `DISCO 599 GB › 8,0 GB › 100 MB › 1,26 MB`, cada tramo con su offset.
+
+#### El límite, que es la parte importante
+
+**El mapa del clonado se midió en bloques de 64 KB** (`clonar.ps1` escribe entradas de
+4 MB y 64 KB; ver `readDamageMap`). Por debajo de eso **el mapa no sabe más**, y seguir
+dividiendo produciría cuadrados perfectamente creíbles y **vacíos de información**.
+
+Eso es exactamente la familia de fallo que este proyecto lleva 118 trampas persiguiendo:
+*datos falsos que se leen sin dar error*. Así que el zoom tiene un fondo declarado y el
+programa lo dice en vez de disimularlo:
+
+- **Niveles 0-2** — sale del mapa del clonado. Gratis: ya está en memoria.
+- **Nivel 3 en adelante** — el mapa no alcanza. Hay que **leer la imagen de verdad**, y eso
+  cuesta E/S. En un disco moribundo, leer tiene precio.
+- **Cuando ni eso** — se dice. No se dibuja una rejilla que no significa nada.
+
+En la maqueta (idea 9) el aviso de pie **se pone rojo** al llegar a ese fondo, y las celdas
+dejan de ser pulsables. Es el mismo criterio que el informe de regiones a cero: cuando no se
+puede distinguir, se dice que no se puede distinguir.
+
+#### Lo que queda por decidir de esto
+
+1. **Si el nivel 3+ lee la imagen automáticamente o lo pide.** En un disco que falla, una
+   lectura no solicitada no es gratis. Propuesta: pedirlo, con el coste a la vista.
+2. **Cuántas celdas por nivel.** 80 da cuatro saltos; 320 (40×8) daría tres, pero cada celda
+   más pequeña es más difícil de acertar con el ratón.
+3. **Si el zoom y la lupa comparten gesto.** Son intenciones distintas —«echar un ojo» vs
+   «meterme aquí»— así que probablemente no: la lupa en clic simple, el zoom en la muesca o
+   en doble clic.
 
 ### 3.5 · La lupa
 
@@ -192,13 +239,20 @@ todo este documento donde la interfaz se conecta con motor que ya existe.
 4. La **lupa es una herramienta**, no una vista, y funciona sobre cualquier disposición.
 5. La tira del mapa admite **varias columnas o filas**, no una sola.
 6. Todo se gobierna desde **una** pantalla de Apariencia.
+7. **La celda ambigua se resuelve con muesca de tamaño fijo + zoom recursivo** (§3.4): la
+   muesca señala, el zoom responde. Y el zoom **tiene fondo declarado** — por debajo del
+   grano del mapa (64 KB) el programa lo dice en vez de dibujar cuadrados vacíos.
 
 ### Sin decidir
 
-1. **Cómo se pinta una celda parcialmente dañada** (§3.4). Es la más importante de las tres.
-2. **Cómo se señala el divisor la primera vez** para que se descubra.
-3. Si «seguir al sistema» entra en la primera versión del tema o se deja para después.
-4. Si las marcas fijadas sobreviven al cerrar el programa, o son de la sesión.
+1. **Si el zoom por debajo del grano lee la imagen solo o lo pide.** En un disco que falla,
+   una lectura no solicitada no es gratis. Es la que queda con más peso.
+2. **Cuántas celdas por nivel** — 80 da cuatro saltos hasta el byte; 320 daría tres, con
+   celdas más difíciles de acertar.
+3. **Cómo se señala el divisor la primera vez** para que se descubra.
+4. Si el zoom y la lupa comparten gesto (probablemente no: son intenciones distintas).
+5. Si «seguir al sistema» entra en la primera versión del tema o se deja para después.
+6. Si las marcas fijadas sobreviven al cerrar el programa, o son de la sesión.
 
 ---
 
@@ -224,8 +278,8 @@ Por coste creciente y por cuánto desbloquea cada pieza:
 |---|---|---|
 | 1 | Las dos pieles + el conmutador de tema | Es tokens y CSS. No toca lógica y ya está especificado al valor exacto |
 | 2 | El divisor (§3.2) | Absorbe cuatro disposiciones de golpe. Es la mejor relación esfuerzo/resultado |
-| 3 | El mapa con columnas ajustables (§3.3) | Necesita el divisor puesto para saber qué sitio tiene |
-| 4 | **La decisión de la celda parcial (§3.4)** | Bloquea al 3 en cuanto haya datos reales dentro |
+| 3 | El mapa con columnas ajustables + la muesca (§3.3, §3.4) | Necesita el divisor puesto para saber qué sitio tiene. La muesca entra aquí: es una esquina de color, no una función aparte |
+| 4 | **El zoom recursivo con su fondo declarado (§3.4)** | Es lo que hace útil a la muesca. Y el fondo —«aquí se acaba lo que el mapa sabe»— entra con él, no después: sin el aviso, el zoom miente |
 | 5 | La lupa ×3 (§3.5) | La favorita, y la que más se nota. Va después porque necesita el mapa asentado |
 | 6 | Los aumentos ×1 y ×2 | Necesitan leer el `moov` desde la imagen — eso ya existe (`mp4meta.h`) |
 | 7 | Marcas fijadas (§3.6) | Solo vale la pena con el plan de relectura enganchado de verdad |
