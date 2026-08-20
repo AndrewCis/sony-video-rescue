@@ -2,3 +2,8 @@ build*/
 .qtcreator/
 *.user
 despues.txt
+
+# Retratos que genera piel_shot: son artefactos, se rehacen corriendo el banco.
+# Versionarlos mete ruido binario en cada tanda y no aporta nada que el banco no diga.
+medio-*.png
+piel-*.png
