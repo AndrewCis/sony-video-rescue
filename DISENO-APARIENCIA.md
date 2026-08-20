@@ -176,19 +176,45 @@ programa lo dice en vez de disimularlo:
   cuesta E/S. En un disco moribundo, leer tiene precio.
 - **Cuando ni eso** — se dice. No se dibuja una rejilla que no significa nada.
 
-En la maqueta (idea 9) el aviso de pie **se pone rojo** al llegar a ese fondo, y las celdas
-dejan de ser pulsables. Es el mismo criterio que el informe de regiones a cero: cuando no se
-puede distinguir, se dice que no se puede distinguir.
+En la maqueta (idea 9) el aviso de pie **se pone rojo** al llegar a ese fondo. Es el mismo
+criterio que el informe de regiones a cero: cuando no se puede distinguir, se dice.
+
+#### La lectura se pide, con el coste delante — **decidido**
+
+Bajar del nivel 3 obliga a leer el disco, y **eso no se hace a espaldas de nadie**: en un
+medio que ya falla, una lectura no solicitada puede estar forzando justo la zona mala solo
+porque alguien tenía curiosidad. Así que se pide.
+
+**Y el dato que de verdad decide no son los bytes: es el TIEMPO.** Esto salió de medir el
+disco `P:` durante el rescate: sus eventos de bloque defectuoso salían **uno cada tres
+segundos**, o sea que cada sector que el disco no puede dar cuesta segundos de reintentos
+antes de rendirse. Un tamaño en KB no dice nada de eso.
+
+Por eso la petición enseña **tres cosas, no una**, y cambia según dónde apuntes:
+
+| | zona que se clonó bien | zona que **ya falló** |
+|---|---|---|
+| tamaño | 15,7 KB | 15,7 KB |
+| **tarda** | menos de 1 s | **hasta 3 min** |
+| **el disco** | sin riesgo | **lo fuerza** |
+| texto | «El mapa no llega a este detalle» | «**Esta zona YA FALLÓ al clonar.** Releerla obliga al disco a reintentar sobre los sectores que no pudo dar, y eso es lo que más lo desgasta» |
+
+**La misma cantidad de bytes, dos decisiones completamente distintas.** Enseñar solo el
+tamaño las haría parecer iguales.
+
+Y una casilla: **«no volver a preguntar en zonas sanas»**. Es deliberadamente estrecha —
+no es «no preguntar nunca». Bajar veinte veces por sitios sanos y que pregunte veinte veces
+es tortura; que deje de avisar cuando vas a forzar el disco es otra cosa. **La zona rota
+pregunta siempre.**
 
 #### Lo que queda por decidir de esto
 
-1. **Si el nivel 3+ lee la imagen automáticamente o lo pide.** En un disco que falla, una
-   lectura no solicitada no es gratis. Propuesta: pedirlo, con el coste a la vista.
-2. **Cuántas celdas por nivel.** 80 da cuatro saltos; 320 (40×8) daría tres, pero cada celda
+1. **Cuántas celdas por nivel.** 80 da cuatro saltos; 320 (40×8) daría tres, pero cada celda
    más pequeña es más difícil de acertar con el ratón.
-3. **Si el zoom y la lupa comparten gesto.** Son intenciones distintas —«echar un ojo» vs
+2. **Si el zoom y la lupa comparten gesto.** Son intenciones distintas —«echar un ojo» vs
    «meterme aquí»— así que probablemente no: la lupa en clic simple, el zoom en la muesca o
    en doble clic.
+3. **Si lo ya leído se recuerda** entre sesiones, para no volver a cobrar la misma lectura.
 
 ### 3.5 · La lupa
 
@@ -243,14 +269,18 @@ todo este documento donde la interfaz se conecta con motor que ya existe.
    muesca señala, el zoom responde. Y el zoom **tiene fondo declarado** — por debajo del
    grano del mapa (64 KB) el programa lo dice en vez de dibujar cuadrados vacíos.
 
+8. **La lectura por debajo del grano se PIDE, con el coste delante** (§3.4), y el coste que
+   se enseña incluye **el tiempo y el desgaste**, no solo los bytes: los mismos 15,7 KB son
+   «menos de 1 s, sin riesgo» en una zona sana y «hasta 3 min, lo fuerza» en una que ya
+   falló. La casilla de no volver a preguntar vale **solo para las zonas sanas**.
+
 ### Sin decidir
 
-1. **Si el zoom por debajo del grano lee la imagen solo o lo pide.** En un disco que falla,
-   una lectura no solicitada no es gratis. Es la que queda con más peso.
-2. **Cuántas celdas por nivel** — 80 da cuatro saltos hasta el byte; 320 daría tres, con
+1. **Cuántas celdas por nivel** — 80 da cuatro saltos hasta el byte; 320 daría tres, con
    celdas más difíciles de acertar.
-3. **Cómo se señala el divisor la primera vez** para que se descubra.
-4. Si el zoom y la lupa comparten gesto (probablemente no: son intenciones distintas).
+2. **Cómo se señala el divisor la primera vez** para que se descubra.
+3. Si el zoom y la lupa comparten gesto (probablemente no: son intenciones distintas).
+4. Si lo ya leído se recuerda entre sesiones, para no cobrar dos veces la misma lectura.
 5. Si «seguir al sistema» entra en la primera versión del tema o se deja para después.
 6. Si las marcas fijadas sobreviven al cerrar el programa, o son de la sesión.
 

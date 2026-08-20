@@ -51,7 +51,7 @@
     <span style="font-size: 10px; color: {{ colorFuente }};">{{ fuente }}</span>
   </div>
 
-  <div style="margin: 10px 22px 0; border: 3px solid var(--linea); padding: 13px; height: 232px; box-sizing: border-box; overflow: hidden;">
+  <div style="margin: 10px 22px 0; border: 3px solid var(--linea); padding: 13px; height: 232px; box-sizing: border-box; overflow: visible; position: relative;">
 
     <sc-if value="{{ hayRejilla }}" hint-placeholder-val="{{ true }}">
       <div style="display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px;">
@@ -70,6 +70,30 @@
             <span style="color: {{ l.tintaOff }};">{{ l.off }}</span><span>{{ l.hex }}</span><span style="color: {{ l.tintaOff }};">{{ l.ascii }}</span>
           </div>
         </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ pidiendo }}" hint-placeholder-val="{{ false }}">
+      <div style="position: absolute; left: 22px; right: 22px; top: 190px; border: 3px solid {{ permBorde }}; background: var(--papel); box-shadow: 7px 7px 0 var(--linea); z-index: 5;">
+        <div style="background: {{ permBorde }}; color: {{ permTitTinta }}; padding: 6px 12px; font-size: 10.5px; letter-spacing: 0.1em; display: flex; justify-content: space-between;">
+          <span>LEER DEL DISCO</span><span>{{ permOffset }}</span>
+        </div>
+        <div style="padding: 13px 14px; display: flex; flex-direction: column; gap: 10px;">
+          <p style="margin: 0; font-size: 12px; line-height: 1.6;">{{ permTexto }}</p>
+          <div style="display: flex; gap: 22px; font-size: 11px;">
+            <span><span style="color: var(--tenue);">tamaño</span> <span style="font-weight: 700;">{{ permBytes }}</span></span>
+            <span><span style="color: var(--tenue);">tarda</span> <span style="font-weight: 700; color: {{ permTiempoColor }};">{{ permTiempo }}</span></span>
+            <span><span style="color: var(--tenue);">el disco</span> <span style="font-weight: 700;">{{ permRiesgo }}</span></span>
+          </div>
+          <div style="display: flex; gap: 9px; align-items: center;">
+            <div onClick="{{ permLee }}" style="padding: 7px 15px; font-size: 11px; letter-spacing: 0.06em; cursor: pointer; background: var(--inv-bg); color: var(--inv-ink); font-weight: 700;">LEER</div>
+            <div onClick="{{ permNo }}" style="padding: 7px 15px; font-size: 11px; letter-spacing: 0.06em; cursor: pointer; border: 2px solid var(--linea);">NO</div>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--tenue); cursor: pointer; margin-left: 6px;">
+              <span onClick="{{ permRecuerda }}" style="width: 15px; height: 15px; border: 2px solid var(--linea); background: {{ permRecBg }}; display: inline-block; flex-shrink: 0;"></span>
+              <span>no volver a preguntar en zonas sanas</span>
+            </label>
+          </div>
+        </div>
       </div>
     </sc-if>
   </div>
@@ -102,7 +126,8 @@ class Component extends DCLogic {
   constructor(props) {
     super(props);
     // Cada entrada de la ruta es el indice de celda por el que se bajo.
-    this.state = { tema: null, ruta: [] };
+    // 'pidiendo' guarda la celda cuya lectura se esta pidiendo permiso para hacer.
+    this.state = { tema: null, ruta: [], pidiendo: -1, sinPreguntar: false };
   }
   renderVals() {
     const tema = this.state.tema ?? this.props.tema ?? 'claro';
@@ -170,10 +195,20 @@ class Component extends DCLogic {
           // pretender decir cuanto — para eso se entra.
           muesca: algoRoto ? 'var(--rojo)' : 'transparent',
           marco: 'none',
-          cursor: bajoElGrano ? 'not-allowed' : 'zoom-in',
+          cursor: 'zoom-in',
           pick: () => {
-            if (bajoElGrano) return;
-            this.setState({ ruta: this.state.ruta.concat([i]) });
+            // Por encima del grano del mapa, bajar es gratis: el dato ya esta en memoria.
+            if (!bajoElGrano) { this.setState({ ruta: this.state.ruta.concat([i]) }); return; }
+            // Por debajo hay que LEER EL DISCO, y eso no se hace a espaldas de nadie: en un
+            // medio que ya falla, una lectura no solicitada puede estar forzando justo la
+            // zona mala. Se pide, con el coste delante. Salvo que ya se haya dicho que no
+            // pregunte en zonas sanas — que es distinto de no preguntar nunca.
+            const zonaRota = roto.length > 0;
+            if (this.state.sinPreguntar && !zonaRota) {
+              this.setState({ ruta: this.state.ruta.concat([i]) });
+              return;
+            }
+            this.setState({ pidiendo: i });
           },
         });
       }
@@ -229,13 +264,45 @@ class Component extends DCLogic {
       bordeAviso = 'var(--linea)'; tintaAviso = 'var(--ink)'; fondoAviso = 'transparent';
     } else if (bajoElGrano) {
       aviso = 'AQUÍ SE ACABA LO QUE EL MAPA SABE. El clonado midió en bloques de 64 KB, y un '
-            + 'cuadro de aquí sería más pequeño que eso: seguir dividiendo daría cuadrados '
-            + 'creíbles y vacíos. Para bajar más hay que leer la imagen.';
+            + 'cuadro de aquí es más pequeño que eso. Para seguir bajando hay que LEER EL '
+            + 'DISCO — y eso se pide, con el coste delante.';
       bordeAviso = 'var(--rojo)'; tintaAviso = 'oklch(0.99 0 0)'; fondoAviso = 'var(--rojo)';
     } else {
       aviso = 'Las celdas con muesca tienen daño DENTRO, pero no entero. Pulsa una para bajar '
             + 'un nivel y ver dónde está exactamente.';
       bordeAviso = 'var(--linea)'; tintaAviso = 'var(--tenue)'; fondoAviso = 'transparent';
+    }
+
+    // --- la peticion de lectura ---------------------------------------------------
+    //
+    // El dato que de verdad decide no son los bytes: es el TIEMPO. 16 KB de un disco sano
+    // son milisegundos; del mismo disco con sectores pendientes, cada intento fallido
+    // tarda unos segundos antes de rendirse — medido en el disco P: del rescate, los
+    // eventos de bloque defectuoso salian uno cada 3 s. Por eso la peticion enseña las
+    // tres cosas, y no solo el tamano.
+    const p = this.state.pidiendo;
+    const pidiendo = p >= 0;
+    let permOffset = '', permTexto = '', permBytes = '', permTiempo = '', permRiesgo = '';
+    let permBorde = 'var(--linea)', permTitTinta = 'var(--inv-ink)', permTiempoColor = 'var(--ink)';
+    if (pidiendo) {
+      const a0 = base + p * porCelda;
+      const zonaRota = danos.some((r) => solapa(a0, a0 + porCelda, r));
+      permOffset = hx(a0);
+      permBytes = tam(porCelda);
+      if (zonaRota) {
+        permBorde = 'var(--rojo)';
+        permTitTinta = 'oklch(0.99 0 0)';
+        permTiempoColor = 'var(--rojo)';
+        permTexto = 'Esta zona YA FALLÓ al clonar. Releerla obliga al disco a reintentar '
+                  + 'sobre los sectores que no pudo dar, y eso es lo que más lo desgasta.';
+        permTiempo = 'hasta 3 min';
+        permRiesgo = 'lo fuerza';
+      } else {
+        permTexto = 'El mapa no llega a este detalle. Se leería directamente de la imagen; '
+                  + 'esta zona se clonó sin problemas.';
+        permTiempo = 'menos de 1 s';
+        permRiesgo = 'sin riesgo';
+      }
     }
 
     const activo = { bg: 'var(--inv-bg)', fg: 'var(--inv-ink)' };
@@ -249,9 +316,15 @@ class Component extends DCLogic {
       porCelda: hayBytes ? '12 B por línea' : tam(porCelda),
       hayRejilla: !hayBytes,
       hayBytes,
-      fuente: hayBytes ? 'leído de la imagen' : bajoElGrano ? 'sin más resolución' : 'mapa del clonado',
+      fuente: hayBytes ? 'leído de la imagen' : bajoElGrano ? 'el mapa no llega — hay que leer' : 'mapa del clonado',
       colorFuente: bajoElGrano && !hayBytes ? 'var(--rojo)' : 'var(--tenue)',
       aviso, bordeAviso, tintaAviso, fondoAviso,
+      pidiendo, permOffset, permTexto, permBytes, permTiempo, permRiesgo,
+      permBorde, permTitTinta, permTiempoColor,
+      permRecBg: this.state.sinPreguntar ? 'var(--ink)' : 'transparent',
+      permLee: () => this.setState({ ruta: this.state.ruta.concat([p]), pidiendo: -1 }),
+      permNo: () => this.setState({ pidiendo: -1 }),
+      permRecuerda: () => this.setState({ sinPreguntar: !this.state.sinPreguntar }),
       ponClaro: () => this.setState({ tema: 'claro' }),
       ponOscuro: () => this.setState({ tema: 'oscuro' }),
       bgClaro: t[0].bg, fgClaro: t[0].fg,
