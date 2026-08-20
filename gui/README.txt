@@ -167,6 +167,62 @@ EL MAPA DEL MEDIO (v0.5, pasos 2-3 de DISENO-APARIENCIA.md)
     gui\build\test_divisor.exe -platform offscreen las cuatro disposiciones
     gui\build\piel_shot.exe -platform offscreen <carpeta>   retrata tambien esta ventana
 
+
+  EL ZOOM Y LA LUPA (v0.5, pasos 4-5 de DISENO-APARIENCIA.md)
+
+  Pulsar un cuadro BAJA UN NIVEL: ese tramo pasa a ser todo el mapa. La MIGA DE PAN
+  de arriba es el camino de vuelta, y esa vuelta es la mitad de la funcion — un zoom
+  del que no se sale deja al usuario perdido dentro de cientos de GB sin saber donde
+  esta. Cada paso de la miga lleva su tamano y su offset.
+
+  Solo se puede bajar a un tramo que este DENTRO del que se mira. Bajar a otro sitio
+  no seria bajar, seria saltar, y entonces "volver" dejaria de significar nada.
+
+  LA LUPA, con tres aumentos, en el panel de la derecha:
+
+    x1  la zona        que dice el mapa de ahi. SALE DE MEMORIA, asi que se refresca
+                       al pasar el raton por encima: es gratis.
+    x2  la estructura  busca ftyp / moov / mdat / wide / mvhd / trak en lo leido. Es
+                       lo que convierte "aqui hay bytes" en "aqui empieza un video".
+    x3  los bytes      el volcado hexadecimal con su columna de texto.
+
+  Los x2 y x3 LEEN EL DISCO, asi que esperan a que se pulse. Pasar el raton por
+  encima nunca lee: hacerlo en un mapa de un disco moribundo seria justo lo
+  contrario de pedir permiso.
+
+  EN EL BOCETO LA LUPA FLOTABA sobre el mapa siguiendo al cursor. Aqui vive en el
+  panel de la derecha, y es una desviacion consciente: con el divisor puesto ya HAY
+  un panel al lado, y una lupa flotante taparia justo el mapa que se esta mirando
+  para ensenar lo que el panel puede ensenar sin tapar nada.
+
+  LA PETICION DE LECTURA. Bajar por debajo del grano del mapa obliga a leer el
+  disco, y eso NO se hace a espaldas de nadie: en un medio que ya falla, una lectura
+  no solicitada puede estar forzando justo la zona mala porque alguien tenia
+  curiosidad. Sale un dialogo con TRES cifras, no solo el tamano:
+
+      zona sana:  15,7 KB · menos de 1 s · sin riesgo
+      zona rota:  15,7 KB · hasta 3 min  · LO FUERZA
+
+  Los mismos bytes, dos decisiones completamente distintas. El tiempo sale de una
+  medida real: durante el rescate, los eventos de bloque defectuoso del disco P:
+  salian uno cada TRES SEGUNDOS, o sea que cada bloque que el disco no puede dar
+  cuesta segundos de reintentos antes de rendirse.
+
+  Dos detalles del dialogo que no son adorno: en una zona rota el boton por defecto
+  es NO (pulsar Intro sin leer no puede acabar forzando el disco), y la casilla de
+  "no volver a preguntar" vale SOLO para zonas sanas y se desactiva cuando estas
+  mirando una rota — marcarla ahi prometeria lo contrario de lo que hace.
+
+  BANCOS:
+    gui\build\test_zoom.exe    la ruta y el coste, 37 comprobaciones
+    piel_shot                  ademas del retrato, PULSA el mapa de verdad y comprueba
+                               que la miga crece y que se vuelve
+
+  OJO al escribir bancos de esta ventana: bajar dos niveles seguidos acaba pidiendo
+  permiso, y un dialogo modal en un banco sin nadie delante espera para siempre. El
+  retrato se colgo asi la primera vez. El dialogo no es el fallo — es la funcion; lo
+  que no puede hacer el banco es provocarlo.
+
   QUE MERECE LA PENA RELEER DEL DISCO ('-check-full' sobre el fichero DANADO):
 
      Al final del informe salen las REGIONES A CERO. Cuando el rescate no puede leer un

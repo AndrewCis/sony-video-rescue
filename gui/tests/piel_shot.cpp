@@ -17,6 +17,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QMouseEvent>
+#include <QPushButton>
 #include <QImage>
 #include <QPixmap>
 #include <QDir>
@@ -197,6 +199,61 @@ int main(int argc, char **argv) {
 				fallos++;
 			} else {
 				std::printf("    ok: el mapa distingue estados (%d tonos)\n", tonos.size());
+			}
+
+			// EL ZOOM, ejercido por el camino de verdad. El banco de la ruta (test_zoom)
+			// prueba la logica; esto prueba que la VENTANA la usa — que el clic llega, que
+			// la miga crece y que se puede volver. Se manda un evento de raton de verdad
+			// en vez de llamar a un metodo: llamar al metodo probaria el metodo, no el
+			// camino que recorre un dedo.
+			if (c.piel == Piel::Claro) {
+				MapaWidget *mw = v.findChild<MapaWidget *>();
+				auto migas = [&v]() { return v.findChildren<QPushButton *>().size(); };
+				if (!mw) {
+					std::printf("    FALLO: no se encontro el mapa dentro de la ventana\n");
+					fallos++;
+				} else {
+					// UN SOLO CLIC, y no dos. Al segundo, el tramo ya cae por debajo del
+					// grano del mapa y la ventana abre —correctamente— el dialogo que pide
+					// permiso para leer el disco. Un modal en un banco sin nadie delante se
+					// queda esperando para siempre: el retrato colgo la primera vez que se
+					// intento. El dialogo no es el fallo, es la funcion; lo que no puede
+					// hacer el banco es provocarlo.
+					const int antes = migas();
+					const QPointF p(30, 30);
+					QMouseEvent down(QEvent::MouseButtonPress, p, v.mapToGlobal(p.toPoint()),
+					                 Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+					QApplication::sendEvent(mw, &down);
+					app.processEvents();
+					const int tras = migas();
+					if (tras <= antes) {
+						std::printf("    FALLO: pulsar el mapa no baja de nivel (la miga no crece)\n");
+						fallos++;
+					} else {
+						std::printf("    ok: el zoom baja (%d -> %d botones en la ventana)\n",
+						            antes, tras);
+					}
+					// Y la vuelta, que es la mitad de la funcion: un zoom del que no se
+					// sale deja al usuario perdido dentro de cientos de GB.
+					QList<QPushButton *> bs = v.findChildren<QPushButton *>();
+					bool volvio = false;
+					for (QPushButton *b : bs) {
+						if (!b->text().startsWith("TODO")) continue;
+						b->click();
+						// La miga se rehace con deleteLater(), que es lo correcto —borrar un
+						// boton dentro de su propio slot es como se cuelga una ventana— pero
+						// no borra hasta volver al bucle de eventos. Sin forzar los borrados
+						// aplazados, findChildren sigue contando los que ya estan condenados
+						// y el banco dice que no se volvio cuando si se volvio.
+						app.processEvents();
+						QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+						app.processEvents();
+						volvio = v.findChildren<QPushButton *>().size() == antes;
+						break;
+					}
+					if (volvio) std::printf("    ok: y de la miga se vuelve al nivel 0\n");
+					else { std::printf("    FALLO: no se pudo volver al nivel 0\n"); fallos++; }
+				}
 			}
 		}
 		QFile::remove(rutaMapa);

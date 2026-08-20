@@ -82,12 +82,19 @@ en vez de ruido) que fingir magia.
   combinación y lo compara contra una foto guardada (**726 filas**), y `piel_shot`
   **retrata la ventana** en las dos pieles y comprueba que el tema llega a todos los
   widgets — que es justo lo que el primero declaraba no medir.
-- **Apariencia** (v0.5, 2026-08-20): menú **Apariencia** con claro, oscuro y seguir al
+- **Apariencia y el mapa del medio** (v0.5, 2026-08-20): menú **Apariencia** con claro, oscuro y seguir al
   sistema; cambia en caliente y se recuerda. Los nueve colores de cada piel están escritos
   **en OKLCH** en `gui/Piel.cpp`, tal como los fija `DISENO-APARIENCIA.md`, y los convierte
   el programa: ni un `#RRGGBB` copiado a mano. Es el paso 1 de ese documento. El retrato
   cazó un fallo el primer día — en oscuro las casillas sin marcar eran invisibles (borde
   `050505` sobre papel `070707`) porque Fusion pinta ese borde oscureciendo el fondo.
+  Y menú **Ver → Mapa del medio…**: el mapa del disco con sus tres estados (roto, muesca,
+  sin medir), el **divisor** que absorbe cuatro disposiciones en un mecanismo, el **zoom
+  recursivo** con su miga de vuelta, y la **lupa** de tres aumentos (la zona, la estructura,
+  los bytes). Bajar por debajo del grano del mapa **pide permiso con el coste delante** — y
+  el coste que se enseña es el TIEMPO, no los bytes: los mismos 15,7 KB son «menos de 1 s,
+  sin riesgo» en una zona sana y «hasta 3 min, lo fuerza» en una que ya falló. Trampas
+  119-122.
 - **Los nombres originales** (v0.5, 2026-08-19): `src/fsnames.{h,cpp}` recupera de las
   **entradas de directorio del sistema de ficheros** el nombre y la fecha con que se grabó
   cada clip. No están dentro del vídeo —ninguna cámara guarda su propio nombre de fichero— y

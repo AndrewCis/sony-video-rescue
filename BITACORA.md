@@ -1650,6 +1650,30 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      `Qt::Vertical`** — el nombre describe la barra, no la dirección en que se apilan los
      paneles, así que confundirlos deja el giro al revés sin quejarse.
 
+122. **Un diálogo modal colgó el banco que probaba la función que abre ese diálogo.** El
+     retrato (`piel_shot`) empezó a pulsar el mapa de verdad para comprobar que el zoom baja.
+     Con dos clics seguidos, el segundo tramo ya cae por debajo del grano del mapa y la
+     ventana hace **exactamente lo que debe**: abrir el diálogo que pide permiso para leer el
+     disco. En un banco sin nadie delante, `exec()` espera para siempre — 420 segundos de
+     tiempo de espera y a matar el proceso.
+
+     Lo que no hay que hacer con esto es quitar el modal, ni añadirle un modo de prueba que
+     lo desactive: **el diálogo no es el fallo, es la función**, y una API que trae una
+     puerta trasera "para los bancos" acaba con esa puerta abierta en producción. El arreglo
+     es que el banco no lo provoque: un solo clic, que es lo que hace falta para comprobar
+     que la miga crece.
+
+     Y la de al lado, más pequeña y más traicionera: la miga se rehace con `deleteLater()`
+     —que es lo correcto, borrar un botón dentro de su propio slot es como se cuelga una
+     ventana— pero eso **no borra hasta volver al bucle de eventos**. `findChildren` seguía
+     contando botones ya condenados, así que el banco decía «no se pudo volver al nivel 0»
+     cuando sí se volvía. Hace falta `sendPostedEvents(nullptr, QEvent::DeferredDelete)`.
+
+     Las dos son de la misma familia y merecen quedarse escritas: **un banco que ejerce la
+     interfaz de verdad hereda los tiempos de la interfaz de verdad.** Es más valioso que uno
+     que llama a métodos —prueba el camino que recorre un dedo, no el que recorre el
+     programador— pero hay que escribirlo sabiendo que hay modales y borrados aplazados.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

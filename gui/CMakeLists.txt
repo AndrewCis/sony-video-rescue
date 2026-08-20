@@ -47,6 +47,7 @@ set(UNTRUNC_GUI_LOGICA
     CensusModel.h  CensusModel.cpp
     ExtractPlan.h  ExtractPlan.cpp
     MapaModelo.h   MapaModelo.cpp
+    Zoom.h         Zoom.cpp
 )
 target_sources(UntruncGui PRIVATE ${UNTRUNC_GUI_LOGICA})
 target_sources(PreviewDump PRIVATE ${UNTRUNC_GUI_LOGICA})
@@ -106,7 +107,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/piel_shot.cpp)
 endif()
 # Cada banco se anade solo si su fichero existe: asi el arbol sigue compilando aunque
 # falte uno, en vez de romper la configuracion entera de CMake por un fichero ausente.
-foreach(t checkreport censusmodel extractplan mapamodelo)
+foreach(t checkreport censusmodel extractplan mapamodelo zoom)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${t}.cpp)
         qt_add_executable(test_${t} tests/test_${t}.cpp ${UNTRUNC_GUI_LOGICA})
         target_link_libraries(test_${t} PRIVATE Qt6::Core)
