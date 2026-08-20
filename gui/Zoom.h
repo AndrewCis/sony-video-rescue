@@ -61,6 +61,7 @@ struct CosteLectura {
 	int bloquesRotos = 0;    // en cuantos bloques del mapa, que es lo que cuesta tiempo
 	int segundos = 0;        // estimacion; ver la nota de abajo
 	bool zonaRota = false;   // hay algo roto ahi dentro
+	qint64 sinMedir = 0;     // bytes de los que el mapa no dice nada
 	bool estimado = true;    // SIEMPRE true: esto es una estimacion y se dice
 };
 

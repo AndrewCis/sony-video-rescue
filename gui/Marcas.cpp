@@ -27,7 +27,16 @@ void Marcas::ponMaximo(int n) {
 
 bool Marcas::alterna(qint64 off, qint64 span) {
 	for (int i = 0; i < lista_.size(); i++) {
-		if (lista_[i].off == off) { lista_.removeAt(i); renumera(); return false; }
+		// La marca se identifica por OFFSET Y TAMANO, no solo por el offset.
+		//
+		// El primer cuadro de cualquier nivel del zoom empieza EXACTAMENTE donde empezaba
+		// el cuadro en el que entraste, asi que solo con el offset son "la misma marca".
+		// Medido: marcar la celda 0 del nivel 0 (191 MB), bajar por ella, y Ctrl+clic en la
+		// celda 0 del nivel nuevo (62 KB) BORRABA la marca de 191 MB en vez de anadir una;
+		// y el numero de esa marca se pintaba sobre un cuadro que no era su zona.
+		if (lista_[i].off == off && lista_[i].span == span) {
+			lista_.removeAt(i); renumera(); return false;
+		}
 	}
 	if (llena()) {
 		if (!descartar_) return false;
@@ -54,8 +63,9 @@ bool Marcas::contiene(qint64 off) const {
 	return false;
 }
 
-int Marcas::numeroDe(qint64 off) const {
-	for (const Marca &m : lista_) if (m.off == off) return m.numero;
+int Marcas::numeroDe(qint64 off, qint64 span) const {
+	for (const Marca &m : lista_)
+		if (m.off == off && (span <= 0 || m.span == span)) return m.numero;
 	return 0;
 }
 
@@ -65,7 +75,31 @@ void Marcas::renumera() {
 
 PlanRelectura Marcas::plan(const MapaModelo &m) const {
 	PlanRelectura p;
-	for (const Marca &x : lista_) {
+
+	// LAS MARCAS SOLAPADAS SE FUNDEN ANTES DE SUMAR.
+	//
+	// Es la tercera forma de inflar el plan, y se llega a ella sola: marcar un cuadro de
+	// 8 GB en el nivel 0, entrar, y marcar dentro el subcuadro roto. Sin fundir salen "2
+	// zonas" y los mismos bytes contados DOS VECES — "16 GB por releer" donde hay 8. La
+	// trampa 123 cerro las otras dos y dejo escrita la regla: cuando una cifra sirve para
+	// decidir SI HACER algo, errar por exceso no es prudente, hace que se abandone un
+	// rescate viable.
+	QVector<Marca> orden = lista_;
+	std::sort(orden.begin(), orden.end(), [](const Marca &a, const Marca &b) {
+		return a.off < b.off;
+	});
+	QVector<Marca> fundidas;
+	for (const Marca &x : orden) {
+		if (!fundidas.isEmpty() && x.off <= fundidas.back().off + fundidas.back().span) {
+			const qint64 fin = std::max(fundidas.back().off + fundidas.back().span,
+			                            x.off + x.span);
+			fundidas.back().span = fin - fundidas.back().off;
+		} else {
+			fundidas.push_back(x);
+		}
+	}
+
+	for (const Marca &x : fundidas) {
 		const qint64 malos = m.malosEn(x.off, x.off + x.span);
 		// Solo cuentan las marcas que caen sobre algo ROTO. Una marca sobre una zona sana
 		// es un recordatorio, no trabajo pendiente — meterla en el plan inflaria la cifra
@@ -76,7 +110,11 @@ PlanRelectura Marcas::plan(const MapaModelo &m) const {
 		// 1 MB roto son 1 MB por releer, no 8 GB: decir 8 GB convertiria el plan en una
 		// cifra alarmante y falsa.
 		p.bytes += malos;
-		p.clips += m.clipsEn(x.off, x.off + x.span);
+		// Y los clips se cuentan sobre LOS TRAMOS ROTOS, no sobre toda la marca. Contar
+		// sobre la marca entera es el mismo error de arriba con otra cara: una marca de
+		// 8 GB con 1 MB roto diria "1 MB por releer — desbloquean 40 clips", presentando
+		// como bloqueados 39 clips que estan intactos.
+		p.clips += m.clipsEnRotos(x.off, x.off + x.span);
 	}
 	return p;
 }

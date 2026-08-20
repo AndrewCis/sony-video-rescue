@@ -132,8 +132,16 @@ int main(int argc, char **argv) {
 		MapaModelo m;
 		cierto("se lee el mapa", m.leeMapa(ruta));
 
-		const CosteLectura sano = calculaCoste(m, 10 * MB, KB64);
-		const CosteLectura roto = calculaCoste(m, 105 * MB, KB64);
+		// SE LEE EL GRANO DEL MAPA en vez de dar por hecho que son 64 KB. La constante fija
+		// hacia que este banco probara un escenario que el modelo ya no produce: cuando el
+		// grano paso a ser el bloque MAS COMUN (1 MB en este mapa), cuatro lecturas de 64 KB
+		// dejaron de ser cuatro bloques y pasaron a ser uno, y el banco fallo por una razon
+		// que no tenia nada que ver con lo que queria comprobar.
+		const qint64 G = m.grano();
+		igual("el banco usa el grano de verdad del mapa", G, MB);
+
+		const CosteLectura sano = calculaCoste(m, 10 * MB, G);
+		const CosteLectura roto = calculaCoste(m, 105 * MB, G);
 
 		std::printf("  zona sana: %lld bytes, %d s (%s, %s)\n",
 		            (long long)sano.bytes, sano.segundos,
@@ -152,16 +160,20 @@ int main(int argc, char **argv) {
 		// serviria para decidir nada.
 		cierto("la rota tarda MUCHO mas: al menos 3 s por bloque roto",
 		       roto.segundos >= 3);
-		cierto("y la diferencia es grande, no cosmetica",
-		       roto.segundos >= sano.segundos + 3);
+		// EN PROPORCION, no en segundos absolutos: la diferencia depende del grano del
+		// mapa, y una resta fija ("al menos 3 s mas") ataba el banco a un grano concreto.
+		// Lo que importa no es cuantos segundos, es que un numero sea VARIAS VECES el otro:
+		// si salieran parecidos, ensenar los dos no serviria para decidir nada.
+		cierto("y la diferencia es grande, no cosmetica: al menos el triple",
+		       roto.segundos >= sano.segundos * 3);
 		cierto("el riesgo se dice distinto", textoRiesgo(sano) != textoRiesgo(roto));
 
 		std::printf("\n=== 6. el tiempo cuenta BLOQUES, no bytes ===\n");
 		// Contar por sector daria numeros disparatados: 64 KB rotos son 128 sectores, o sea
 		// mas de seis minutos, cuando el disco los reintenta como un bloque. El coste tiene
 		// que crecer con los BLOQUES del mapa.
-		const CosteLectura unBloque = calculaCoste(m, 105 * MB, KB64);
-		const CosteLectura cuatro = calculaCoste(m, 105 * MB, 4 * KB64);
+		const CosteLectura unBloque = calculaCoste(m, 105 * MB, G);
+		const CosteLectura cuatro = calculaCoste(m, 105 * MB, 4 * G);
 		igual("un bloque roto", unBloque.bloquesRotos, 1);
 		igual("cuatro bloques rotos", cuatro.bloquesRotos, 4);
 		cierto("el tiempo crece con los bloques, no de golpe",

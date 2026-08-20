@@ -74,10 +74,55 @@ int main(int argc, char **argv) {
 	cierto("se lee", m.leeMapa(ruta));
 	igual("primer offset", m.desde(), 0);
 	igual("ultimo offset", m.hasta(), 100 * MB);
-	// El grano es el bloque MAS FINO, no el mas comun: es hasta donde llega la resolucion.
-	igual("el grano es el bloque mas fino (64 KB)", m.grano(), KB64);
+	// EL GRANO ES EL MAS COMUN, y este banco esperaba el mas fino.
+	//
+	// Se cambio el criterio a proposito, no por comodidad: el mas fino es un MINIMO
+	// GLOBAL, asi que una sola entrada corta —el clonador escribe el ultimo bloque
+	// recortado— hunde el grano de todo el mapa. Sobre el clon real hay 153.322 tramos de
+	// 4 MB y 61.484 de 64 KB: decir "el mapa mide en bloques de 64 KB" era falso para el
+	// 71 %% del disco, y el coste de leer contaba 64 veces mas bloques de los que el
+	// clonador registro. La seccion 6b de abajo prueba justo eso.
+	igual("el grano es el bloque mas comun (1 MB)", m.grano(), MB);
 	// 5 MB seguidos + 1 MB de ceros + la esquirla de 64 KB
 	igual("bytes ilegibles", m.bytesMalos(), 5 * MB + MB + KB64);
+
+	std::printf("\n=== 1b. UN MAPA EN HEXADECIMAL (ddrescue) ===\n");
+	{
+		// El clonador de este proyecto escribe decimal, asi que el formato hex nunca se
+		// probo... y no se leia: 'toLongLong' sin base devuelve ok=false ante "0x100000" y
+		// la linea se descartaba entera. El fichero se abria bien, no daba ningun error, y
+		// el mapa salia VACIO — que es lo mismo que decir "este disco no tiene ni un byte
+		// danado". Un fallo que se presenta como buena noticia es el peor de todos.
+		const QString rh = QDir::tempPath() + "/untrunc-test-mapa-hex.txt";
+		QFile fh(rh);
+		if (fh.open(QIODevice::WriteOnly | QIODevice::Text)) {
+			QTextStream o(&fh);
+			o << "# mapfile estilo ddrescue\n";
+			o << "0x00000000  0x00100000  +\n";
+			o << "0x00100000  0x00100000  -\n";     // 1 MB ilegible
+			o << "0x00200000  0x00100000  +\n";
+			fh.close();
+		}
+		MapaModelo mh;
+		cierto("se lee un mapa en hexadecimal", mh.leeMapa(rh));
+		igual("y el MB ilegible se cuenta de verdad", mh.bytesMalos(), MB);
+		igual("el ultimo offset sale bien", mh.hasta(), 3 * MB);
+		QFile::remove(rh);
+
+		// Y lo contrario: un fichero que existe pero que no es un mapa NO puede pasar por
+		// un mapa limpio. Antes devolvia 'true' con cero tramos y se pintaba todo verde.
+		const QString rb = QDir::tempPath() + "/untrunc-test-mapa-basura.txt";
+		QFile fb(rb);
+		if (fb.open(QIODevice::WriteOnly | QIODevice::Text)) {
+			QTextStream o(&fb);
+			o << "esto no es un mapa\ny esta linea tampoco\n";
+			fb.close();
+		}
+		MapaModelo mb;
+		cierto("un fichero ilegible NO se hace pasar por un mapa sin daño",
+		       !mb.leeMapa(rb));
+		QFile::remove(rb);
+	}
 
 	std::printf("\n=== 2. la 'z' cuenta como ilegible ===\n");
 	// Un disco moribundo devuelve CEROS en vez de un error. Contar la 'z' como leida es
@@ -126,10 +171,37 @@ int main(int argc, char **argv) {
 	}
 
 	std::printf("\n=== 6. el fondo del zoom ===\n");
-	cierto("una celda de 1 MB esta por ENCIMA del grano", !m.bajoElGrano(MB));
-	cierto("una celda de 64 KB esta justo EN el grano", !m.bajoElGrano(KB64));
-	cierto("una celda de 16 KB esta POR DEBAJO: el mapa ya no sabe mas",
-	       m.bajoElGrano(KB64 / 4));
+	cierto("una celda de 1 MB esta justo EN el grano", !m.bajoElGrano(MB));
+	cierto("una celda de 64 KB esta POR DEBAJO: el mapa ya no sabe mas",
+	       m.bajoElGrano(KB64));
+	cierto("y una de 16 KB, mas todavia", m.bajoElGrano(KB64 / 4));
+
+	std::printf("\n=== 6b. UNA COLA CORTA NO PUEDE HUNDIR EL GRANO ===\n");
+	{
+		// ESTA ES LA PRUEBA QUE FALTABA, y la razon de que el criterio cambiara.
+		//
+		// El clonador escribe el ultimo bloque RECORTADO a lo que quede: una sola entrada
+		// de 512 bytes al final de un mapa entero medido en megas. Con el criterio viejo
+		// —el minimo global— esa unica linea convertia el grano de TODO el disco en 512 B,
+		// y con el, el fondo del zoom bajaba once niveles de mas: ofrecia entrar en cuadros
+		// que el mapa no sabe distinguir, y multiplicaba por 2048 los bloques rotos que se
+		// le cuentan al usuario en el aviso de coste.
+		const QString r2 = QDir::tempPath() + "/untrunc-test-mapa-cola.txt";
+		QFile f2(r2);
+		if (f2.open(QIODevice::WriteOnly | QIODevice::Text)) {
+			QTextStream o(&f2);
+			for (int i = 0; i < 40; i++)
+				o << (qint64)i * MB << " " << MB << " +\n";
+			o << (qint64)40 * MB << " 512 +\n";   // la cola recortada
+			f2.close();
+		}
+		MapaModelo m2;
+		cierto("se lee el mapa con cola corta", m2.leeMapa(r2));
+		igual("el grano sigue siendo 1 MB pese a la cola de 512 B", m2.grano(), MB);
+		cierto("y el fondo del zoom no se desploma: 64 KB sigue estando por debajo",
+		       m2.bajoElGrano(KB64));
+		QFile::remove(r2);
+	}
 
 	std::printf("\n=== 7. el reparto no pierde bytes ===\n");
 	{

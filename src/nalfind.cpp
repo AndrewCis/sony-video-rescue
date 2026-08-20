@@ -1024,9 +1024,73 @@ int avcWalkReport(const string& path, off_t start_at, int chain, AvcFileWalk* ou
 	}
 
 	// El contraste, que es a lo que vino.
+	// EL VEREDICTO CUANDO NO HAY CON QUE COMPARAR — condicion 1 de la 1.0.
+	//
+	// Sin 'moov' no existe la verdad del fichero, y ese es justo el caso en el que se
+	// repara: el recorrido es lo unico que hay. Hasta aqui el programa decia "no se pudo
+	// comprobar" y devolvia 0, o sea "bien" — que es cierto y no ayuda. Un recorrido que
+	// perdio el hilo produce un fichero que ABRE Y SE VE, con la mitad de los fotogramas,
+	// y nadie se entera.
+	//
+	// No se puede saber si acerto. SI se puede decir si hay SENALES DE QUE NO, y esas se
+	// estan midiendo ya. Los tres umbrales salen de los recorridos buenos del rescate real
+	// (c0909: 92 reenganches en 2.789 unidades y 3,9 % saltado; c0912: 26 en 810 y 1,9 %)
+	// y de la firma de los que fallaban (30 unidades de 1.926, o sea mas del 90 % de cola
+	// sin recorrer). Estan puestos lejos de los dos, para que no chille con lo normal ni
+	// calle con lo roto.
 	if (!meta.vsamples_known || meta.vsamples.empty()) {
 		logg(W, "sin tabla de muestras: no se pudo comprobar contra la verdad del fichero\n");
-		return units.empty() ? 1 : 0;
+
+		vector<string> senales;
+
+		// LO QUE QUEDA SIN RECORRER AL PRINCIPIO, que se paso en el primer intento.
+		//
+		// Se miraba solo la cola, y probando el caso NEGATIVO aparecio el otro lado:
+		// forzando el comienzo a la mitad del fichero, el recorrido llega limpiamente hasta
+		// el final —reenganches normales, poco saltado, sin cola— y el veredicto lo daba
+		// por bueno. Y en cierto modo lo es: no perdio el hilo. Simplemente se dejo atras
+		// la mitad del video, que para quien va a reparar es igual de grave.
+		//
+		// El video de un .MOV empieza cerca del principio: ftyp, wide y la cabecera del
+		// mdat son unos pocos KB. Arrancar mas alla del 10 % significa que la busqueda no
+		// encontro el comienzo verdadero y se engancho a lo primero que le cuadro.
+		if (total > 0 && start * 10 > total)
+			senales.push_back(ss("el recorrido empieza en el ", (int)(start * 100 / total),
+			                     " % del fichero (offset ", start, "): todo lo anterior se "
+			                     "queda fuera, y el video de un .MOV empieza en los primeros KB"));
+
+		const off_t cola = (total > 0 && at < total) ? total - at : 0;
+		if (total > 0 && cola * 10 > total)
+			senales.push_back(ss("queda sin recorrer el ", (int)(cola * 100 / total),
+			                     " % del fichero (", human(cola), "): el recorrido se paro "
+			                     "antes de llegar al final"));
+		if (units.size() >= 10 && reengages * 10 > (int)units.size())
+			senales.push_back(ss(reengages, " reenganches para ", (int)units.size(),
+			                     " unidades, uno cada ", (int)units.size() / reengages,
+			                     ": lo normal en un fichero entrelazado es uno cada 30"));
+		if (total > 0 && skipped * 10 > total * 3)
+			senales.push_back(ss("se salto el ", (int)(skipped * 100 / total),
+			                     " % del fichero (", human(skipped), "): el audio y los "
+			                     "metadatos de un .MOV rondan el 5 %"));
+		if (!units.empty() && units.size() < 10)
+			senales.push_back(ss("solo ", (int)units.size(), " unidades en todo el fichero"));
+
+		if (units.empty()) {
+			logg(W, "y no se encontro NI UNA unidad: aqui no hay video que recorrer\n");
+			return 1;
+		}
+		if (senales.empty()) {
+			logg(I, "el recorrido no da senales de haber perdido el hilo: llego al final, "
+			        "reenganchó lo normal y no se salto medio fichero\n");
+			logg(I, "  (eso NO es lo mismo que estar bien — sin 'moov' no hay con que "
+			        "comprobarlo, solo se descartan los sintomas conocidos)\n");
+			return 0;
+		}
+		logg(W, "OJO: este recorrido tiene senales de haber perdido el hilo\n");
+		for (const string& s : senales) logg(W, "  - ", s, "\n");
+		logg(W, "  lo que produzca puede abrir y verse y aun asi faltarle la mitad. Prueba "
+		        "con otra referencia de la MISMA camara y modo, o mira el log de arriba\n");
+		return 1;
 	}
 
 	// Solo se comparan las muestras que caen en la zona recorrida.

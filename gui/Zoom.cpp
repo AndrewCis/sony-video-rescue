@@ -2,6 +2,8 @@
 
 #include <QObject>
 
+#include <cmath>
+
 namespace {
 
 // Lo que da un disco sano leyendo seguido. No hace falta afinarlo: en las zonas sanas el
@@ -57,18 +59,43 @@ CosteLectura calculaCoste(const MapaModelo &m, qint64 off, qint64 span) {
 	if (span <= 0) return c;
 	c.bytes = span;
 	c.bytesRotos = m.malosEn(off, off + span);
-	c.zonaRota = c.bytesRotos > 0;
+	c.sinMedir = m.sinMedirEn(off, off + span);
+	// SIN MEDIR TAMBIEN ES RIESGO. Un tramo del que el mapa no dice nada no es una zona
+	// sana: es territorio desconocido, y puede ser justo el que el clonador no llego a
+	// intentar. Contarlo como sano hacia que el dialogo dijera "esta zona se clono sin
+	// problemas", "sin riesgo", con el boton Leer por defecto y la casilla de no volver a
+	// preguntar habilitada — autorizando a forzar lo desconocido con etiqueta de seguro.
+	//
+	// Pero NO HABER MAPA es otra cosa distinta, y meterlas en el mismo saco convertia el
+	// aviso en ruido: sin mapa cargado, TODA lectura salia como "lo fuerza", y un aviso que
+	// suena siempre deja de leerse — con lo que el dia que avise de verdad sobre una zona
+	// que ya fallo, tampoco lo va a leer nadie. Sin mapa no se puede afirmar que haya dano
+	// ni que no lo haya: se sigue pidiendo permiso, pero sin inventarse un dano que nadie
+	// midio. Con mapa y un hueco dentro, eso si es riesgo y se dice.
+	c.zonaRota = !m.vacio() && (c.bytesRotos > 0 || c.sinMedir > 0);
 
 	// Lo que cuesta tiempo no son los bytes rotos: son los BLOQUES que el disco tiene que
 	// intentar y no puede. Se cuentan con el grano del mapa, que es la unidad en la que se
 	// midio el dano — usar bytes daria numeros disparatados (64 KB rotos serian 128
 	// sectores, o sea seis minutos, cuando el disco los reintenta como un bloque).
 	const qint64 grano = m.grano() > 0 ? m.grano() : 65536;
-	c.bloquesRotos = (int)((c.bytesRotos + grano - 1) / grano);
+	const qint64 bloques = (c.bytesRotos + grano - 1) / grano;
+	c.bloquesRotos = bloques > 2147483647LL ? 2147483647 : (int)bloques;
 
 	const qint64 sanos = c.bytes - c.bytesRotos;
 	const double segSanos = sanos / kBytesPorSegundo;
-	c.segundos = (int)(segSanos + c.bloquesRotos * kSegundosPorBloqueRoto + 0.5);
+	// EN DOBLE, Y REDONDEANDO HACIA ARRIBA.
+	//
+	// En int desborda: con un grano pequeno —y el grano sale de la linea mas corta del
+	// fichero— los bloques rotos llegan a mil millones, y 'bloques * 3' en int da un numero
+	// NEGATIVO. Medido: 643 GB rotos con grano 512 daban -526.385.151 segundos, y
+	// textoTiempo lo traducia a "menos de 1 s" para una lectura de 119 anos. El peor
+	// resultado posible de un aviso de coste: tranquilizador y al reves.
+	//
+	// Y se redondea hacia ARRIBA, como promete el comentario de textoTiempo: prometer menos
+	// de lo que puede tardar es peor que pasarse.
+	const double total = segSanos + (double)c.bloquesRotos * kSegundosPorBloqueRoto;
+	c.segundos = (total >= 2147483647.0) ? 2147483647 : (int)std::ceil(total);
 	c.estimado = true;
 	return c;
 }

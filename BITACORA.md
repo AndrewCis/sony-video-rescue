@@ -1720,6 +1720,137 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      entradas **saltándose sus primeros 210 MB**. Puede haber más. Hay que repetirlo cuando
      el disco `H:` vuelva a estar conectado — se desconectó a mitad de la tanda siguiente.
 
+125. **Un mapa de clonado en hexadecimal se leía como «este disco no tiene ningún daño».**
+     El clonador de este proyecto (`clonar.ps1`) escribe los offsets en decimal, así que el
+     formato hexadecimal —`0x00100000`, que es como lo escribe **ddrescue**, la herramienta
+     de clonado más extendida que hay— no se probó nunca. Y no se leía: `sscanf("%lld")` en
+     el motor y `toLongLong()` sin base en la GUI se paran en la `x`, la línea se descarta
+     entera, y de un mapfile perfectamente válido salen **cero tramos ilegibles**.
+
+     Lo grave no es que falle: es **cómo** falla. Un mapa vacío no se presenta como «no supe
+     leer esto». Se presenta como **un disco entero en verde, sin un byte dañado** — el error
+     se disfraza de buena noticia, que es la peor forma posible de equivocarse en una
+     herramienta forense. Ahora, además, un fichero del que no sale ni una línea válida
+     devuelve `false` en vez de un mapa limpio.
+
+     **Y el arreglo obvio era otra trampa.** Lo evidente era cambiar `%lld` por `%lli`, que
+     acepta las dos bases. Medido antes de darlo por bueno:
+
+     | texto | `%lld` | `%lli` |
+     |---|---|---|
+     | `0x00100000` | no lee nada | 1048576 ✅ |
+     | `00000016` | 16 | **14** ❌ (lo toma por octal) |
+
+     Un mapa con los offsets alineados a ancho fijo —una forma normalísima de volcarlos— se
+     habría leído con números **equivocados, plausibles y sin un solo aviso**: peor que el
+     problema que se venía a arreglar. Así que se parte a mano en los dos sitios: hexadecimal
+     solo si lo pide con `0x`, decimal en todo lo demás, octal nunca.
+
+     La lección de método, que es la que vale: **el arreglo de un fallo silencioso merece la
+     misma sonda que el fallo.** Comprobarlo costó un `sscanf` de diez líneas.
+
+126. **Un banco que solo probaba el orden cómodo daba un aprobado que no valía.** El divisor
+     tenía ocho secciones en verde y aun así **la preferencia guardada no se aplicaba nunca**:
+     abrir el mapa salía siempre a mitad y mitad, dijera lo que dijera el ajuste.
+
+     La razón es que `test_divisor` hacía `resize()` + `show()` **antes** de pedir el reparto.
+     La ventana real hace lo contrario —construye, recupera los ajustes y **después** muestra—
+     y en ese orden el widget tiene una geometría falsa de ~30 px. No es cero, así que la
+     guarda de «todavía no hay geometría» no saltaba; el reparto se pedía sobre una escala de
+     25 px, los mínimos de los hijos (el mapa pide 120×90) se comían la proporción entera, y
+     QSplitter acababa repartiendo por la mitad. Medido: pidiendo 20, 25, 40 o 75, **los
+     cuatro salían 51**.
+
+     Con un agravante: `reparto_` se quedaba con el número pedido, así que **el pie imprimía
+     «reparto 25 %» sobre una pantalla partida por la mitad**, y el siguiente guardado
+     perpetuaba el desajuste. Dos partes de la misma ventana afirmando cosas distintas.
+
+     Arreglado con una escala fija grande y un `showEvent` que lo reaplica cuando el widget ya
+     mide de verdad. Y **la sección 9 del banco reproduce ahora el orden de la ventana**, que
+     es lo que faltaba: un banco que no imita cómo se usa la cosa está probando otra cosa.
+
+127. **Un diálogo que reescribe todos los campos revertía un ajuste que el usuario no tocó.**
+     La ventana del mapa cachea sus ajustes una sola vez, al construirse. La piel tiene **dos
+     dueños** —el menú de la ventana principal y la pantalla de Apariencia— y `DialogoApariencia`
+     hacía un *leer-modificar-escribir* sobre esa foto vieja. Secuencia medida: arrancar en
+     «Seguir al sistema», poner **Oscuro** desde el menú, abrir Apariencia, cambiar solo
+     «Mostrar el plan» y aceptar → **el tema volvía a claro**, en pantalla y en disco, con el
+     menú todavía marcando «Oscuro».
+
+     La regla que queda: **un diálogo que escribe todos los campos tiene que releer los que no
+     son suyos en exclusiva**, no fiarse de la copia con la que lo abrieron.
+
+     Y de la misma revisión salió un pariente cercano: `enRango` valida **rangos** y los
+     desplegables ofrecen **conjuntos**. Un `ladoCelda` de 10 es válido (4..32) pero no está en
+     {6, 9, 14}: `findData` devolvía −1, el combo quedaba **en blanco sin ningún aviso**, y al
+     aceptar `currentData()` daba **0**. Tres ajustes buenos convertidos en cero por pulsar OK
+     sin tocar nada — y el peor era `maxMarcas = 0`, porque `ponMaximo(0)` recorta a 1 y
+     **borra las marcas ya puestas**. Aceptar destruía trabajo; cancelar no. Ahora el valor que
+     hay se añade como opción propia: se ve, y no desaparece por la puerta de atrás.
+
+128. **«Sin medir» tapaba el daño confirmado, y el texto decía lo contrario que el dibujo.**
+     En el mapa, `sinDato` se pintaba **encima de todo**: una celda con el 45 % medido como
+     ILEGIBLE y el 55 % sin medir salía entera como «sin medir», escondiendo información dura
+     detrás de la falta de información. El tooltip preguntaba en el mismo orden, así que
+     rotulaba «sin medir» una celda con daño dentro.
+
+     Son **dos hechos distintos y caben los dos**: uno dice «aquí se perdió», el otro «y de
+     esta parte no se sabe nada». Ahora el daño gana el fondo y lo sin medir se dice con una
+     franja abajo; el tooltip los nombra a los dos.
+
+     El mismo error tenía la lupa, con otra cara: `malos <= 0` imprimía **«Se leyó entero. Sin
+     daño en este tramo.»** sobre territorio que el mapa **no cubre**. Cero bytes malos sobre
+     algo que nadie midió no es «sano», es «no se sabe» — y decir lo primero es justo la clase
+     de tranquilidad falsa que hace que nadie vuelva a mirar ahí.
+
+     Y el reverso, que también hubo que corregir: **no haber mapa no es lo mismo que haber un
+     hueco en el mapa.** Contar «sin medir» como riesgo hacía que, sin mapa cargado, *toda*
+     lectura saliera como «lo fuerza» — y **un aviso que suena siempre deja de leerse**, con lo
+     que el día que avise de verdad sobre una zona que ya falló, tampoco lo va a leer nadie.
+
+129. **La lectura del disco tenía una puerta de atrás al permiso.** El documento dice que
+     ninguna lectura ocurre sin pedirla, y el permiso estaba puesto en **un solo sitio**: al
+     bajar por debajo del grano. Pero cambiar la lupa a ×2 o ×3 con la barra también lee, y ese
+     camino no preguntaba nada. Sobre un disco moribundo no es un detalle: cada reintento sobre
+     sectores que ya fallaron es exactamente lo que más lo desgasta.
+
+     Regla: **el permiso se pone donde se lee, no donde se navega.** Si hay dos caminos hasta
+     la lectura, hay que cubrir los dos.
+
+     De paso, `lee()` daba **el mismo texto a dos fracasos opuestos**: que no se pueda abrir la
+     imagen es un fallo *nuestro* (ruta mala, unidad desconectada); que el disco no dé un byte
+     de un tramo marcado ilegible es un **dato que confirma el mapa**. Igualarlos hacía que un
+     error de configuración se leyera como una confirmación del daño.
+
+     Y en la misma tanda: un ajuste llamado «Lupa disponible» que se guardaba, se pintaba y
+     **no hacía nada** — la lupa seguía ahí con la casilla desmarcada. Un ajuste que no se
+     obedece es peor que no ofrecerlo, porque el usuario cree haber apagado algo que sigue
+     leyendo del disco.
+
+130. **El grano del mapa respondía a dos preguntas y solo servía para una.** Se definía como el
+     bloque **más fino**, que es un mínimo global: basta **una** entrada de cola corta —el
+     clonador escribe el último bloque recortado a lo que quede— para hundir el grano de todo el
+     disco. Sobre el clon real hay 153.322 tramos de 4 MB y 61.484 de 64 KB: decir «el mapa mide
+     en bloques de 64 KB» era falso para el **71 %** del disco, y el aviso de coste contaba 64
+     veces más bloques de los que el clonador registró.
+
+     Ahora es el **más común**, que es la unidad que el clonador realmente usó. Los dos peligros
+     son reales y opuestos —inflar el coste hace abandonar rescates viables (trampa 123),
+     desinflarlo hace aceptar esperas que no acaban—, así que se elige la estimación central y
+     no un extremo.
+
+     Y hubo que **cambiar dos bancos** que codificaban el criterio viejo, cosa que merece decirse
+     en voz alta: un banco en verde no demuestra que la decisión sea buena, solo que el código
+     hace lo que el banco esperaba. Los dos se apoyan ahora en `m.grano()` en vez de en una
+     constante escrita a mano, y hay una sección nueva —**6b**— con el caso que motivó el
+     cambio: una cola de 512 bytes al final de un mapa medido en megas no puede hundir el grano.
+
+131. **Un banco que no dice cuántas comprobaciones hizo no se distingue de uno que se saltó la
+     mitad.** «TODO CUADRA» sale igual si pasaron treinta comprobaciones que si un `return`
+     temprano dejó veintisiete sin ejecutar. `test_divisor` cierra ahora con **«TODO CUADRA (25
+     comprobaciones)»**, y el número lo cuentan los propios `cierto`/`igual`, no la mano.
+     el disco `H:` vuelva a estar conectado — se desconectó a mitad de la tanda siguiente.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

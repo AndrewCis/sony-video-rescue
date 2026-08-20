@@ -2,6 +2,8 @@
 
 #include <QSplitter>
 
+class QShowEvent;
+
 // v0.5 — EL DIVISOR (paso 2 de DISENO-APARIENCIA.md).
 //
 // La idea que lo justifica, y que salio de mirar las cuatro maquetas juntas: las cuatro
@@ -60,9 +62,14 @@ signals:
 	// Se emite al cambiar el reparto o la orientacion, ya sea a mano o arrastrando.
 	void disposicionCambio();
 
+protected:
+	void showEvent(QShowEvent *e) override;
+
 private:
 	void aplicaReparto(int pct);
 
 	QString clave_;
 	int reparto_ = 40;
+	// El reparto se pidio sin geometria y hay que rehacerlo al mostrar.
+	bool pendiente_ = false;
 };

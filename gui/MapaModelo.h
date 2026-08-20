@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QString>
 #include <QVector>
 
@@ -54,6 +55,8 @@ struct CeldaMapa {
 	bool algoRoto = false; // hay dano dentro, pero no entero -> MUESCA
 	bool conVideo = false; // dentro cae el principio de un clip, o parte de uno
 	bool sinDato = false;  // el mapa no dice nada de este tramo: NO es lo mismo que sano
+	qint64 bytesRotos = 0; // cuantos bytes de la celda son ilegibles, para no recalcularlos
+	qint64 bytesSinMedir = 0; // y cuantos no los midio nadie
 };
 
 class MapaModelo {
@@ -68,7 +71,12 @@ public:
 	// primer GB clonado salio a ceros y parecia correcto.
 	//
 	// Devuelve false si no se pudo leer. NUNCA lanza.
-	bool leeMapa(const QString &ruta);
+	// 'origenPedido' < 0 = deducirlo del offset mas bajo, igual que hace readDamageMap en el
+	// motor. Los offsets del mapa son DEL DISCO y la imagen empieza en otro sitio.
+	bool leeMapa(const QString &ruta, qint64 origenPedido = -1);
+
+	// El origen que se aplico: cuanto se resto a cada offset del mapa.
+	qint64 origen() const { return origen_; }
 
 	// Los clips del censo, para poder pintar donde hay video. Opcional: sin ellos el mapa
 	// sigue diciendo que se leyo y que no.
@@ -96,8 +104,20 @@ public:
 	// la pena volver a conectar un disco moribundo.
 	int clipsEn(qint64 beg, qint64 end) const;
 
+	// Cuantos clips tocan un tramo ROTO dentro de [beg, end). Es lo que hay que contar en el
+	// plan de relectura: un clip que solapa la marca pero no toca ni un byte ilegible NO se
+	// desbloquea releyendo. Medido sobre el caso real: una celda de nivel 0 con 4,3 MB rotos
+	// solapaba 1 clip y ninguno tenia un solo byte roto dentro — el pie decia "desbloquean 1
+	// clip" cuando releer eso no devuelve un fotograma. Es lo que ya hace plan.cpp.
+	int clipsEnRotos(qint64 beg, qint64 end) const;
+
 	// Bytes ilegibles dentro de [beg, end). Busqueda binaria sobre los tramos ordenados.
 	qint64 malosEn(qint64 beg, qint64 end) const;
+
+	// Bytes de [beg, end) que NADIE midio. No es lo mismo que sanos: es territorio
+	// desconocido, y autorizar una lectura ahi con la etiqueta de "sin riesgo" es prometer
+	// algo que el mapa no respalda.
+	qint64 sinMedirEn(qint64 beg, qint64 end) const;
 
 	// Cuantos tramos ilegibles se leyeron, y cuantos bytes suman. Para el pie del mapa.
 	int tramosMalos() const { return (int)tramos_.size(); }
@@ -107,6 +127,8 @@ private:
 	QVector<TramoMalo> tramos_;   // ordenados y con los contiguos fundidos
 	QVector<TramoClip> clips_;    // ordenados por comienzo
 	qint64 grano_ = 0;
+	qint64 origen_ = 0;
+	QMap<qint64, int> conteo_;   // tamano de bloque -> cuantas veces, para el grano mas comun
 	qint64 desde_ = 0;
 	qint64 hasta_ = 0;
 	qint64 bytes_malos_ = 0;

@@ -19,14 +19,19 @@
 #include "../PanelDividido.h"
 
 static int fallos = 0;
+// Cuantas comprobaciones se hicieron de verdad. Un banco que solo dice "todo cuadra" no
+// distingue "pase las 30" de "me sali en la 3".
+static int hechas = 0;
 
 static void cierto(const char *que, bool ok) {
+	hechas++;
 	if (ok) { std::printf("  ok   : %s\n", que); return; }
 	fallos++;
 	std::printf("  FALLO: %s\n", que);
 }
 
 static void igual(const char *que, int got, int esperado) {
+	hechas++;
 	if (got == esperado) { std::printf("  ok   : %-50s %d\n", que, got); return; }
 	fallos++;
 	std::printf("  FALLO: %-50s %d, se esperaba %d\n", que, got, esperado);
@@ -163,8 +168,39 @@ int main(int argc, char **argv) {
 		igual("una instancia nueva sigue en el reparto por defecto", d4.reparto(), 40);
 	}
 
+	std::printf("\n=== 9. EL ORDEN REAL DE LA VENTANA ===\n");
+	{
+		// ESTA SECCION EXISTE PORQUE EL BANCO NO CAZABA EL FALLO.
+		//
+		// Todo lo de arriba hace resize() + show() ANTES de pedir el reparto, y asi el
+		// divisor siempre tenia geometria buena. La ventana de verdad hace lo contrario:
+		// construye, recupera los ajustes y DESPUES muestra. Con ese orden, aplicaReparto
+		// sacaba la escala de una geometria falsa de ~30 px, los minimos de los hijos se
+		// comian la proporcion, y los cuatro repartos pedidos —20, 25, 40, 75— salian
+		// TODOS a 51. Un banco que solo prueba el orden comodo da un aprobado que no vale.
+		for (int pedido : { 20, 25, 40, 75 }) {
+			PanelDividido d9;
+			QLabel *m = new QLabel("mapa");
+			m->setMinimumSize(120, 90);   // igual que el MapaWidget de verdad
+			d9.ponPaneles(m, new QLabel("bytes"));
+			d9.ponReparto(pedido);        // ANTES de resize y de show, como la ventana
+			d9.resize(1000, 600);
+			d9.show();
+			app.processEvents();
+			char q[96];
+			std::snprintf(q, sizeof q, "pedido antes de mostrar: %d %%", pedido);
+			igual(q, repartoReal(&d9), pedido);
+		}
+	}
+
 	std::printf("\n");
-	if (fallos == 0) { std::printf("BANCO divisor: TODO CUADRA\n"); return 0; }
-	std::printf("BANCO divisor: %d FALLO(S)\n", fallos);
+	// CUANTAS COMPROBACIONES SE HICIERON, dicho en voz alta. Sin esa cifra, un banco que
+	// se saltara media prueba por un 'return' temprano imprimiria el mismo "TODO CUADRA"
+	// que uno completo, y desde fuera no habria forma de notarlo.
+	if (fallos == 0) {
+		std::printf("BANCO divisor: TODO CUADRA (%d comprobaciones)\n", hechas);
+		return 0;
+	}
+	std::printf("BANCO divisor: %d FALLO(S) de %d comprobaciones\n", fallos, hechas);
 	return 1;
 }

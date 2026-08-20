@@ -11,6 +11,7 @@
 class PanelDividido;
 class QHBoxLayout;
 class QLabel;
+class QResizeEvent;
 class QPlainTextEdit;
 class QPushButton;
 
@@ -54,12 +55,15 @@ signals:
 	void celdaPulsada(qint64 off, qint64 span);
 	// Al pasar por encima, para que la lupa siga al cursor sin tener que pulsar.
 	void celdaMirada(qint64 off, qint64 span);
+	// Cambio el tamano: cambia cuantos cuadros caben, y con ello lo que vale cada uno.
+	void geometriaCambio();
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void leaveEvent(QEvent *e) override;
+	void resizeEvent(QResizeEvent *e) override;
 	QSize minimumSizeHint() const override;
 
 private:
@@ -99,10 +103,14 @@ private:
 	void refrescaMiga();
 	void refrescaPie();
 	void refrescaLupa();
+	// Carga el censo de clips que deja '-mp4-carve' junto a la imagen, si esta.
+	void cargaCenso(const QString &rutaImagen);
 	void vaA(int nivel);
 	// Lee de verdad de la imagen. Devuelve vacio si no se pudo. NUNCA lee sin haber
 	// pasado antes por 'permiteLeer'.
-	QByteArray lee(qint64 off, int cuanto);
+	// 'seAbrio' distingue "no pude abrir la imagen" (fallo nuestro) de "el disco no dio
+	// nada" (dato que confirma el mapa). Sin ese matiz los dos salian con el mismo texto.
+	QByteArray lee(qint64 off, int cuanto, bool *seAbrio = nullptr);
 	// Pregunta si se puede leer, con el coste delante. Devuelve false si dicen que no.
 	bool permiteLeer(qint64 off, qint64 span);
 
@@ -120,6 +128,10 @@ private:
 	QPushButton *btnExporta_ = nullptr;
 	QPushButton *btnLimpia_ = nullptr;
 	QLabel *tituloLupa_ = nullptr;
+	// Para poder OBEDECER el ajuste "lupa disponible": sin guardar los botones no habia
+	// forma de esconderlos y el ajuste se quedaba en adorno.
+	QLabel *etiqLupa_ = nullptr;
+	QVector<QPushButton *> botonesLupa_;
 	QHBoxLayout *migaLayout_ = nullptr;
 	QVector<QPushButton *> migaBotones_;
 	QString imagen_;

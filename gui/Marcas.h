@@ -63,7 +63,9 @@ public:
 	bool contiene(qint64 off) const;
 	// 0 si no hay marca ahi. Los numeros empiezan en 1: el 0 es "ninguna", y usarlo como
 	// indice valido seria pedir un fallo de los que no dan error.
-	int numeroDe(qint64 off) const;
+	// Con 'span' se distingue la marca de un nivel de la del siguiente: el primer cuadro de
+	// cada nivel comparte offset con el cuadro por el que se bajo.
+	int numeroDe(qint64 off, qint64 span = 0) const;
 
 	int cuantas() const { return (int)lista_.size(); }
 	bool llena() const { return (int)lista_.size() >= maximo_; }

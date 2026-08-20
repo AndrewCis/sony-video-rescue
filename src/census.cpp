@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cctype>
 #include <memory>
 #include <vector>
@@ -97,7 +98,36 @@ vector<BadRange> readDamageMap(const string& path, off_t* origin_io) {
 	for (const string& line : splitLines(doc)) {
 		long long a = 0, b = 0;
 		char st = 0;
-		if (sscanf(line.c_str(), "%lld %lld %c", &a, &b, &st) != 3) continue;
+		// HEXADECIMAL TAMBIEN, QUE ES COMO LO ESCRIBE ddrescue.
+		//
+		// "%lld" no entiende "0x100000": lee 0, se para en la 'x' y sscanf devuelve 1 en vez
+		// de 3, o sea que la linea se descarta entera. Con el mapa de este rescate no se noto
+		// nunca porque clonar.ps1 lo escribe en decimal, pero un mapfile de ddrescue —el
+		// formato mas extendido que existe— habria salido con CERO tramos malos. Y un mapa
+		// vacio no se lee como "no lo supe entender": se lee como "no hay ningun dano", que
+		// es el error mas peligroso posible aqui, porque se presenta como buena noticia.
+		//
+		// Y NO SE ARREGLA CON "%lli", que era lo obvio. Medido antes de darlo por bueno:
+		//
+		//   "0x00100000"  %lld -> no lee nada   %lli -> 1048576   (bien)
+		//   "00000016"    %lld -> 16            %lli -> 14        (MAL: lo toma por OCTAL)
+		//
+		// Un mapa con los offsets alineados a ancho fijo —que es una forma normalisima de
+		// volcarlos— se leeria con numeros equivocados, plausibles y sin un solo aviso. Eso
+		// es peor que el problema que se venia a arreglar. Asi que se parte a mano: hex solo
+		// si lo pide con "0x", y decimal en todos los demas casos, nunca octal.
+		{
+			char s1[64] = {0}, s2[64] = {0};
+			if (sscanf(line.c_str(), "%63s %63s %c", s1, s2, &st) != 3) continue;
+			char* fin1 = nullptr;
+			char* fin2 = nullptr;
+			const bool h1 = s1[0] == '0' && (s1[1] == 'x' || s1[1] == 'X');
+			const bool h2 = s2[0] == '0' && (s2[1] == 'x' || s2[1] == 'X');
+			a = strtoll(h1 ? s1 + 2 : s1, &fin1, h1 ? 16 : 10);
+			b = strtoll(h2 ? s2 + 2 : s2, &fin2, h2 ? 16 : 10);
+			// Si sobra texto detras del numero, la linea no es lo que parece.
+			if (fin1 == s1 || fin2 == s2 || *fin1 || *fin2) continue;
+		}
 		if (min_off < 0 || (off_t)a < min_off) min_off = (off_t)a;
 		if (st == '+') continue;
 		raw.push_back({(off_t)a, (off_t)a + (off_t)b});

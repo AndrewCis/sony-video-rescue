@@ -4,6 +4,10 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QApplication>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -128,17 +132,27 @@ void MapaWidget::paintEvent(QPaintEvent *) {
 		const int x = 4 + (i % cols) * paso;
 		const int y = 4 + (i / cols) * paso;
 
+		// EL ORDEN IMPORTA, y estaba al reves: EL DANO CONFIRMADO GANA.
+		//
+		// Antes 'sinDato' se pintaba encima de todo, asi que una celda con el 45 % ILEGIBLE
+		// medido y el 55 % sin medir salia entera como "sin medir", escondiendo informacion
+		// dura detras de la falta de informacion. El dano medido es un hecho; que ademas
+		// falte medir parte de la celda es otro hecho, y caben los dos.
+		const QColor grisSinDato((t.papel.red() + t.sano.red()) / 2,
+		                         (t.papel.green() + t.sano.green()) / 2,
+		                         (t.papel.blue() + t.sano.blue()) / 2);
 		QColor fondo = t.sano;
 		if (c.todoRoto) fondo = t.rojo;
 		else if (c.conVideo && marcarVideo_) fondo = t.ink;
-		if (c.sinDato) {
-			// SIN MEDIR no es sano. A medio camino del papel, para que se lea como "aqui
-			// no hay dato" y no como "esto esta bien".
-			fondo = QColor((t.papel.red() + t.sano.red()) / 2,
-			               (t.papel.green() + t.sano.green()) / 2,
-			               (t.papel.blue() + t.sano.blue()) / 2);
-		}
+		else if (c.sinDato && !c.algoRoto) fondo = grisSinDato;
 		p.fillRect(x, y, lado, lado, fondo);
+
+		// Y cuando falta medir en una celda que ADEMAS tiene dano confirmado, se dice con
+		// una franja abajo en vez de tapar el dano. Dos hechos, dos senales.
+		if (c.sinDato && (c.algoRoto || c.todoRoto)) {
+			const int h = qMax(2, lado / 4);
+			p.fillRect(x, y + lado - h, lado, h, grisSinDato);
+		}
 
 		// LA MUESCA: tamano FIJO. Dice "aqui dentro hay algo roto" sin pretender decir
 		// cuanto — para eso se entra.
@@ -150,7 +164,7 @@ void MapaWidget::paintEvent(QPaintEvent *) {
 		// asi que tiene que ganar a todo lo demas. Se pinta el numero encima si cabe; si la
 		// celda es diminuta, el marco solo — un numero de 3 px es un borron, no un dato.
 		if (marcas_) {
-			const int n = marcas_->numeroDe(c.off);
+				const int n = marcas_->numeroDe(c.off, c.span);
 			if (n > 0) {
 				p.setPen(QPen(t.rojo, 2));
 				p.setBrush(Qt::NoBrush);
@@ -197,14 +211,31 @@ void MapaWidget::mouseMoveEvent(QMouseEvent *e) {
 	if (i != hover_) { hover_ = i; update(); }
 	if (i < 0) { QToolTip::hideText(); return; }
 	const CeldaMapa &c = celdas_[i];
+	// EL TEXTO TIENE QUE DECIR LO MISMO QUE EL DIBUJO, y decia otra cosa: preguntando
+	// primero por 'sinDato', una celda con dano CONFIRMADO dentro salia rotulada "sin
+	// medir". Ahora el dano manda —igual que en el pintado— y lo de sin medir se anade,
+	// porque son dos hechos y los dos importan: uno dice "aqui se perdio", el otro "y de
+	// esta parte no se sabe nada".
 	QString que;
-	if (c.sinDato) que = QObject::tr("sin medir");
-	else if (c.todoRoto) que = QObject::tr("ILEGIBLE entero");
+	if (c.todoRoto) que = QObject::tr("ILEGIBLE entero");
 	else if (c.algoRoto) que = QObject::tr("hay daño DENTRO — pulsa para entrar");
+	else if (c.sinDato) que = QObject::tr("sin medir");
 	else que = c.conVideo ? QObject::tr("leído · hay vídeo") : QObject::tr("leído");
+	if (c.sinDato && (c.algoRoto || c.todoRoto))
+		que += QObject::tr(" · y %1 sin medir").arg(tam(c.bytesSinMedir));
 	QToolTip::showText(e->globalPosition().toPoint(),
 	                   hx(c.off) + "  ·  " + tam(c.span) + "  ·  " + que, this);
 	emit celdaMirada(c.off, c.span);
+}
+
+void MapaWidget::resizeEvent(QResizeEvent *e) {
+	QWidget::resizeEvent(e);
+	// EL PIE MIENTE SI NADIE LO REFRESCA. Dice cuanto vale CADA CUADRO, y eso depende de
+	// cuantos caben, o sea del tamano del panel. Al arrastrar el divisor o estirar la
+	// ventana el numero de cuadros cambia y el pie se quedaba con la cifra vieja: "2,3 GB
+	// por cuadro" sobre un mapa que ya iba a 18,2. Una escala equivocada es peor que no
+	// poner escala.
+	emit geometriaCambio();
 }
 
 void MapaWidget::leaveEvent(QEvent *) {
@@ -245,9 +276,11 @@ VentanaMedio::VentanaMedio(QWidget *parent) : QMainWindow(parent) {
 	connect(bGira, &QPushButton::clicked, this, &VentanaMedio::gira);
 	barra->addWidget(bGira);
 	barra->addSpacing(18);
-	barra->addWidget(new QLabel(tr("Lupa:"), central));
+	etiqLupa_ = new QLabel(tr("Lupa:"), central);
+	barra->addWidget(etiqLupa_);
 	for (int x : { 1, 2, 3 }) {
 		QPushButton *b = new QPushButton(QString("×%1").arg(x), central);
+		botonesLupa_.push_back(b);
 		b->setToolTip(x == 1 ? tr("la zona: qué hay aquí según el mapa")
 		                     : x == 2 ? tr("la estructura: ftyp / mdat / moov")
 		                              : tr("los bytes: el volcado hexadecimal"));
@@ -309,6 +342,7 @@ VentanaMedio::VentanaMedio(QWidget *parent) : QMainWindow(parent) {
 	aplicaAjustes();
 	connect(mapa_, &MapaWidget::celdaPulsada, this, &VentanaMedio::pulsaCelda);
 	connect(mapa_, &MapaWidget::celdaMirada, this, &VentanaMedio::miraCelda);
+	connect(mapa_, &MapaWidget::geometriaCambio, this, &VentanaMedio::refrescaPie);
 	connect(divisor_, &PanelDividido::disposicionCambio, this, [this]() {
 		divisor_->guarda();
 		refrescaPie();
@@ -320,7 +354,17 @@ VentanaMedio::VentanaMedio(QWidget *parent) : QMainWindow(parent) {
 
 bool VentanaMedio::abre(const QString &rutaImagen) {
 	imagen_ = rutaImagen;
+	// LAS MARCAS SON DE UNA IMAGEN, NO DE LA VENTANA. Abrir otra y quedarse con las de la
+	// anterior deja numeros apuntando a offsets de otro disco, y el plan de relectura —que
+	// es lo que de verdad se manda a releer— saldria con zonas que aqui no existen.
+	marcas_.limpia();
+	lupaOff_ = -1;
+	lupaSpan_ = 0;
 	const bool ok = modelo_.leeMapa(rutaImagen + ".mapa.txt");
+	// El censo de clips, si esta al lado. Sin esto el plan decia SIEMPRE "desbloquean 0
+	// clips" —no porque no hubiera ninguno, sino porque nadie se lo habia contado—, y un 0
+	// que en realidad significa "no lo se" es peor que no poner la cifra.
+	if (ok) cargaCenso(rutaImagen);
 	if (ok) {
 		ruta_.arranca(modelo_.desde(), modelo_.hasta() - modelo_.desde());
 		mapa_->ponVista(ruta_.actual().base, ruta_.actual().span);
@@ -328,7 +372,38 @@ bool VentanaMedio::abre(const QString &rutaImagen) {
 	}
 	refrescaMiga();
 	refrescaPie();
+	refrescaLupa();
 	return ok;
+}
+
+void VentanaMedio::cargaCenso(const QString &rutaImagen) {
+	// El censo que deja '-mp4-carve': un clip por linea con su offset y su tamano. Es el
+	// unico sitio de toda la interfaz nueva donde el mapa deja de ser "bytes rotos" y pasa
+	// a ser "estos VIDEOS", que es la cifra por la que se decide si merece la pena releer.
+	QFile f(rutaImagen + ".mp4map.json");
+	if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+	const QByteArray raw = f.readAll();
+	f.close();
+
+	QJsonParseError err{};
+	const QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+	if (err.error != QJsonParseError::NoError) return;
+
+	QVector<TramoClip> clips;
+	const QJsonArray arr = doc.isArray() ? doc.array() : doc.object().value("clips").toArray();
+	for (const QJsonValue &v : arr) {
+		const QJsonObject o = v.toObject();
+		const qint64 off = (qint64)o.value("off").toDouble(o.value("offset").toDouble(-1));
+		const qint64 span = (qint64)o.value("span").toDouble(o.value("size").toDouble(-1));
+		// Un clip sin sitio o sin tamano no es un clip: meterlo inflaria la cuenta de
+		// "clips que desbloquea" con entradas que no se pueden ni localizar.
+		if (off < 0 || span <= 0) continue;
+		TramoClip c;
+		c.beg = off;
+		c.end = off + span;
+		clips.push_back(c);
+	}
+	modelo_.ponClips(clips);
 }
 
 void VentanaMedio::ponAtajo(int pct) { divisor_->ponReparto(pct); divisor_->guarda(); }
@@ -386,9 +461,11 @@ void VentanaMedio::miraCelda(qint64 off, qint64 span) {
 	if (aumento_ == 1) refrescaLupa();
 }
 
-QByteArray VentanaMedio::lee(qint64 off, int cuanto) {
+QByteArray VentanaMedio::lee(qint64 off, int cuanto, bool *seAbrio) {
+	if (seAbrio) *seAbrio = false;
 	QFile f(imagen_);
 	if (!f.open(QIODevice::ReadOnly)) return QByteArray();
+	if (seAbrio) *seAbrio = true;
 	if (!f.seek(off)) { f.close(); return QByteArray(); }
 	const QByteArray d = f.read(cuanto);
 	f.close();
@@ -470,8 +547,20 @@ void VentanaMedio::refrescaLupa() {
 
 	// x1 SALE DEL MAPA, que ya esta en memoria: es gratis y por eso se refresca al pasar
 	// el raton. Los otros dos leen del disco y esperan a que se pulse.
+	const qint64 sinMedir = modelo_.sinMedirEn(lupaOff_, lupaOff_ + lupaSpan_);
+
 	if (aumento_ == 1) {
-		if (malos <= 0) s += tr("Se leyó entero. Sin daño en este tramo.\n");
+		// "SE LEYO ENTERO" ES UNA AFIRMACION, y no se puede hacer sobre territorio que el
+		// mapa no cubre. Cero bytes malos sobre un tramo del que no se midio nada no es
+		// "sano": es "no se sabe", y decir lo primero es justo la clase de tranquilidad
+		// falsa que hace que nadie vuelva a mirar ahi.
+		if (sinMedir >= lupaSpan_)
+			s += tr("SIN MEDIR. El mapa de clonado no cubre este tramo:\n"
+			        "no se sabe si se leyó bien o si no se intentó siquiera.\n");
+		else if (malos <= 0 && sinMedir > 0)
+			s += tr("Sin daño en lo que se midió, pero %1 de %2 quedaron SIN MEDIR.\n"
+			        "No es lo mismo que estar sano.\n").arg(tam(sinMedir), tam(lupaSpan_));
+		else if (malos <= 0) s += tr("Se leyó entero. Sin daño en este tramo.\n");
 		else if (malos >= lupaSpan_) s += tr("ILEGIBLE ENTERO. El disco no pudo dar ni un byte de aquí.\n");
 		else s += tr("%1 de %2 ilegibles (%3 %).\nHay daño DENTRO pero no entero: por eso el cuadro\n"
 		             "lleva muesca en vez de pintarse rojo del todo.\n")
@@ -486,13 +575,35 @@ void VentanaMedio::refrescaLupa() {
 
 	if (imagen_.isEmpty()) { panel_->setPlainText(s + tr("Sin imagen abierta.\n")); return; }
 
+	// ESTA ERA LA PUERTA DE ATRAS AL PERMISO.
+	//
+	// El documento dice que ninguna lectura del disco ocurre sin pedirla, y el permiso
+	// estaba puesto en un solo sitio: al bajar por debajo del grano. Pero cambiar el
+	// aumento a x2 o x3 con la barra —o pasar el raton estando ya en x3— tambien lee, y
+	// ese camino no preguntaba nada. Sobre un disco moribundo eso no es un detalle: cada
+	// reintento sobre sectores que ya fallaron es exactamente lo que mas lo desgasta.
 	const int cuanto = aumento_ == 2 ? 4096 : 288;
-	const QByteArray d = lee(lupaOff_, cuanto);
+	if (!permiteLeer(lupaOff_, cuanto)) {
+		s += tr("No se leyó: hace falta permiso para tocar el disco.\n"
+		        "Vuelve a pulsar el cuadro si quieres leerlo.\n");
+		panel_->setPlainText(s);
+		return;
+	}
+
+	bool seAbrio = false;
+	const QByteArray d = lee(lupaOff_, cuanto, &seAbrio);
 	if (d.isEmpty()) {
-		// Que no se pueda leer NO es un error de la herramienta: es un dato. Un tramo que
-		// el disco no da es exactamente lo que el mapa decia.
-		s += tr("No se pudo leer nada de aquí.\n"
-		        "Eso concuerda con el mapa si esta zona estaba marcada como ilegible.\n");
+		// DOS FRACASOS DISTINTOS QUE DECIAN LO MISMO. Que el fichero no se pueda abrir es un
+		// fallo de la herramienta (ruta mala, permisos, unidad desconectada); que el disco no
+		// de un byte de un tramo marcado ilegible es un DATO que confirma el mapa. Darlos
+		// por iguales hacia que un error de configuracion se leyera como una confirmacion
+		// del dano — el peor sitio para confundirse en toda esta pantalla.
+		s += seAbrio
+		    ? tr("No se pudo leer nada de aquí.\n"
+		         "Eso concuerda con el mapa si esta zona estaba marcada como ilegible.\n")
+		    : tr("NO SE PUDO ABRIR LA IMAGEN.\n"
+		         "Esto NO dice nada sobre el daño: es la herramienta, no el disco.\n"
+		         "Comprueba la ruta y que la unidad siga conectada:\n  %1\n").arg(imagen_);
 		panel_->setPlainText(s);
 		return;
 	}
@@ -520,6 +631,11 @@ void VentanaMedio::refrescaLupa() {
 		return;
 	}
 
+	// SI EL DISCO DIO MENOS DE LO PEDIDO, SE DICE. El volcado rellena la ultima linea con
+	// huecos, y sin este aviso 288 bytes pedidos de los que llegaron 40 se leian como si
+	// el resto fueran ceros de verdad — inventando dato donde solo hubo un final de fichero.
+	if (d.size() < cuanto)
+		s += tr("(el disco solo dio %1 de los %2 bytes pedidos)\n").arg(d.size()).arg(cuanto);
 	s += volcado(d, lupaOff_);
 	panel_->setPlainText(s);
 }
@@ -533,7 +649,15 @@ void VentanaMedio::aplicaAjustes() {
 	mapa_->ponMarcarVideo(ajustes_.marcarVideo);
 	marcas_.ponMaximo(ajustes_.maxMarcas);
 	marcas_.ponDescartarLaVieja(ajustes_.descartarLaVieja);
-	aumento_ = ajustes_.aumento;
+
+	// 'lupaDisponible' se guardaba, se pintaba en la pantalla de Apariencia... y no hacia
+	// nada: la lupa seguia ahi con la casilla desmarcada. Un ajuste que no se obedece es
+	// peor que no ofrecerlo, porque el usuario cree haber apagado algo que sigue leyendo
+	// del disco. Apagada, la lupa se queda en x1 —que sale del mapa y no toca el disco— y
+	// sus botones desaparecen.
+	if (etiqLupa_) etiqLupa_->setVisible(ajustes_.lupaDisponible);
+	for (QPushButton *b : botonesLupa_) if (b) b->setVisible(ajustes_.lupaDisponible);
+	aumento_ = ajustes_.lupaDisponible ? ajustes_.aumento : 1;
 	if (planLabel_) planLabel_->setVisible(ajustes_.mostrarPlan);
 	if (btnExporta_) btnExporta_->setVisible(ajustes_.mostrarPlan);
 	if (btnLimpia_) btnLimpia_->setVisible(ajustes_.mostrarPlan);

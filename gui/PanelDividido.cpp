@@ -48,17 +48,41 @@ void PanelDividido::ponReparto(int pct) {
 
 void PanelDividido::aplicaReparto(int pct) {
 	if (count() < 2) return;
-	// El total se mide sobre lo que hay, no sobre el tamano del widget: durante la
-	// construccion todavia no tiene tamano y saldrian dos ceros, que QSplitter interpreta
-	// como "reparte tu" y deja el reparto pedido sin aplicar.
-	const QList<int> s = sizes();
-	int total = 0;
-	for (int x : s) total += x;
-	if (total <= 0) total = (orientation() == Qt::Vertical) ? height() : width();
-	if (total <= 0) total = 1000;   // aun sin geometria: una escala cualquiera vale, es proporcional
 
-	const int a = total * pct / 100;
+	// LA ESCALA TIENE QUE SER GRANDE, Y AQUI ESTABA EL FALLO.
+	//
+	// La version anterior sacaba el total de 'sizes()'. Parecia razonable —es proporcional,
+	// da igual la escala— y no lo es: antes de que el widget entre en un layout y se
+	// muestre, su geometria es una falsa de ~30 px, asi que 'sizes()' suma ~25. Eso NO es
+	// cero, o sea que las guardas de "todavia no hay geometria" no saltaban, y el reparto
+	// se pedia en una escala de 25 px. Los minimos de los hijos (el mapa pide 120x90) se
+	// comen esa proporcion entera y QSplitter acaba repartiendo mitad y mitad.
+	//
+	// Medido: pidiendo 20, 25, 40 o 75 en el orden REAL de la ventana, los cuatro salian
+	// 51. Y encima 'reparto_' se quedaba con el numero pedido, asi que el pie decia
+	// "reparto 25 %" sobre una pantalla partida por la mitad, y el siguiente guardado
+	// perpetuaba el desajuste.
+	//
+	// Se usa una escala fija grande, muy por encima de cualquier minimo, y se marca que
+	// hace falta reaplicarlo cuando el widget tenga tamano de verdad (showEvent).
+	const int alto = (orientation() == Qt::Vertical) ? height() : width();
+	const int total = alto >= 200 ? alto : 100000;
+	if (alto < 200) pendiente_ = true;
+
+	const int a = (int)((qint64)total * pct / 100);
 	setSizes({ a, total - a });
+}
+
+void PanelDividido::showEvent(QShowEvent *e) {
+	QSplitter::showEvent(e);
+	// Ahora si hay geometria de verdad. Si el reparto se pidio antes —que es lo que hace
+	// la ventana: construir, recuperar los ajustes y despues mostrar— se vuelve a aplicar
+	// con la escala buena. Sin esto, la preferencia guardada se pierde en silencio en cada
+	// apertura y la ventana sale siempre a mitad y mitad.
+	if (pendiente_) {
+		pendiente_ = false;
+		aplicaReparto(reparto_);
+	}
 }
 
 void PanelDividido::ponHorizontal(bool si) {
