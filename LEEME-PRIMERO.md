@@ -78,9 +78,16 @@ en vez de ruido) que fingir magia.
   desplegar: `gui\build.ps1 -Deploy`).
   Trae además la autocomprobación sacada del log a la vista, el aviso con la cifra dentro
   antes de escribir cientos de GB, y los censos de las tres familias resumidos igual.
-  **Y un banco que la EJECUTA sin pantalla** (`gui/tests/preview_dump.cpp`, plugin
-  `offscreen`): vuelca el comando de cada combinación y se compara contra una foto guardada
-  — **726 filas**. Lo que ese banco NO mide es cómo se ve.
+  **Y DOS bancos que la EJECUTAN sin pantalla**: `preview_dump` vuelca el comando de cada
+  combinación y lo compara contra una foto guardada (**726 filas**), y `piel_shot`
+  **retrata la ventana** en las dos pieles y comprueba que el tema llega a todos los
+  widgets — que es justo lo que el primero declaraba no medir.
+- **Apariencia** (v0.5, 2026-08-20): menú **Apariencia** con claro, oscuro y seguir al
+  sistema; cambia en caliente y se recuerda. Los nueve colores de cada piel están escritos
+  **en OKLCH** en `gui/Piel.cpp`, tal como los fija `DISENO-APARIENCIA.md`, y los convierte
+  el programa: ni un `#RRGGBB` copiado a mano. Es el paso 1 de ese documento. El retrato
+  cazó un fallo el primer día — en oscuro las casillas sin marcar eran invisibles (borde
+  `050505` sobre papel `070707`) porque Fusion pinta ese borde oscureciendo el fondo.
 - **Los nombres originales** (v0.5, 2026-08-19): `src/fsnames.{h,cpp}` recupera de las
   **entradas de directorio del sistema de ficheros** el nombre y la fecha con que se grabó
   cada clip. No están dentro del vídeo —ninguna cámara guarda su propio nombre de fichero— y
@@ -134,7 +141,8 @@ se eligen una vez, las herramientas se usan todo el rato, y no pueden depender u
 otras**. Fija la dirección visual («Sector»), las dos pieles con sus tokens exactos, el
 divisor que absorbe cuatro disposiciones en un solo mecanismo, la lupa de tres aumentos, y
 el mapa con columnas ajustables — con los números de cuánta precisión gana cada forma.
-⚠️ **Nada de eso está implementado**: los datos existen todos en el motor, falta la
+⚠️ **De eso ya está construido el paso 1 — las dos pieles, con sus dos bancos**. El resto
+no: los datos existen todos en el motor, falta la
 superficie que los dibuje, y es el trozo de GUI más grande que se ha planteado el proyecto.
 No bloquea la 1.0 y no debería adelantarla.
 

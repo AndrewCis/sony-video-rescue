@@ -8,7 +8,12 @@
 #include "CensusModel.h"
 #include "ExtractPlan.h"
 
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
 #include <QClipboard>
+#include <QMenu>
+#include <QMenuBar>
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QCloseEvent>
@@ -33,6 +38,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
     setupUiState();
+    montaMenuApariencia();
 
     connect(ui->btnBrowseReference, &QPushButton::clicked, this, &MainWindow::browseReference);
     connect(ui->btnBrowseDamaged, &QPushButton::clicked, this, &MainWindow::browseDamaged);
@@ -97,6 +103,51 @@ void MainWindow::closeEvent(QCloseEvent *event)
         detect_->waitForFinished(500);
     }
     event->accept();
+}
+
+
+// --- v0.5 paso 1: las dos pieles ------------------------------------------------------
+
+void MainWindow::montaMenuApariencia()
+{
+    // Barra de MENU y no un control en la ventana: la regla de esta interfaz desde v0.4 es
+    // que los cambios no muevan el diseno, porque quien la programa no puede verla. Un menu
+    // nuevo no desplaza ni un pixel de lo que ya hay, y ademas deja el sitio preparado para
+    // la pantalla de Apariencia entera que describe DISENO-APARIENCIA.md.
+    QMenu *menu = menuBar()->addMenu(tr("&Apariencia"));
+    QActionGroup *grupo = new QActionGroup(this);
+    grupo->setExclusive(true);
+
+    auto anade = [&](Piel p) {
+        QAction *a = menu->addAction(nombreDePiel(p));
+        a->setCheckable(true);
+        grupo->addAction(a);
+        connect(a, &QAction::triggered, this, [this, p]() { cambiaPiel(p); });
+        return a;
+    };
+    accionSistema_ = anade(Piel::Sistema);
+    accionClaro_   = anade(Piel::Claro);
+    accionOscuro_  = anade(Piel::Oscuro);
+
+    // Se marca lo GUARDADO, no lo efectivo: si alguien pidio seguir al sistema, el menu
+    // tiene que decir "Seguir al sistema" aunque hoy el sistema este en claro. Marcar
+    // 'Claro' ahi convertiria la eleccion en otra cosa sin avisar.
+    const Piel actual = pielGuardada();
+    if (actual == Piel::Claro) accionClaro_->setChecked(true);
+    else if (actual == Piel::Oscuro) accionOscuro_->setChecked(true);
+    else accionSistema_->setChecked(true);
+}
+
+void MainWindow::cambiaPiel(Piel p)
+{
+    guardaPiel(p);
+    if (qApp) aplicaPiel(*qApp, p);
+    // Cambiar la paleta de la aplicacion no repinta sola a los widgets que se dibujan a
+    // mano. TimelineWidget lee palette() dentro de su paintEvent, asi que sin esto se
+    // queda con los colores viejos hasta que algo lo toque — y parece que el tema no ha
+    // llegado ahi.
+    update();
+    for (QWidget *w : findChildren<QWidget *>()) w->update();
 }
 
 void MainWindow::setupUiState()

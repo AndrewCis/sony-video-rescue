@@ -82,6 +82,44 @@ USAR:
      ESCUCHA. El programa mide que las duraciones cuadren y que los bytes correlacionen
      como PCM; que suene bien es tu oido, igual que en la saga del audio de julio.
 
+
+APARIENCIA: CLARO Y OSCURO (v0.5, paso 1 de DISENO-APARIENCIA.md)
+
+  Menu "Apariencia" en la barra: Seguir al sistema / Claro / Oscuro. Cambia en
+  caliente y se recuerda entre sesiones. Va en un MENU y no en la ventana a
+  proposito: es la unica forma de anadir un control sin mover el diseno, que es la
+  regla de esta interfaz desde v0.4.
+
+  Los nueve colores de cada piel estan en gui/Piel.cpp escritos EN OKLCH, tal como
+  los fija el documento de diseno, y los convierte el programa. No hay ningun
+  #RRGGBB copiado a mano: convertir nueve colores a ojo y repetirlo en cada ajuste
+  es como se acaba con un token distinto del que dice la especificacion.
+
+  DOS BANCOS, y los dos cazaron algo:
+
+    gui\build\test_piel.exe
+      Aritmetica y reglas. Comprueba la conversion oklch->sRGB contra los primarios
+      tabulados en CSS Color 4 (rojo/verde/azul puros salen EXACTOS), el tramo recto
+      de la curva de gamma —donde cae el fondo oscuro—, las tres reglas del diseno
+      (el rojo sube en vez de invertirse, "leido" es fondo, las dos aguantan en gris)
+      y el contraste WCAG. No necesita pantalla.
+
+    gui\build\piel_shot.exe -platform offscreen <carpeta>
+      RETRATA la ventana de verdad en las dos pieles y guarda dos PNG. Es lo que
+      tapa el hueco que preview_dump siempre ha declarado: "lo que este banco NO
+      mide es como se VE".
+
+      Encontro un fallo el primer dia: con la piel oscura, los recuadros de las
+      casillas SIN MARCAR eran invisibles —borde 050505 sobre papel 070707, dos
+      niveles sobre 255— porque Fusion los dibuja OSCURECIENDO el fondo, y oscurecer
+      un fondo casi negro no da contraste. Las casillas estaban ahi y respondian al
+      raton. Ninguna medida global lo detecta: la ventana entera salia perfectamente
+      oscura. Ahora el banco mira el indicador de cada casilla una por una.
+
+      OJO con los PNG: en modo sin pantalla no hay fuentes del sistema, asi que el
+      texto sale como cuadraditos. Es del renderizado, no de la piel — los colores,
+      los bordes y la geometria si son reales.
+
   QUE MERECE LA PENA RELEER DEL DISCO ('-check-full' sobre el fichero DANADO):
 
      Al final del informe salen las REGIONES A CERO. Cuando el rescate no puede leer un

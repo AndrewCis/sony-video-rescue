@@ -1569,6 +1569,41 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      trabajo perdido —así se recuperó el vídeo— pero la pregunta "¿dónde estaba esto apuntado?"
      merece hacerse ANTES que "¿cómo lo deduzco?".
 
+119. **La ventana salía perfectamente oscura y tenía controles invisibles dentro.** Al
+     construir las dos pieles (v0.5, paso 1 de `DISENO-APARIENCIA.md`), la medida global
+     decía que todo estaba bien: luminosidad media **17 de 255** en la piel oscura, **241**
+     en la clara, 224 de diferencia. Todo verde.
+
+     Y sin embargo, con la piel oscura **los recuadros de las casillas SIN MARCAR eran
+     invisibles**. Medido píxel a píxel: borde `050505` sobre papel `070707`. **Dos niveles
+     sobre 255.** Las casillas estaban ahí, ocupaban su sitio y respondían al ratón; no
+     había forma humana de verlas.
+
+     La causa no está en la paleta, y por eso costó: **Fusion dibuja el borde del indicador
+     OSCURECIENDO el fondo** (`Base.darker(...)`). En la piel clara eso da `c6c6c6` sobre
+     `fcfcfc`, que se ve; en la oscura, oscurecer un fondo que ya es casi negro no produce
+     nada. Se probaron dos arreglos equivocados antes del bueno —forzar el estilo Fusion (el
+     modo sin pantalla ya lo usaba, así que no cambió nada) y completar los cinco roles de
+     relieve de la paleta (Light/Midlight/Mid/Dark/Shadow, que sí faltaban pero no gobiernan
+     ese borde)— hasta que se miraron los píxeles en vez de razonar sobre la API. El arreglo
+     bueno es decir el marco a mano en la hoja de estilo.
+
+     **La lección, que es más grande que este fallo: una medida global no ve un fallo
+     local.** «La ventana está oscura» era cierto y no servía de nada. Es la misma familia
+     que la trampa 88 —la muestra corta que no ve el daño de en medio— y que la 96 —los
+     catorce ficheros de la misma cámara que parecían una muestra.
+
+     Lo que lo convirtió en algo detectable fue **retratar la ventana** (`gui/tests/
+     piel_shot.cpp`): el primer banco de este proyecto que mira cómo se VE en vez de qué
+     comando genera, que era el hueco que `preview_dump` llevaba declarando desde v0.4. Y
+     ahora ese retrato **mira el indicador de cada casilla una por una**, no el promedio.
+
+     Un apunte de método que vale para el resto: los nueve colores de cada piel se escriben
+     **en OKLCH** y los convierte el programa (`oklchToColor`, con su banco contra los
+     primarios tabulados de CSS Color 4 — rojo, verde y azul puros salen exactos). Copiar
+     nueve `#RRGGBB` convertidos a ojo, y volver a hacerlo en cada ajuste, es como se acaba
+     con un token distinto del que dice la especificación sin que nadie lo note.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

@@ -2,9 +2,12 @@
 
 #include <QDateTime>
 #include <QMainWindow>
+
+class QAction;
 #include <QProcess>
 
 #include "CheckReport.h"
+#include "Piel.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -79,9 +82,15 @@ private slots:
     void optionsChanged();
     void detectFormat();
     void handleDetectFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    // v0.5, paso 1 de DISENO-APARIENCIA.md: cambiar de piel en caliente.
+    void cambiaPiel(Piel p);
 
 private:
     void setupUiState();
+    // El menu de Apariencia. Va en una barra de MENU a proposito: es la unica forma de
+    // anadir un control sin tocar el diseno de la ventana, que es la regla que se sigue
+    // aqui desde v0.4 porque quien programa esto no puede VERLA.
+    void montaMenuApariencia();
     void appendLog(const QString &line);
     QString buildCommandPreview() const;
     QString buildProgram() const;
@@ -106,6 +115,10 @@ private:
 
 private:
     Ui::MainWindow *ui;
+    // Las tres opciones del menu de Apariencia, para poder marcar la activa.
+    QAction *accionSistema_ = nullptr;
+    QAction *accionClaro_ = nullptr;
+    QAction *accionOscuro_ = nullptr;
     QProcess *process;
     QDateTime processStart_;
 

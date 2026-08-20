@@ -306,7 +306,7 @@ Por coste creciente y por cuánto desbloquea cada pieza:
 
 | # | pieza | por qué en este orden |
 |---|---|---|
-| 1 | Las dos pieles + el conmutador de tema | Es tokens y CSS. No toca lógica y ya está especificado al valor exacto |
+| 1 | ✅ **HECHO** (2026-08-20) — Las dos pieles + el conmutador de tema | Es tokens y CSS. No toca lógica y ya está especificado al valor exacto |
 | 2 | El divisor (§3.2) | Absorbe cuatro disposiciones de golpe. Es la mejor relación esfuerzo/resultado |
 | 3 | El mapa con columnas ajustables + la muesca (§3.3, §3.4) | Necesita el divisor puesto para saber qué sitio tiene. La muesca entra aquí: es una esquina de color, no una función aparte |
 | 4 | **El zoom recursivo con su fondo declarado (§3.4)** | Es lo que hace útil a la muesca. Y el fondo —«aquí se acaba lo que el mapa sabe»— entra con él, no después: sin el aviso, el zoom miente |
@@ -319,8 +319,36 @@ Por coste creciente y por cuánto desbloquea cada pieza:
 
 ## 7. Qué existe ya y qué habría que construir
 
-**Nada de este documento está implementado en la GUI.** Lo que sí existe en el motor y
-alimentaría estas pantallas:
+### Lo construido, 2026-08-20 — **el paso 1: las dos pieles** ✅
+
+`gui/Piel.{h,cpp}`, menú **Apariencia** en la barra (Seguir al sistema / Claro / Oscuro),
+cambio en caliente y recordado entre sesiones. Los nueve colores de cada piel **están
+escritos en OKLCH tal como los fija este documento** y los convierte el programa: no hay ni
+un `#RRGGBB` copiado a mano, porque convertir nueve colores a ojo y repetirlo en cada
+ajuste es exactamente como se acaba con un token distinto del que dice la especificación.
+
+**Dos bancos, y los dos encontraron algo:**
+
+- **`test_piel`** — la conversión oklch→sRGB contra los primarios tabulados en CSS Color 4
+  (rojo, verde y azul puros salen **exactos**), el tramo recto de la curva de gamma —donde
+  cae justo el fondo oscuro—, las tres reglas de §3.1 y el contraste WCAG (19,2:1 en claro,
+  18,5:1 en oscuro).
+- **`piel_shot`** — **retrata la ventana de verdad** en las dos pieles, sin pantalla. Tapa
+  el hueco que el banco de comandos siempre ha declarado: *«lo que este banco NO mide es
+  cómo se ve»*.
+
+**El fallo que cazó el retrato el primer día**, y que ninguna medida global habría visto:
+con la piel oscura, los recuadros de las casillas **sin marcar** eran invisibles — borde
+`050505` sobre papel `070707`, **dos niveles sobre 255**. Fusion dibuja ese borde
+*oscureciendo* el fondo, y oscurecer un fondo casi negro no produce contraste. Las casillas
+estaban ahí y respondían al ratón. La ventana entera salía perfectamente oscura y la
+medida de luminosidad media daba 17 de 255, o sea correcta.
+
+Arreglado diciendo el marco a mano en la hoja de estilo, y **el banco ahora mira el
+indicador de cada casilla una por una** en vez de fiarse del promedio. Es la lección de
+siempre con otra cara: *una medida global no ve un fallo local*.
+
+### Lo que sí existe en el motor y alimentaría el resto de estas pantallas
 
 | lo que hace falta | ya existe | dónde |
 |---|---|---|
@@ -330,6 +358,7 @@ alimentaría estas pantallas:
 | El plan de relectura de las marcas | ✅ | `plan.cpp`, `-recovery-plan` |
 | Los bytes de un offset concreto | ✅ lectura por rango | `FileRead::getPtrAt` |
 | La estructura en `×2` (ftyp/mdat/moov) | ✅ | `mp4meta.cpp`, `readMediaMeta` |
+| Las dos pieles y su conmutador | ✅ v0.5 | `gui/Piel.{h,cpp}`, menú Apariencia |
 | **El lienzo con zoom, el divisor y la lupa** | ❌ | **todo por construir, en `gui/`** |
 
 O sea: **los datos están todos**. Lo que falta es la superficie que los dibuje.
