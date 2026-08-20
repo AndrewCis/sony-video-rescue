@@ -223,3 +223,34 @@ $censo | Out-File -FilePath "$img.mp4map.json" -Encoding utf8 -NoNewline
 "escrito $esp ($($esperados.Count) entradas que TIENEN que salir; ademas hay 1 con el "  +
 "checksum roto y un cluster de ruido que NO deben salir)"
 "escrito $img.mp4map.json (5 clips: 2 emparejan al byte, 1 por proximidad, 2 NO)"
+
+# --- el clon PARTIDO EN DOS ---------------------------------------------------------
+#
+# El clonador de verdad deja el primer GiB en un fichero y el resto en otro, y la particion
+# exFAT arranca DENTRO del primero. Eso significa que el trozo pequeno no es solo "donde
+# esta el boot sector": tambien lleva el directorio raiz, o sea entradas que se pierden si
+# solo se barre el fichero grande. Medido sobre el clon real del rescate: 38 nombres, un
+# 10 % mas de cobertura, ninguno repetido.
+#
+# Aqui se reproduce esa forma en pequeno: 'parte-a.img' lleva el boot sector y el directorio
+# con TODAS las entradas de arriba, y 'parte-b.img' lleva solo una entrada mas, en un sitio
+# que el primero no cubre. Barriendo solo la parte B falta esa entrada; con '-fs-geom
+# parte-a.img' tienen que salir las de las dos.
+$CORTE = ClusterOffset 52          # donde se parte, alineado a cluster
+$imgA = Join-Path $dir 'parte-a.img'
+$imgB = Join-Path $dir 'parte-b.img'
+
+$bufA = New-Object byte[] $CORTE
+[Array]::Copy($buf, 0, $bufA, 0, $CORTE)
+[System.IO.File]::WriteAllBytes($imgA, $bufA)
+
+$bufB = New-Object byte[] ($total - $CORTE)
+[Array]::Copy($buf, $CORTE, $bufB, 0, $total - $CORTE)
+# Una entrada EXCLUSIVA de la parte B, en un cluster de la zona alta. Su conjunto se escribe
+# en el cluster 56, que cae dentro de B.
+$atB = (ClusterOffset 56) - $CORTE
+$n = PutEntrySet $bufB $atB 'SOLO-EN-B.MP4' 58 4096 $false $false $t1 $t2 $false
+[System.IO.File]::WriteAllBytes($imgB, $bufB)
+
+"escrito $imgA ($CORTE bytes: boot sector + directorio raiz)"
+"escrito $imgB ($($total - $CORTE) bytes: lleva SOLO-EN-B.MP4, que no esta en la parte A)"

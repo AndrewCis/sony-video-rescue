@@ -1694,6 +1694,32 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      cifra sirve para decidir si hacer algo, errar por exceso NO es la opción prudente.**
      Aquí, pasarse hace que se abandone un rescate que era viable.
 
+124. **El barrido de nombres empezaba en el sitio equivocado, y en un caso no empezaba.**
+     `scanExfatEntries` usaba el offset de la partición (`part_at`) para dos cosas: alinear
+     el barrido a 32 bytes **y decidir dónde empieza**. Lo segundo está mal, y de dos formas:
+
+     - **Cuando el fichero barrido no contiene la partición** —el caso normal de `-fs-geom`,
+       donde la geometría sale de otro trozo del clon— `part_at` puede caer más allá del
+       final del fichero. Entonces `beg > end` y **no se barre nada**. Sin error, sin aviso:
+       cero entradas, indistinguible de «aquí no había ninguna».
+     - **Y cuando sí cabe, se salta todo lo anterior.** En el clon real del rescate, los
+       primeros **210 MB** del fichero grande.
+
+     La alineación correcta es a **32 absolutos**, que es equivalente y no depende de nada:
+     `part_at` está alineado a sector (512 B) y los clusters también, así que todo múltiplo
+     de 32 dentro de la partición lo sigue siendo contado desde el principio del fichero.
+
+     **Lo que lo destapó fue añadir el caso que faltaba al banco**, no leer el código. Se
+     estaba arreglando otra cosa —que el fichero de la geometría también se barra, porque
+     ahí vive el directorio raíz y aporta 38 nombres— y para probarlo hizo falta fabricar un
+     clon **partido en dos**, como los que hace el clonador de verdad. La entrada exclusiva
+     del segundo trozo desaparecía. El banco anterior no podía verlo: usaba una sola imagen
+     que contenía su propia partición, o sea el único caso en que el fallo no se manifiesta.
+
+     ⚠️ **Consecuencia pendiente:** el barrido del 2026-08-19 sobre `datos.img` dio 3.686
+     entradas **saltándose sus primeros 210 MB**. Puede haber más. Hay que repetirlo cuando
+     el disco `H:` vuelva a estar conectado — se desconectó a mitad de la tanda siguiente.
+
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

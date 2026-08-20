@@ -101,6 +101,47 @@ if ($n3 -and $n3.LastWriteTime.Year -lt 2024) {
     Mal "el clip sin entrada recibio una fecha antigua y no deberia tener ninguna"
 }
 
+Write-Host "=== 4. el clon partido en dos ==="
+# El clonador deja el primer GiB aparte, y la particion exFAT arranca DENTRO de ese trozo.
+# Barrer solo el fichero grande pierde las entradas que viven en el pequeno — y esas son las
+# de los ficheros mas antiguos. Medido sobre el clon real: 38 nombres, un 10 % mas de
+# cobertura, ninguno repetido.
+$imgA = "$dir\parte-a.img"
+$imgB = "$dir\parte-b.img"
+if (-not (Test-Path $imgA) -or -not (Test-Path $imgB)) {
+    Mal "no se fabricaron las dos partes del clon"
+} else {
+    # Solo la parte B: no tiene boot sector, asi que ni siquiera deberia encontrar geometria.
+    & $Exe -n -fs-names $imgB | Out-Null
+    $soloB = @()
+    if (Test-Path "$imgB.fsnames.csv") { $soloB = @(Import-Csv "$imgB.fsnames.csv") }
+    $nB = $soloB.Count
+    # Con la geometria de A, y barriendo tambien A.
+    & $Exe -n -fs-geom $imgA -fs-names $imgB | Out-Null
+    $conA = @(Import-Csv "$imgB.fsnames.csv")
+    Write-Host "         solo la parte B: $nB entradas · con -fs-geom parte-a: $($conA.Count)"
+
+    if ($conA.Count -le $nB) {
+        Mal "barrer tambien el fichero de la geometria no aporto ninguna entrada"
+    } else {
+        Bien "barrer tambien el fichero de la geometria aporta entradas ($nB -> $($conA.Count))"
+    }
+    # Las de la parte A tienen que estar...
+    if ($conA | Where-Object { $_.nombre -eq 'C0017.MP4' }) {
+        Bien "sale 'C0017.MP4', que vive en la parte A"
+    } else { Mal "falta 'C0017.MP4', que vive en la parte A" }
+    # ...y la exclusiva de B tambien: mezclar no puede perder las que ya habia.
+    if ($conA | Where-Object { $_.nombre -eq 'SOLO-EN-B.MP4' }) {
+        Bien "y sigue saliendo 'SOLO-EN-B.MP4', la exclusiva de la parte B"
+    } else { Mal "se perdio 'SOLO-EN-B.MP4' al mezclar las dos partes" }
+    # Y los offsets tienen que seguir siendo del DISCO, no del trozo: la geometria es del
+    # disco entero, asi que un cluster vale lo mismo se lea desde donde se lea.
+    $c17 = $conA | Where-Object { $_.nombre -eq 'C0017.MP4' }
+    if ($c17 -and [long]$c17.primer_cluster -eq 10) {
+        Bien "los clusters siguen siendo los del disco, no los del trozo"
+    } else { Mal "el cluster de C0017.MP4 salio mal al barrer dos ficheros" }
+}
+
 Write-Host ""
 if ($fallos -eq 0) { Write-Host "BANCO fs-names: TODO EN VERDE"; exit 0 }
 Write-Host "BANCO fs-names: $fallos FALLO(S)"

@@ -216,13 +216,26 @@ vector<FsEntry> scanExfatEntries(FileRead& f, const ExfatGeom& geom, off_t beg, 
 	if (end <= 0 || end > size) end = size;
 	if (beg < 0) beg = 0;
 
-	// Las entradas van alineadas a 32 B DENTRO del cluster, y los clusters cuelgan del
-	// heap, asi que la alineacion buena es relativa al principio de la particion. Si no se
-	// encontro el boot sector se usa la absoluta, que acierta casi siempre porque las
-	// particiones se alinean a MiB.
-	const off_t base = geom.ok ? geom.part_at : 0;
-	if (beg < base) beg = base;
-	off_t pos = beg - ((beg - base) % 32);
+	// Las entradas van alineadas a 32 B dentro del cluster, y los clusters cuelgan del heap.
+	// La alineacion se hace a 32 ABSOLUTOS, no relativa al principio de la particion.
+	//
+	// POR QUE, y lo que costo la version anterior. El primer intento hacia dos cosas con
+	// 'part_at': alinear a el, y usarlo como PRINCIPIO del barrido. Lo segundo es un fallo
+	// grave y silencioso:
+	//
+	//   - Cuando el fichero que se barre NO contiene la particion —el caso normal con
+	//     '-fs-geom', donde la geometria sale de otro trozo del clon— 'part_at' puede caer
+	//     mas alla del final del fichero, y entonces NO SE BARRE NADA. Sin error: cero
+	//     entradas, que es indistinguible de "no habia ninguna". El banco lo caza con un
+	//     clon partido en dos: la entrada exclusiva del segundo trozo desaparecia.
+	//   - Y cuando si cabe, se salta todo lo que hay antes. En el clon real eso son los
+	//     primeros 210 MB del fichero grande.
+	//
+	// Alinear a 32 absolutos es equivalente y no depende de nada: 'part_at' esta alineado a
+	// sector (512 B) y los clusters tambien, o sea que todo multiplo de 32 dentro de la
+	// particion sigue siendolo contado desde el principio del fichero — siempre que el clon
+	// empiece en un multiplo de 32, que lo cumple cualquiera hecho por bloques.
+	off_t pos = beg - (beg % 32);
 
 	const size_t CHUNK = 64 * 1024 * 1024;
 	const size_t OVERLAP = 19 * 32;   // un conjunto son como mucho 1 + 1 + 17 entradas
@@ -350,6 +363,36 @@ int fsNamesReport(const string& image, off_t map_origin, const string& geom_from
 	if (end < beg) end = beg;
 
 	vector<FsEntry> all = scanExfatEntries(f, geom, beg, end);
+
+	// EL FICHERO DE LA GEOMETRIA TAMBIEN TIENE ENTRADAS, y no barrerlo pierde nombres.
+	//
+	// El clonador parte el disco en dos: el primer GiB por un lado y el resto por otro. La
+	// particion exFAT arranca dentro del primero, asi que ese trozo se pasa con '-fs-geom'
+	// para poder convertir clusters en offsets... y hasta ahora se leia SOLO su boot
+	// sector. Pero ahi dentro tambien hay entradas de directorio — el directorio raiz vive
+	// justo despues del boot sector— y esas son las de los ficheros mas antiguos.
+	//
+	// MEDIDO sobre el clon real: barrer tambien el primer GiB aporta 38 nombres, y NINGUNO
+	// de ellos aparecia ya en los del fichero grande. La cobertura pasa de 368 a 406 de los
+	// 1015 clips del censo, un 10 % mas, por leer 1 GiB de mas.
+	//
+	// Los offsets de cluster que salen de aqui son los mismos —la geometria es del DISCO,
+	// no del trozo— asi que se pueden mezclar sin tocar nada. Lo unico que NO es comparable
+	// es 'entrada_en', que dice donde estaba la propia entrada dentro de SU fichero; se
+	// deja como esta porque solo sirve para volver a mirarla a mano.
+	if (!geom_from.empty() && geom_from != image &&
+	    g_range_start == kRangeUnset && g_range_end == kRangeUnset) {
+		try {
+			FileRead gf(geom_from);
+			logg(I, "barriendo tambien ", geom_from, " (", gf.length(), " bytes): ahi vive el "
+			        "directorio raiz\n");
+			vector<FsEntry> mas = scanExfatEntries(gf, geom, 0, 0);
+			logg(I, "  ", mas.size(), " entradas mas\n");
+			all.insert(all.end(), mas.begin(), mas.end());
+		} catch (...) {
+			logg(W, "no se pudo barrer ", geom_from, "; se sigue solo con ", image, "\n");
+		}
+	}
 
 	// Una entrada puede aparecer dos veces: exFAT guarda una copia de seguridad de la FAT y
 	// algunos formateadores dejan restos del directorio anterior. Se deduplica por
