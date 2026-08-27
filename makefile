@@ -21,6 +21,11 @@ else ifeq ($(TARGET), $(_EXE)-41)
 else ifeq ($(TARGET), $(_EXE)-60)
 	FF_VER := 6.0
 	EXE := $(TARGET)
+# El juez con el mismo ffmpeg local y estatico que el motor. Sin esto caia en FF_VER
+# 'shared', enlazaba el ffmpeg de msys2 por DLL y el binario no arrancaba en una
+# maquina sin msys2 — que es justo el caso de cualquiera que lo descargue.
+else ifeq ($(TARGET), lossmap-60)
+	FF_VER := 6.0
 endif
 
 ifeq ($(OS),Windows_NT)
@@ -71,7 +76,11 @@ DIR := $(_DIR)_$(FF_VER)
 PCH := src/pch.h
 PCH_OBJ := $(PCH:%=$(DIR)/%.gch)
 PCH_INC := $(PCH_OBJ:%.gch=%)
-SRC := $(wildcard src/*.cpp src/avc1/*.cpp src/hvc1/*.cpp)
+# lossmap_main.cpp queda FUERA de esta lista a proposito: tiene su propio main() y
+# enlazarlo aqui daria "multiple definition of main". Es el binario del juez, y su
+# gracia es precisamente enlazar CUATRO objetos en vez del motor entero (regla
+# 'lossmap' mas abajo).
+SRC := $(filter-out src/lossmap_main.cpp, $(wildcard src/*.cpp src/avc1/*.cpp src/hvc1/*.cpp))
 OBJ := $(SRC:%.cpp=$(DIR)/%.o)
 DEP := $(OBJ:.o=.d)
 
@@ -161,6 +170,21 @@ $(EXE): print_info $(OBJ)
 
 $(EXE)-gui: print_info $(filter-out $(DIR)/src/main.o, $(OBJ)) $(OBJ_GUI)
 	$(CXX) $(filter-out $<,$^) $(LDFLAGS) -o $@
+
+
+# --- lossmap: el juez, en un binario propio -----------------------------------------
+#
+# La lista de objetos es corta A PROPOSITO, y conviene que siga siendolo: verify.cpp no
+# depende de Mp4, Atom, Track ni rsv, y esa independencia es lo que permite publicar esta
+# pieza suelta. Si algun dia hace falta anadir aqui un objeto del reparador, la separacion
+# se rompio y hay que mirar por que, en vez de alargar la lista.
+LOSSMAP_OBJ := $(DIR)/src/lossmap_main.o $(DIR)/src/verify.o $(DIR)/src/census.o \
+               $(DIR)/src/mp4meta.o $(DIR)/src/file.o $(DIR)/src/common.o
+
+lossmap-60: lossmap
+
+lossmap: $(LOSSMAP_OBJ)
+	$(CXX) $^ $(LDFLAGS) -o $@
 
 $(DIR)/%/win_resources.o: %/win_resources.rc
 	windres.EXE $< $@

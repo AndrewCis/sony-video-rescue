@@ -70,3 +70,7 @@ diseno/*.html
 diseno/vistas/*.html
 !diseno/*.dc.html
 !diseno/vistas/*.dc.html
+
+# binario del juez (se reconstruye con 'make lossmap-60')
+lossmap
+lossmap.exe

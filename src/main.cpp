@@ -38,6 +38,7 @@
 #include "census.h"
 #include "plan.h"
 #include "profile.h"
+#include "verify.h"
 
 using namespace std;
 

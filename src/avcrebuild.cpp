@@ -46,6 +46,7 @@
 #include "mp4.h"
 #include "nalfind.h"
 #include "profile.h"
+#include "verify.h"
 #include "track.h"
 
 using namespace std;

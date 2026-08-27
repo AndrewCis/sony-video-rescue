@@ -1875,8 +1875,67 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      `printf` a un fichero redirigido no vuelca hasta que el proceso termina, y el proceso no
      terminaba. `setvbuf(stdout, nullptr, _IONBF, 0)` al empezar. **Un banco que se cuelga tiene
      que dejar dicho por dónde iba.**
-     el disco `H:` vuelva a estar conectado — se desconectó a mitad de la tanda siguiente.
 
+133. **«Decodifica limpio» con 41 fotogramas rotos dentro.** El veredicto de la
+     autocomprobación tenía un umbral —más del 10 % de fotogramas rotos— que nació para un
+     caso muy concreto: reparar con la referencia equivocada rompe **todos** los fotogramas,
+     no unos cuantos. Para decidir si hay que gritar, ese 10 % está bien. El fallo fue usar
+     el mismo umbral para elegir la palabra **«limpio»**, que es una afirmación absoluta:
+
+     ```
+     "decode_errors": 41,
+     "verdict": "este fichero abre y decodifica limpio",
+     "worrying": false
+     ```
+
+     41 no es más que 729/10, así que caía en el `else` y daba el visto bueno. **Llevaba
+     meses ahí.** No se vio antes porque dentro del texto de siempre las dos cifras están
+     separadas por una línea; en el JSON quedan una encima de otra y la contradicción salta
+     a la cara. Ese fue el primer regalo de sacar el juez a su propio binario: **el mismo
+     dato, en otro formato, delató una mentira que el formato viejo escondía.**
+
+     Ahora son dos preguntas distintas y se contestan por separado: *¿es limpio?* → cero
+     errores, sin margen; *¿es alarmante?* → el 10 % sigue mandando, y solo eso enciende
+     `worrying`.
+
+134. **La trampa 125 volvió por la puerta nueva, el mismo día.** Recién arreglado que un
+     mapa de clonado ilegible no se lea como «este disco no tiene daño», el binario nuevo lo
+     reintrodujo entero: pasarle `--map makefile` —un fichero que no es un mapa— imprimía
+     **SE VE LIMPIO** y salía con código 0.
+
+     La causa es la misma de siempre y merece quedar escrita como regla general: **cero
+     resultados y cero comprensión se ven idénticos desde fuera.** `readDamageMap` devuelve
+     un vector vacío tanto para un disco sano como para un fichero que no supo leer, y el
+     vector no puede distinguirlos porque en los dos casos está vacío. Ahora la función
+     cuenta cuántas líneas entendió, y cero líneas entendidas bloquea el veredicto «limpio»:
+     no se sabe si había daño ahí, y no saberlo no es una buena noticia.
+
+     La lección de método: **arreglar una trampa en los sitios donde la encontraste no la
+     cierra.** Vuelve en el siguiente código que haga la misma pregunta. Lo que la cierra es
+     que la función de abajo pueda decir «no entendí nada», en vez de que cada uno de sus
+     tres llamadores tenga que adivinarlo.
+
+135. **`common.cpp` no era común.** Al sacar el juez a un binario propio, el enlazador pidió
+     `Atom::writeInt64` y `Codec::twos_is_sowt` para un programa que no repara nada. Dentro
+     de `common.cpp` vivían `HasHeaderAtom` y `GlobalStateGuard`, que conocen el reparador —
+     así que enlazar «lo común» arrastraba el motor entero.
+
+     Movidos a `common_repair.cpp`. La regla que queda: **si un fichero se llama «común»,
+     que lo sea.** Y el corolario útil: intentar enlazar un subconjunto del programa es la
+     forma más barata de descubrir qué depende de qué de verdad, porque el enlazador no
+     acepta explicaciones.
+
+136. **Recompilar no es opcional entre medir y volver a medir.** Tres veces seguidas en esta
+     tanda se probó un arreglo contra un binario viejo y pareció que no había funcionado
+     —una de ellas llevó a mirar el código correcto buscando un fallo que ya estaba
+     arreglado—. Y ninguna dio error: `make` con `-j8` filtrado por `grep error:` no imprime
+     nada cuando **no hay nada que hacer**, que es exactamente lo mismo que imprime cuando
+     compila bien.
+
+     Es la trampa 113 (el `dist/` viejo) en versión pequeña y de la misma familia: *un
+     silencio que significa dos cosas opuestas*. La forma de no caer es la de siempre —
+     comprobar el artefacto, no el proceso: contar las líneas de compilación, o mirar la
+     hora del binario, antes de creerse una medida.
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

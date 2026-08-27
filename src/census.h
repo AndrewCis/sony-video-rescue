@@ -49,7 +49,12 @@ struct BadRange {
 // Los offsets del mapa son del DISCO; los del censo, de la IMAGEN. 'origin_io' es la
 // diferencia: si entra >= 0 se respeta, y si entra < 0 se deduce del offset mas bajo del
 // mapa y se devuelve por ahi. Los tramos salen ordenados y con los contiguos FUNDIDOS.
-std::vector<BadRange> readDamageMap(const std::string& path, off_t* origin_io);
+// 'lines_ok', si se pasa, recibe CUANTAS lineas se entendieron. Sirve para lo unico que
+// el vector de vuelta no puede decir por si solo: un mapa VACIO y un mapa ILEGIBLE se ven
+// igual desde fuera —cero tramos malos— y significan lo contrario. Uno dice "este disco
+// esta sano"; el otro, "no supe leer esto". Es la trampa 125, que ya costo una vez.
+std::vector<BadRange> readDamageMap(const std::string& path, off_t* origin_io,
+                                    int* lines_ok = nullptr);
 
 // Bytes ilegibles dentro de [beg, end). Busqueda binaria sobre los tramos ya ordenados.
 off_t badBytesIn(const std::vector<BadRange>& bad, off_t beg, off_t end);

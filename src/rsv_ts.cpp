@@ -5,6 +5,7 @@
 
 #include "mp4.h"
 #include "profile.h"
+#include "verify.h"
 #include "atom.h"
 #include "track.h"
 

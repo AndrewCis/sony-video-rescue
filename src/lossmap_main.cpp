@@ -1,0 +1,242 @@
+// lossmap — ¿este vídeo se ve, y qué se perdió exactamente?
+//
+// El juez, en un binario propio. No repara nada: mira un fichero y responde dos preguntas
+// que el resto del sector responde mal o no responde:
+//
+//   1. ¿SE VE?  No "¿abre?" — se ve. Se decodifica de verdad y se cuentan los fotogramas
+//      que fallan y en qué segundo. Casi todo el mercado entrega una vista previa para que
+//      juzgue el ojo humano; un ojo humano no cuenta 9.084 fotogramas rotos de 10.014.
+//
+//   2. ¿QUÉ SE PERDIÓ, EN SEGUNDOS?  Si se le pasa el mapa del clonador —los sectores que
+//      el disco no pudo dar— cruza esos bytes con el índice del vídeo y responde en el
+//      idioma de quien va a montar el material: "se congela 1,4 s en el minuto 3:12",
+//      no "faltan 830 KB en el offset 110854144".
+//
+// POR QUÉ EXISTE SEPARADO. Nació dentro de una herramienta de rescate de 600 GB de disco
+// moribundo, y ahí sigue. Vive aparte porque es la pieza que más falta fuera: el eslabón
+// que nadie más tiene. Y porque para juzgar un fichero no hace falta cargar con un motor
+// de reparación entero — este binario enlaza ffmpeg y cuatro módulos, ni una caja del
+// reparador.
+//
+//   "Freeze beats glitch, and honesty beats both."
+//
+// De las tres, esta herramienta es la tercera. No arregla ni disimula: dice la verdad y la
+// sitúa en el tiempo.
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "census.h"
+#include "common.h"
+#include "file.h"
+#include "mp4meta.h"
+#include "verify.h"
+
+using namespace std;
+
+namespace {
+
+void uso() {
+	fprintf(stderr,
+	    "lossmap — ¿este video se ve, y que se perdio exactamente?\n"
+	    "\n"
+	    "  lossmap <video> [opciones]\n"
+	    "\n"
+	    "  --full              decodifica el fichero ENTERO, no una muestra.\n"
+	    "                      Mas lento y es lo UNICO que ve el dano que esta en medio:\n"
+	    "                      la muestra corta se lo salta por construccion.\n"
+	    "  --map <fichero>     mapa del clonador (formato ddrescue, decimal o hexadecimal).\n"
+	    "                      Con el, la perdida se reporta en SEGUNDOS de reproduccion.\n"
+	    "  --map-origin <n>    donde empieza la imagen en el disco. Por defecto se deduce\n"
+	    "                      del offset mas bajo del mapa.\n"
+	    "  --at <n>            offset del video DENTRO de la imagen, si se extrajo de una.\n"
+	    "  --json              salida JSON en vez de texto.\n"
+	    "  --quiet             solo el veredicto.\n"
+	    "\n"
+	    "Codigos de salida:  0 = se ve limpio · 1 = se ve con danos · 2 = no se pudo abrir\n"
+	    "                    3 = error de uso\n"
+	    "\n"
+	    "Ejemplos:\n"
+	    "  lossmap clip.mp4 --full\n"
+	    "  lossmap clip.mp4 --full --map disco.mapa.txt --at 4294967296 --json\n");
+}
+
+string escapaJson(const string& s) {
+	string o;
+	for (char c : s) {
+		switch (c) {
+			case '"':  o += "\\\""; break;
+			case '\\': o += "\\\\"; break;
+			case '\n': o += "\\n";  break;
+			case '\r': o += "\\r";  break;
+			case '\t': o += "\\t";  break;
+			default:
+				// Los de control se escapan; lo demas (UTF-8 incluido) pasa tal cual.
+				if ((unsigned char)c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+				else o += c;
+		}
+	}
+	return o;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+	string video, mapa;
+	off_t map_origin = -1, at = 0;
+	bool full = false, json = false, quiet = false;
+
+	for (int i = 1; i < argc; i++) {
+		const string a = argv[i];
+		auto siguiente = [&](const char* que) -> string {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "lossmap: a '%s' le falta su valor\n", que);
+				exit(3);
+			}
+			return string(argv[++i]);
+		};
+		if (a == "--full") full = true;
+		else if (a == "--json") json = true;
+		else if (a == "--quiet") quiet = true;
+		else if (a == "--map") mapa = siguiente("--map");
+		else if (a == "--map-origin") map_origin = (off_t)atoll(siguiente("--map-origin").c_str());
+		else if (a == "--at") at = (off_t)atoll(siguiente("--at").c_str());
+		else if (a == "-h" || a == "--help") { uso(); return 0; }
+		else if (!a.empty() && a[0] == '-') {
+			// Una opcion desconocida NO se ignora en silencio: quien escribio '--fulll' cree
+			// que decodifico el fichero entero y leera un veredicto de la muestra corta.
+			fprintf(stderr, "lossmap: no conozco la opcion '%s'\n\n", a.c_str());
+			uso();
+			return 3;
+		}
+		else if (video.empty()) video = a;
+		else {
+			fprintf(stderr, "lossmap: solo se juzga un fichero por vez ('%s' sobra)\n", a.c_str());
+			return 3;
+		}
+	}
+
+	if (video.empty()) { uso(); return 3; }
+
+	// --- 1. ¿se ve? ---------------------------------------------------------------------
+	const RepairCheck c = verifyRepairOutput(video, string(), full);
+
+	// --- 2. ¿que se perdio, y en que segundo? -------------------------------------------
+	vector<TramoPerdido> perdidos;
+	off_t bytes_ilegibles = 0;
+	bool hubo_mapa = false;
+	bool mapa_ilegible = false;
+	bool sin_posiciones = false;
+
+	if (!mapa.empty()) {
+		off_t origen = map_origin;
+		int lineas_ok = 0;
+		const vector<BadRange> malos = readDamageMap(mapa, &origen, &lineas_ok);
+		// CERO LINEAS ENTENDIDAS NO ES UN MAPA LIMPIO. Es la trampa 125 otra vez, entrando
+		// por la puerta nueva: un fichero que no es un mapa devuelve cero tramos malos, y
+		// cero tramos malos se lee como "este disco no tiene ni un byte dañado". Medido aquí
+		// mismo antes de arreglarlo: '--map makefile' imprimia SE VE LIMPIO tan tranquilo.
+		//
+		// La diferencia entre "no hay daño" y "no supe leer esto" no la puede dar el vector
+		// de vuelta, porque en los dos casos viene vacio. Por eso readDamageMap cuenta ahora
+		// las lineas que entendio.
+		if (lineas_ok == 0) {
+			mapa_ilegible = true;
+		} else {
+			hubo_mapa = true;
+			// Los offsets del mapa son de la IMAGEN; los del fichero empiezan en 'at'.
+			off_t len = 0;
+			try { FileRead f(video); len = f.length(); } catch (...) {}
+			vector<pair<off_t, off_t>> zonas;
+			for (const BadRange& b : malos) {
+				const off_t x0 = b.beg - at, x1 = b.end - at;
+				if (x1 <= 0 || (len > 0 && x0 >= len)) continue;   // fuera de este video
+				const off_t a0 = x0 < 0 ? 0 : x0;
+				const off_t a1 = (len > 0 && x1 > len) ? len : x1;
+				if (a1 > a0) { zonas.push_back({a0, a1}); bytes_ilegibles += a1 - a0; }
+			}
+			if (!zonas.empty()) {
+				perdidos = cruzaConTiempo(video, zonas);
+				// Habia zonas dentro del video pero no se pudieron situar en el tiempo: eso
+				// no es "no hay perdida", es "no puedo fecharla", y se dice.
+				if (perdidos.empty()) sin_posiciones = true;
+			}
+		}
+	}
+
+	// --- 3. el informe -------------------------------------------------------------------
+	// Un mapa que no se pudo entender IMPIDE decir "limpio": no se sabe si habia dano ahi.
+	// Callarselo y dar el visto bueno seria el fallo de la trampa 125 con otra cara.
+	const bool limpio = c.opened && c.decode_errors == 0 && perdidos.empty() &&
+	                    !sin_posiciones && !mapa_ilegible;
+
+	if (json) {
+		printf("{\n");
+		printf("  \"file\": \"%s\",\n", escapaJson(video).c_str());
+		printf("  \"opened\": %s,\n", c.opened ? "true" : "false");
+		printf("  \"decoded_whole_file\": %s,\n", c.decoded_all ? "true" : "false");
+		printf("  \"frames_declared\": %d,\n", c.frames_declared);
+		printf("  \"frames_decoded\": %d,\n", c.frames_decoded);
+		printf("  \"decode_errors\": %d,\n", c.decode_errors);
+		printf("  \"verdict\": \"%s\",\n", escapaJson(c.verdict).c_str());
+		printf("  \"worrying\": %s,\n", c.worrying ? "true" : "false");
+
+		printf("  \"error_seconds\": [");
+		for (size_t i = 0; i < c.error_secs.size(); i++)
+			printf("%s%.3f", i ? ", " : "", c.error_secs[i]);
+		printf("],\n");
+
+		printf("  \"damage_map\": %s,\n", hubo_mapa ? "true" : (mapa_ilegible ? "\"unreadable\"" : "false"));
+		printf("  \"unreadable_bytes\": %lld,\n", (long long)bytes_ilegibles);
+		printf("  \"located_in_time\": %s,\n", sin_posiciones ? "false" : "true");
+		printf("  \"lost\": [\n");
+		for (size_t i = 0; i < perdidos.size(); i++) {
+			const TramoPerdido& p = perdidos[i];
+			printf("    {\"offset\": %lld, \"bytes\": %lld, \"start\": %.3f, \"end\": %.3f, "
+			       "\"start_tc\": \"%s\", \"packets\": %d, \"stream\": \"%s\"}%s\n",
+			       (long long)p.beg, (long long)(p.end - p.beg), p.t_ini, p.t_fin,
+			       comoTiempo(p.t_ini).c_str(), p.paquetes, p.es_video ? "video" : "audio",
+			       i + 1 < perdidos.size() ? "," : "");
+		}
+		printf("  ]\n}\n");
+	} else {
+		if (!quiet) {
+			printf("%s\n", video.c_str());
+			if (!c.opened) {
+				printf("  NO SE PUDO ABRIR. Eso es un fallo de lectura, no un dato sobre el video.\n");
+			} else {
+				printf("  fotogramas : %d declarados · %d decodificados · %d con error\n",
+				       c.frames_declared, c.frames_decoded, c.decode_errors);
+				printf("  alcance    : %s\n", c.decoded_all
+				    ? "el fichero ENTERO"
+				    : "una MUESTRA del principio — el dano que este en medio NO se ve (usa --full)");
+			}
+			if (mapa_ilegible)
+				printf("  mapa       : no se pudo entender el fichero de mapa\n");
+			else if (hubo_mapa)
+				printf("  ilegible   : %lld bytes que el disco no pudo dar\n", (long long)bytes_ilegibles);
+
+			if (sin_posiciones)
+				printf("  AVISO: hay zonas ilegibles dentro de este video pero el fichero no da\n"
+				       "         posiciones de byte, asi que no se pueden situar en el tiempo.\n"
+				       "         No es que no haya perdida: es que no se puede fechar.\n");
+
+			if (!perdidos.empty()) {
+				printf("\n  SE PIERDE AQUI:\n");
+				for (const TramoPerdido& p : perdidos)
+					printf("    %-11s .. %-11s  %8lld B  %s\n",
+					       comoTiempo(p.t_ini).c_str(), comoTiempo(p.t_fin).c_str(),
+					       (long long)(p.end - p.beg), p.es_video ? "video" : "audio");
+			}
+			printf("\n");
+		}
+		printf("%s\n", c.opened
+		    ? (limpio ? "SE VE LIMPIO" : "SE VE CON DAÑOS")
+		    : "NO SE PUDO ABRIR");
+	}
+
+	if (!c.opened) return 2;
+	return limpio ? 0 : 1;
+}

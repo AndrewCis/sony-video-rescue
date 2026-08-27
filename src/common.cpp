@@ -267,46 +267,6 @@ bool contains(const std::initializer_list<string>& c, const std::string& v) {
 }
 
 
-void HasHeaderAtom::editHeaderAtom(Atom* header_atom, int64_t duration, bool is_tkhd) {
-	auto& data = header_atom->content_;
-	uint version = data[0];  // version=1 => 64 bit (2x date + 1x duration)
-
-	int bonus = is_tkhd ? 4 : 0;
-
-	if (version == 0 && duration > (1LL << 32)) {
-		logg(V, "converting to 64bit version of '", header_atom->name_, "'\n");
-		data[0] = 1;
-		data.insert(data.begin()+16+bonus, 4, 0x00);
-		data.insert(data.begin()+8, 4, 0x00);
-		data.insert(data.begin()+4, 4, 0x00);
-	}
-
-	if (data[0] == 1)
-		header_atom->writeInt64(duration, 24+bonus);
-	else
-		header_atom->writeInt(duration, 16+bonus);
-}
-
-void HasHeaderAtom::editHeaderAtom() {
-	editHeaderAtom(header_atom_, duration_);
-}
-
-void HasHeaderAtom::readHeaderAtom() {
-	auto& data = header_atom_->content_;
-	uint version = data[0];  // version=1 => 64 bit (2x date + 1x duration)
-
-	if (version == 1) {
-		timescale_ = header_atom_->readInt(20);
-		duration_ = header_atom_->readInt64(24);
-	} else {
-		timescale_ = header_atom_->readInt(12);
-		duration_ = header_atom_->readInt(16);
-	}
-}
-
-int HasHeaderAtom::getDurationInMs() {
-	return 1000 * duration_ / timescale_;
-}
 
 string getMovExtension(const string& path) {
 	auto idx = path.find_last_of(".");
@@ -613,31 +573,3 @@ bool writeWholeFile(const string& path, const string& content) {
 // --- GlobalStateGuard ---------------------------------------------------------------
 // Ver la explicacion en common.h. Se implementa aqui y no en una cabecera para no
 // arrastrar codec.h a todo el que incluya common.h.
-GlobalStateGuard::GlobalStateGuard()
-    : strict_nal(g_strict_nal_frame_check),
-      ignore_kf_mismatch(g_ignore_keyframe_mismatch),
-      skip_filler(g_skip_nal_filler_data),
-      ignore_forbidden(g_ignore_forbidden_nal_bit),
-      allow_large(g_allow_large_sample),
-      chunk_stats(g_use_chunk_stats),
-      dont_write(g_dont_write),
-      search_mdat(g_search_mdat),
-      check_result(g_check_result),
-      rsv_ben(g_rsv_ben_mode),
-      tolerant(g_tolerant),
-      twos_sowt(Codec::twos_is_sowt) {}
-
-GlobalStateGuard::~GlobalStateGuard() {
-	g_strict_nal_frame_check = strict_nal;
-	g_ignore_keyframe_mismatch = ignore_kf_mismatch;
-	g_skip_nal_filler_data = skip_filler;
-	g_ignore_forbidden_nal_bit = ignore_forbidden;
-	g_allow_large_sample = allow_large;
-	g_use_chunk_stats = chunk_stats;
-	g_dont_write = dont_write;
-	g_search_mdat = search_mdat;
-	g_check_result = check_result;
-	g_rsv_ben_mode = rsv_ben;
-	g_tolerant = tolerant;
-	Codec::twos_is_sowt = twos_sowt;
-}

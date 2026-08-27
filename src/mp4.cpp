@@ -32,6 +32,7 @@ extern "C" {
 
 #include "mp4.h"
 #include "profile.h"
+#include "verify.h"
 #include "atom.h"
 #include "file.h"
 #include "rsv.h"

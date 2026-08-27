@@ -89,8 +89,9 @@ vector<CensusClip> readCensus(const string& path, off_t* image_bytes) {
 	return out;
 }
 
-vector<BadRange> readDamageMap(const string& path, off_t* origin_io) {
+vector<BadRange> readDamageMap(const string& path, off_t* origin_io, int* lines_ok) {
 	vector<BadRange> bad;
+	if (lines_ok) *lines_ok = 0;
 	string doc;
 	if (!readWholeFile(path, doc)) return bad;   // trampa 51: nunca por stream estrecho
 	off_t min_off = -1;
@@ -128,6 +129,7 @@ vector<BadRange> readDamageMap(const string& path, off_t* origin_io) {
 			// Si sobra texto detras del numero, la linea no es lo que parece.
 			if (fin1 == s1 || fin2 == s2 || *fin1 || *fin2) continue;
 		}
+		if (lines_ok) (*lines_ok)++;
 		if (min_off < 0 || (off_t)a < min_off) min_off = (off_t)a;
 		if (st == '+') continue;
 		raw.push_back({(off_t)a, (off_t)a + (off_t)b});

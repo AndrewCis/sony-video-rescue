@@ -1,6 +1,7 @@
 #include "rsv.h"
 #include "mp4.h"
 #include "profile.h"
+#include "verify.h"
 #include "common.h"
 #include "avc1/nal.h"
 #include "avc1/nal-slice.h"
