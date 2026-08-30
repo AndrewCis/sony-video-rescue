@@ -89,12 +89,16 @@ vector<CensusClip> readCensus(const string& path, off_t* image_bytes) {
 	return out;
 }
 
-vector<BadRange> readDamageMap(const string& path, off_t* origin_io, int* lines_ok) {
+vector<BadRange> readDamageMap(const string& path, off_t* origin_io, int* lines_ok,
+                               off_t* domain_end, off_t* domain_beg) {
 	vector<BadRange> bad;
 	if (lines_ok) *lines_ok = 0;
 	string doc;
 	if (!readWholeFile(path, doc)) return bad;   // trampa 51: nunca por stream estrecho
 	off_t min_off = -1;
+	off_t max_end = 0;
+	if (domain_end) *domain_end = 0;
+	if (domain_beg) *domain_beg = 0;
 	vector<pair<off_t, off_t>> raw;
 	for (const string& line : splitLines(doc)) {
 		long long a = 0, b = 0;
@@ -131,11 +135,23 @@ vector<BadRange> readDamageMap(const string& path, off_t* origin_io, int* lines_
 		}
 		if (lines_ok) (*lines_ok)++;
 		if (min_off < 0 || (off_t)a < min_off) min_off = (off_t)a;
+		// EL DOMINIO SE MIDE SOBRE TODAS LAS LINEAS, tambien las buenas.
+		//
+		// Hace falta para poder responder "¿este mapa habla de este fichero?", y tiene que
+		// contar los tramos '+' porque si no, un mapa cuyo dano esta todo ANTES del video
+		// —caso perfectamente legitimo— pareceria no cubrirlo. El dominio es lo que el
+		// clonador MIRO, no lo que encontro roto.
+		if ((off_t)a + (off_t)b > max_end) max_end = (off_t)a + (off_t)b;
 		if (st == '+') continue;
 		raw.push_back({(off_t)a, (off_t)a + (off_t)b});
 	}
 	off_t origin = (*origin_io >= 0) ? *origin_io : (min_off > 0 ? min_off : 0);
 	*origin_io = origin;
+	// El dominio son DOS numeros, no uno. Con el origen deducido el principio cae en 0 y da
+	// igual, pero con '--map-origin' explicito el mapa puede describir un tramo que empieza
+	// muy lejos del cero — y entonces mirar solo el final no distingue nada.
+	if (domain_beg) *domain_beg = (min_off > 0) ? min_off - origin : 0;
+	if (domain_end) *domain_end = (max_end > origin) ? max_end - origin : 0;
 
 	for (auto& r : raw) bad.push_back({r.first - origin, r.second - origin});
 	sort(bad.begin(), bad.end(), [](const BadRange& a, const BadRange& b) { return a.beg < b.beg; });

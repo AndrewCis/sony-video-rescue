@@ -63,6 +63,10 @@ struct RepairCheck {
 	std::vector<double> error_secs;
 	std::string verdict;         // frase corta para el usuario
 	bool worrying = false;       // true => hay que avisar en voz alta
+	// Duracion declarada por el contenedor, en segundos. 0 = no la dice.
+	// Un informe de dano sin la duracion obliga a quien lo lee a ir a buscarla a otro sitio
+	// para saber si "se pierde en el segundo 34" es el final del video o la mitad.
+	double duration_s = 0.0;
 };
 
 // `damaged` sirve para estimar cuántos fotogramas HABÍA (tamaño / peso por fotograma);
@@ -103,9 +107,15 @@ struct TramoPerdido {
 
 // 'ilegibles' llega en offsets DEL FICHERO (ya restado el origen de la imagen).
 // Devuelve un tramo por cada zona ilegible que toca datos de verdad, con sus segundos.
-// Vacío = el fichero no da posiciones de byte, o ningún tramo toca datos.
+//
+// VACIO SIGNIFICA DOS COSAS DISTINTAS, y por eso hay un tercer parametro. Puede ser que el
+// contenedor no de posiciones de byte —"no puedo fecharlo"— o que si las de y ningun tramo
+// roto toque datos de video —"el dano cae fuera de las pistas"—, que es informacion buena y
+// no una renuncia. Colapsarlas en un vector vacio hacia que la segunda se reportara como la
+// primera. 'hubo_posiciones', si se pide, distingue las dos.
 std::vector<TramoPerdido> cruzaConTiempo(const std::string& path,
-                                         const std::vector<std::pair<off_t, off_t>>& ilegibles);
+                                         const std::vector<std::pair<off_t, off_t>>& ilegibles,
+                                         bool* hubo_posiciones = nullptr);
 
 // Formatea segundos como "3:12.480" — que es como se lee un timecode, no como un double.
 std::string comoTiempo(double s);

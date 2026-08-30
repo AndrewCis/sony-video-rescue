@@ -279,6 +279,7 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 		FileRead o(out_path);
 		MediaMeta m = readMediaMeta(o, 0, o.length());
 		c.frames_declared = m.video_samples;
+		c.duration_s = m.seconds;
 	} catch (...) {}
 
 	// 3. cuantos decodifican de verdad. Muestra corta y con tope de reloj: el fallo que
@@ -406,8 +407,12 @@ string comoTiempo(double s) {
 }
 
 vector<TramoPerdido> cruzaConTiempo(const string& path,
-                                    const vector<pair<off_t, off_t>>& ilegibles) {
+                                    const vector<pair<off_t, off_t>>& ilegibles,
+                                    bool* hubo_posiciones_out) {
 	vector<TramoPerdido> out;
+	// Se pone en false al entrar: los tres 'return out' tempranos de abajo lo dejan asi solos,
+	// que es justo lo que quieren decir.
+	if (hubo_posiciones_out) *hubo_posiciones_out = false;
 	if (ilegibles.empty()) return out;
 
 	mute();
@@ -477,6 +482,7 @@ vector<TramoPerdido> cruzaConTiempo(const string& path,
 	// SIN POSICIONES DE BYTE NO SE INVENTA NADA. Algunos contenedores no las dan, y ahi la
 	// respuesta honesta es "no puedo situarlo en el tiempo", no una interpolacion lineal
 	// que saldria plausible y equivocada.
+	if (hubo_posiciones_out) *hubo_posiciones_out = hubo_posiciones;
 	if (!hubo_posiciones) return out;
 
 	for (size_t i = 0; i < zonas.size(); i++)

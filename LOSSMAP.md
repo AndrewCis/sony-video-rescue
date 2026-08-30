@@ -56,7 +56,12 @@ lossmap <video> [options]
   --quiet             Verdict only.
 ```
 
-**Exit codes:** `0` plays clean · `1` plays with damage · `2` could not open · `3` usage error.
+**Exit codes:** `0` plays clean · `1` anything else — damage found, or the answer could not
+be established · `2` could not open · `3` usage error.
+
+`1` covers both "there is damage" and "cannot say", on purpose: a script that chains this
+should treat "I do not know" the same as "do not pass this through". The `verdict` and
+`clean` fields tell the two apart when you need to.
 
 ### Examples
 
@@ -87,6 +92,32 @@ P2_zeros_20x.MP4
 
 PLAYS WITH DAMAGE
 ```
+
+There are **three verdicts, not two**. `PLAYS CLEAN` and `PLAYS WITH DAMAGE` are both
+claims about the file; `CANNOT SAY` is what you get when the answer is that nobody knows —
+an unreadable map, a map that covers a different part of the disk, or unreadable bytes the
+container gives no positions for. Reporting ignorance as damage sounds cautious and is
+exactly as false as reporting it as clean.
+
+### The JSON contract
+
+| field | meaning |
+|---|---|
+| `opened` | the file could be opened at all |
+| `decoded_whole_file` | `--full` was used; otherwise this is a sample of the opening |
+| `duration_s` | so a loss "at second 34" can be read without looking elsewhere |
+| `frames_declared` / `frames_decoded` / `decode_errors` | what the header claims, what came out, what broke |
+| `verdict` | the sentence a person reads |
+| `clean` | the machine-readable verdict — **this is the one that matches the exit code** |
+| `error_seconds` | when each broken frame occurs |
+| `damage_map` | `false`, `true`, `"unreadable"`, or `"does_not_cover_this_file"` |
+| `unreadable_bytes` | bytes the drive could not return, inside this file |
+| `located_in_time` | false = there is loss, but the container gives no byte positions to date it |
+| `damage_misses_tracks` | there are unreadable bytes, and none of them touch track data |
+| `lost[]` | `offset`, `bytes`, `start`, `end`, `start_tc`, `packets`, `stream` |
+
+Note that `start` need not increase with `offset`: with B-frames, presentation order is not
+storage order.
 
 ---
 
@@ -125,6 +156,32 @@ The object list in the makefile is short on purpose and should stay short:
 `lossmap_main`, `verify`, `census`, `mp4meta`, `file`, `common`. If a repairer object ever
 needs to be added there, the separation has broken and that's worth investigating rather
 than papering over by lengthening the list.
+
+## Testing
+
+```powershell
+powershell -ExecutionPolicy Bypass -File testbed\run-lossmap-bench.ps1
+```
+
+50 checks, and it prints how many it ran — a suite that only says "all good" cannot be told
+apart from one that skipped half of itself.
+
+It takes about three minutes, and it should: one check decodes a 513 MB file end to end,
+because that is the claim under test. The bench asserts the thing this tool exists for, on
+one single file:
+
+| | frames decoded | decode errors | verdict |
+|---|---|---|---|
+| sampled | 43 | 0 | *"opens and decodes clean"* |
+| `--full` | 869 | **43** | *"43 broken frames of 869"* |
+
+The damage map used by the timing checks is **generated from the patient's own reference
+JSON**, so the expected answer is known in advance instead of being read back out of the
+tool. The unreadable byte count it reports matches the injected damage exactly:
+12,693,504 of 12,693,504.
+
+Patients are built by `testbed\make-patients.ps1` and are not in the repository — they are
+half a gigabyte each.
 
 ## Licence
 

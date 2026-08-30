@@ -129,11 +129,17 @@ int main(int argc, char** argv) {
 	bool hubo_mapa = false;
 	bool mapa_ilegible = false;
 	bool sin_posiciones = false;
+	// El mapa se entiende, pero describe otro trozo del disco: no dice nada de este fichero.
+	bool mapa_no_aplica = false;
+	// El mapa se aplica y hay tramos rotos dentro, pero ninguno toca datos de video. Eso NO
+	// es "no lo puedo fechar": es un hecho util, y merece decirse distinto.
+	bool dano_fuera_de_pistas = false;
 
 	if (!mapa.empty()) {
 		off_t origen = map_origin;
 		int lineas_ok = 0;
-		const vector<BadRange> malos = readDamageMap(mapa, &origen, &lineas_ok);
+		off_t dom_fin = 0, dom_ini = 0;
+		const vector<BadRange> malos = readDamageMap(mapa, &origen, &lineas_ok, &dom_fin, &dom_ini);
 		// CERO LINEAS ENTENDIDAS NO ES UN MAPA LIMPIO. Es la trampa 125 otra vez, entrando
 		// por la puerta nueva: un fichero que no es un mapa devuelve cero tramos malos, y
 		// cero tramos malos se lee como "este disco no tiene ni un byte dañado". Medido aquí
@@ -149,19 +155,44 @@ int main(int argc, char** argv) {
 			// Los offsets del mapa son de la IMAGEN; los del fichero empiezan en 'at'.
 			off_t len = 0;
 			try { FileRead f(video); len = f.length(); } catch (...) {}
-			vector<pair<off_t, off_t>> zonas;
-			for (const BadRange& b : malos) {
-				const off_t x0 = b.beg - at, x1 = b.end - at;
-				if (x1 <= 0 || (len > 0 && x0 >= len)) continue;   // fuera de este video
-				const off_t a0 = x0 < 0 ? 0 : x0;
-				const off_t a1 = (len > 0 && x1 > len) ? len : x1;
-				if (a1 > a0) { zonas.push_back({a0, a1}); bytes_ilegibles += a1 - a0; }
-			}
-			if (!zonas.empty()) {
-				perdidos = cruzaConTiempo(video, zonas);
-				// Habia zonas dentro del video pero no se pudieron situar en el tiempo: eso
-				// no es "no hay perdida", es "no puedo fecharla", y se dice.
-				if (perdidos.empty()) sin_posiciones = true;
+
+			// UN MAPA QUE NO HABLA DE ESTE FICHERO TAMPOCO ES UN MAPA LIMPIO.
+			//
+			// Es la trampa 134 por TERCERA vez, y por una puerta nueva. Aqui el mapa se lee
+			// perfectamente y se entienden todas sus lineas: lo que pasa es que describe otro
+			// trozo del disco. Con un '--at' mal puesto, o con el mapa de otra imagen, el
+			// bucle de abajo descarta todos los tramos en silencio, 'bytes_ilegibles' se
+			// queda en 0 y el veredicto salia SE VE LIMPIO.
+			//
+			// Se compara contra el DOMINIO del mapa —lo que el clonador miro— y no contra sus
+			// tramos malos: un mapa cuyo dano cae todo antes del video es legitimo y tiene que
+			// seguir valiendo. Lo que no vale es que el fichero entero quede fuera de lo que
+			// el mapa llego a describir.
+			// Se pide que [at, at+len) y [dom_ini, dom_fin) se toquen. Un fichero entero fuera
+			// de lo que el mapa describe no es "sin dano": es "nadie miro aqui".
+			if (dom_fin > dom_ini && len > 0 && (at >= dom_fin || at + len <= dom_ini)) {
+				mapa_no_aplica = true;
+			} else {
+				vector<pair<off_t, off_t>> zonas;
+				for (const BadRange& b : malos) {
+					const off_t x0 = b.beg - at, x1 = b.end - at;
+					if (x1 <= 0 || (len > 0 && x0 >= len)) continue;   // fuera de este video
+					const off_t a0 = x0 < 0 ? 0 : x0;
+					const off_t a1 = (len > 0 && x1 > len) ? len : x1;
+					if (a1 > a0) { zonas.push_back({a0, a1}); bytes_ilegibles += a1 - a0; }
+				}
+				if (!zonas.empty()) {
+					// 'hubo_posiciones' separa dos cosas que antes se decian igual: que el
+					// contenedor no de posiciones de byte, y que las de, pero ningun tramo
+					// roto toque datos de video. La primera es "no puedo fecharlo"; la
+					// segunda es "el dano cae fuera de las pistas", que es informacion buena.
+					bool con_pos = false;
+					perdidos = cruzaConTiempo(video, zonas, &con_pos);
+					if (perdidos.empty()) {
+						if (con_pos) dano_fuera_de_pistas = true;
+						else         sin_posiciones = true;
+					}
+				}
 			}
 		}
 	}
@@ -169,18 +200,43 @@ int main(int argc, char** argv) {
 	// --- 3. el informe -------------------------------------------------------------------
 	// Un mapa que no se pudo entender IMPIDE decir "limpio": no se sabe si habia dano ahi.
 	// Callarselo y dar el visto bueno seria el fallo de la trampa 125 con otra cara.
+	// Y un mapa que no habla de este fichero tampoco: no se sabe nada de el.
 	const bool limpio = c.opened && c.decode_errors == 0 && perdidos.empty() &&
-	                    !sin_posiciones && !mapa_ilegible;
+	                    !sin_posiciones && !mapa_ilegible && !mapa_no_aplica;
+
+	// LO QUE EL MAPA APORTA, DICHO EN EL VEREDICTO.
+	//
+	// 'c.verdict' lo escribe el juez, que por diseño NO ve el mapa: solo sabe si el fichero
+	// decodifica. Volcarlo tal cual dejaba veredictos que decian "abre y decodifica limpio"
+	// mientras el mapa aportaba perdida, o mientras el mapa era ilegible. La palabra limpio
+	// no admite grados —trampa 133— y aqui volvia por la puerta del mapa.
+	string veredicto = c.verdict;
+	if (mapa_ilegible)
+		veredicto += "; y el mapa de daño NO SE PUDO ENTENDER, asi que no se sabe que habia ahi";
+	else if (mapa_no_aplica)
+		veredicto += "; y el mapa de daño NO CUBRE este fichero, asi que no dice nada de el";
+	else if (sin_posiciones)
+		veredicto += "; hay bytes ilegibles dentro pero el contenedor no da posiciones para fecharlos";
+	else if (dano_fuera_de_pistas)
+		veredicto += "; hay bytes ilegibles dentro, pero ninguno toca datos de las pistas";
+	else if (!perdidos.empty())
+		veredicto += "; y el mapa señala pérdida en " + to_string(perdidos.size()) + " tramo(s)";
 
 	if (json) {
 		printf("{\n");
 		printf("  \"file\": \"%s\",\n", escapaJson(video).c_str());
 		printf("  \"opened\": %s,\n", c.opened ? "true" : "false");
 		printf("  \"decoded_whole_file\": %s,\n", c.decoded_all ? "true" : "false");
+		// La duración del vídeo, para que "se pierde en el segundo 34" se pueda leer sin ir a
+		// buscar a otro sitio si eso es el final o la mitad.
+		printf("  \"duration_s\": %.3f,\n", c.duration_s);
 		printf("  \"frames_declared\": %d,\n", c.frames_declared);
 		printf("  \"frames_decoded\": %d,\n", c.frames_decoded);
 		printf("  \"decode_errors\": %d,\n", c.decode_errors);
-		printf("  \"verdict\": \"%s\",\n", escapaJson(c.verdict).c_str());
+		printf("  \"verdict\": \"%s\",\n", escapaJson(veredicto).c_str());
+		// 'clean' es el UNICO campo que coincide con el codigo de salida, y no estaba: quien
+		// leia el JSON tenia que deducir el juicio global interpretando la frase de 'verdict'.
+		printf("  \"clean\": %s,\n", limpio ? "true" : "false");
 		printf("  \"worrying\": %s,\n", c.worrying ? "true" : "false");
 
 		printf("  \"error_seconds\": [");
@@ -188,9 +244,16 @@ int main(int argc, char** argv) {
 			printf("%s%.3f", i ? ", " : "", c.error_secs[i]);
 		printf("],\n");
 
-		printf("  \"damage_map\": %s,\n", hubo_mapa ? "true" : (mapa_ilegible ? "\"unreadable\"" : "false"));
+		printf("  \"damage_map\": %s,\n",
+		       mapa_ilegible  ? "\"unreadable\"" :
+		       mapa_no_aplica ? "\"does_not_cover_this_file\"" :
+		       hubo_mapa      ? "true" : "false");
 		printf("  \"unreadable_bytes\": %lld,\n", (long long)bytes_ilegibles);
 		printf("  \"located_in_time\": %s,\n", sin_posiciones ? "false" : "true");
+		// Aparte, porque NO es una renuncia sino un hecho: el daño existe, está medido, y lo
+		// que se sabe de él es que no toca las pistas. Meterlo en 'located_in_time' lo hacía
+		// pasar por "no pude fecharlo".
+		printf("  \"damage_misses_tracks\": %s,\n", dano_fuera_de_pistas ? "true" : "false");
 		printf("  \"lost\": [\n");
 		for (size_t i = 0; i < perdidos.size(); i++) {
 			const TramoPerdido& p = perdidos[i];
@@ -215,13 +278,25 @@ int main(int argc, char** argv) {
 			}
 			if (mapa_ilegible)
 				printf("  mapa       : no se pudo entender el fichero de mapa\n");
+			else if (mapa_no_aplica)
+				printf("  mapa       : NO CUBRE este fichero — describe otra parte del disco\n");
 			else if (hubo_mapa)
 				printf("  ilegible   : %lld bytes que el disco no pudo dar\n", (long long)bytes_ilegibles);
+
+			if (mapa_no_aplica)
+				printf("  AVISO: el mapa se leyo bien, pero lo que describe no incluye este\n"
+				       "         fichero. Revisa '--at' y '--map-origin'. Que no aparezca daño\n"
+				       "         aqui NO significa que no lo haya: significa que nadie miro.\n");
 
 			if (sin_posiciones)
 				printf("  AVISO: hay zonas ilegibles dentro de este video pero el fichero no da\n"
 				       "         posiciones de byte, asi que no se pueden situar en el tiempo.\n"
 				       "         No es que no haya perdida: es que no se puede fechar.\n");
+
+			if (dano_fuera_de_pistas)
+				printf("  NOTA: hay %lld bytes ilegibles dentro de este fichero, pero ninguno cae\n"
+				       "        sobre datos de las pistas. La reproduccion no deberia notarlo.\n",
+				       (long long)bytes_ilegibles);
 
 			if (!perdidos.empty()) {
 				printf("\n  SE PIERDE AQUI:\n");
@@ -232,9 +307,18 @@ int main(int argc, char** argv) {
 			}
 			printf("\n");
 		}
-		printf("%s\n", c.opened
-		    ? (limpio ? "SE VE LIMPIO" : "SE VE CON DAÑOS")
-		    : "NO SE PUDO ABRIR");
+		// TRES ESTADOS, NO DOS. "SE VE CON DAÑOS" es una AFIRMACION, y no se puede hacer
+		// cuando lo que pasa es que no se sabe: un mapa ilegible, un mapa que no cubre este
+		// fichero, o bytes rotos que no se pueden fechar dejan el veredicto en el aire. Con
+		// dos estados, la ignorancia se reportaba como daño confirmado — que suena prudente
+		// y es igual de falso que reportarla como "limpio". Lo honesto es decir que no se
+		// puede afirmar, y por que.
+		const bool no_se_sabe = c.opened && c.decode_errors == 0 && perdidos.empty() &&
+		                        (mapa_ilegible || mapa_no_aplica || sin_posiciones);
+		printf("%s\n", !c.opened   ? "NO SE PUDO ABRIR"
+		             : limpio      ? "SE VE LIMPIO"
+		             : no_se_sabe  ? "NO SE PUEDE AFIRMAR"
+		                           : "SE VE CON DAÑOS");
 	}
 
 	if (!c.opened) return 2;

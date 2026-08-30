@@ -53,8 +53,14 @@ struct BadRange {
 // el vector de vuelta no puede decir por si solo: un mapa VACIO y un mapa ILEGIBLE se ven
 // igual desde fuera —cero tramos malos— y significan lo contrario. Uno dice "este disco
 // esta sano"; el otro, "no supe leer esto". Es la trampa 125, que ya costo una vez.
+// 'lines_ok': cuantas lineas se entendieron. Cero significa "no supe leer esto", que NO es
+// lo mismo que "no habia danos" aunque el vector vuelva vacio en los dos casos (trampa 134).
+// 'domain_end': hasta donde llega lo que el mapa DESCRIBE, contando tambien los tramos
+// buenos, ya relativo al origen. Sirve para saber si un mapa habla del fichero que se le da.
 std::vector<BadRange> readDamageMap(const std::string& path, off_t* origin_io,
-                                    int* lines_ok = nullptr);
+                                    int* lines_ok = nullptr,
+                                    off_t* domain_end = nullptr,
+                                    off_t* domain_beg = nullptr);
 
 // Bytes ilegibles dentro de [beg, end). Busqueda binaria sobre los tramos ya ordenados.
 off_t badBytesIn(const std::vector<BadRange>& bad, off_t beg, off_t end);

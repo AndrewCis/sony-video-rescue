@@ -1936,6 +1936,120 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      silencio que significa dos cosas opuestas*. La forma de no caer es la de siempre —
      comprobar el artefacto, no el proceso: contar las líneas de compilación, o mirar la
      hora del binario, antes de creerse una medida.
+
+137. **Una raya larga en un comentario rompió el parser de PowerShell, y el error señalaba
+     otra línea.** El banco nuevo de `lossmap` no arrancaba: *«Falta el paréntesis de cierre»*
+     en la línea 68, *«falta la llave»* en la 62, y ocho errores más repartidos por todo el
+     fichero. Ninguno estaba donde decía.
+
+     La causa es una cadena de tres eslabones y ninguno da un aviso:
+
+     1. El fichero se escribió en **UTF-8 sin BOM**.
+     2. PowerShell 5.1 lee un `.ps1` sin BOM como **cp1252**, no como UTF-8.
+     3. La raya larga `—` es `E2 80 94` en UTF-8, y en cp1252 su tercer byte, `0x94`,
+        **es la comilla tipográfica de cierre `”`**.
+
+     O sea que cada `—` dentro de una cadena metía una comilla que cerraba la cadena a
+     mitad, el parser seguía leyendo código como texto y texto como código, y los errores
+     salían a docenas de líneas de distancia del carácter culpable.
+
+     Lo que lo hizo confuso es que **los bancos que ya existían tienen acentos y funcionan**:
+     `run-fsnames-bench.ps1` usa `·` (`C2 B7`), y en cp1252 eso da `Â·` — feo en pantalla,
+     inofensivo para el parser. La diferencia no era «tener caracteres raros»: era *cuál*.
+
+     Arreglado poniendo el BOM. Y la regla que queda, que vale para todo `.ps1` de este
+     repositorio: **un script de PowerShell con cualquier carácter fuera de ASCII lleva BOM
+     UTF-8**, o se escribe en ASCII puro. No es cosmética: es la diferencia entre que el
+     fichero se lea o no.
+
+     El apunte de método, que es lo que se repite: cuando un parser da **muchos errores en
+     sitios que no tienen nada en común**, el problema casi nunca está en ninguno de esos
+     sitios — está en la codificación, en un delimitador sin cerrar mucho más arriba, o en
+     cómo se está leyendo el fichero. Buscar en la línea que señala el error es perder el
+     rato.
+
+138. **El banco del juez fue el primero en necesitar juez, y de los cuatro fallos que tenía,
+     dos no podían fallar.** `lossmap` salió a binario propio sin banco —la única pieza del
+     proyecto sin uno, justo la que va a mirar gente de fuera— y al escribirlo salieron 36
+     comprobaciones en verde. Una auditoría con cuatro lentes encontró esto:
+
+     - **El único aserto que miraba el valor de un tiempo estaba muerto.** El filtro decía
+       `$_.PSObject.Properties['from_s']` sobre un campo que `lossmap` **nunca emite**: los
+       tramos salen con `start`/`end`. En PowerShell `$null -and X` es `False`, así que
+       `Where-Object` no seleccionaba nada, el contador valía 0 **siempre**, y el aserto no
+       podía fallar bajo ninguna circunstancia. El auditor lo probó falseando los veinte
+       tramos al segundo 9.000 de un vídeo de 38 s: seguía verde.
+     - **El oráculo se fabricaba, se imprimía, y no se comparaba.** La sección sumaba los
+       bytes dañados desde el JSON de referencia del paciente —la respuesta conocida de
+       antemano, que era la razón de ser declarada de toda la sección—, imprimía
+       `"12693504 de 12693504"` (que **se lee** como una igualdad comprobada) y luego asertaba
+       `-gt 0`. Reproducido: con 1 de las 20 regiones se pierde el 93 % del daño, el banco
+       imprimiría `"897024 de 12693504"` con las dos cifras contradiciéndose a la vista, y
+       seguiría en verde.
+     - **La regla de la trampa 133 no se aplicaba a la corrida con mapa**, que es justo por
+       donde la palabra «limpio» podía volver.
+     - **Y el banco apostaba contra el reloj.** La muestra corta se detiene a 60 fotogramas
+       **o 4 s de reloj**, lo que llegue antes — y en esta máquina manda el reloj. O sea que
+       *«la muestra no ve el daño»* no era una propiedad de la herramienta sino de la
+       velocidad del ordenador: en una máquina más rápida el banco se habría puesto rojo sin
+       que nadie rompiera nada. Se cambió por lo que sí es una propiedad: **`--full` ve
+       estrictamente más que la muestra**, que se cumple a cualquier velocidad.
+
+     La lección, que ya estaba escrita y hubo que volver a aprender: **fabricar el oráculo y
+     no usarlo es peor que no fabricarlo**, porque da la apariencia de rigor sin el rigor.
+
+139. **La trampa 134 por TERCERA vez, y esta vez el mapa se leía perfectamente.** Las dos
+     primeras fueron un mapa en hexadecimal que no se parseaba (125) y un fichero que no era
+     un mapa (134). Esta es más fina: el mapa se lee bien, **se entienden todas sus líneas**,
+     y aun así no dice nada de este fichero porque describe otra parte del disco.
+
+     Con un `--at` mal puesto —o con el mapa de otra imagen— el bucle que recorta los tramos
+     al rango del vídeo los descartaba **todos en silencio**, `bytes_ilegibles` se quedaba en
+     0, y el veredicto salía **SE VE LIMPIO con código 0**. Medido antes de arreglarlo, con un
+     mapa que describía el disco a partir del byte 5.000.000.000.
+
+     El arreglo obliga al mapa a **hablar de este fichero**: `readDamageMap` devuelve ahora el
+     dominio que describe —principio y final— y se exige que se solape con el vídeo. El
+     dominio se mide sobre **todas** las líneas, también las buenas, porque un mapa cuyo daño
+     cae todo antes del vídeo es legítimo y tiene que seguir valiendo: lo que interesa es lo
+     que el clonador **miró**, no lo que encontró roto.
+
+     Y el primer intento no funcionó, por un error que merece quedar escrito: se comparó solo
+     contra el **final** del dominio. Con `--map-origin 0` el mapa describía de 5,0 a 5,0025
+     GB y el fichero estaba en 0..537 MB, así que `at >= dominio` era falso y no saltaba nada.
+     **Un dominio son dos números.**
+
+140. **«Se ve con daños» también es una afirmación, y no se puede hacer desde la ignorancia.**
+     Al cerrar la trampa 139, el veredicto pasó de decir *SE VE LIMPIO* a decir *SE VE CON
+     DAÑOS* sobre un fichero del que no se sabe nada. Suena prudente y es **igual de falso**:
+     nadie ha medido ese fichero.
+
+     Había dos estados donde hacen falta tres. Ahora el tercero se llama **NO SE PUEDE
+     AFIRMAR**, y cubre los tres casos en que la ignorancia es el resultado: mapa ilegible,
+     mapa que no cubre el fichero, y bytes rotos que no se pueden fechar. El código de salida
+     sigue siendo 1 —quien encadena scripts debe tratarlo como «no des esto por bueno»— pero
+     el texto ya no inventa un daño que nadie vio.
+
+     De la misma revisión salieron dos cosas más del mismo aire: `cruzaConTiempo` devolvía un
+     vector vacío para **dos situaciones opuestas** —«el contenedor no da posiciones» y «las
+     da, y ningún tramo roto toca las pistas»—, y la segunda se reportaba como la primera
+     aunque es información buena, no una renuncia; y el JSON no exportaba `clean`, el único
+     campo que coincide con el código de salida, así que quien lo parseaba tenía que deducir
+     el juicio global interpretando una frase en prosa.
+
+141. **El tiempo no crece con el offset, y exigirlo fue un error de quien escribió el banco.**
+     Al endurecer la comprobación de los segundos se añadió que los tiempos siguieran el orden
+     de los offsets. Salió roja: 2 de 20 tramos «fuera de orden».
+
+     No era un fallo del producto. Con **B-frames**, el orden de *presentación* no es el de
+     *almacenamiento*, así que un tramo situado más adelante en el fichero puede empezar
+     antes. Medidos los dos casos: retrocesos de **0,66 s y 0,75 s**, ambos dentro de un GOP y
+     ambos sobre tramos anchos que tocan varios paquetes.
+
+     El aserto se cambió por lo que sí se puede exigir: que no haya desorden **grande**. Un
+     retroceso de más de un par de segundos ya no lo explica el reordenamiento y delataría un
+     `time_base` mal aplicado o una traducción que mezcla pistas. La forma general del error:
+     **antes de llamar fallo a un desorden, comprobar si el formato permite ese desorden.**
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—
