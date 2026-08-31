@@ -13,6 +13,8 @@ qt_add_executable(UntruncGui WIN32
     main.cpp
     MainWindow.h
     MainWindow.cpp
+    PantallaEntrada.h
+    PantallaEntrada.cpp
     TimelineWidget.h
     TimelineWidget.cpp
     mainwindow.ui
@@ -31,6 +33,8 @@ qt_add_executable(PreviewDump
     tests/preview_dump.cpp
     MainWindow.h
     MainWindow.cpp
+    PantallaEntrada.h
+    PantallaEntrada.cpp
     TimelineWidget.h
     TimelineWidget.cpp
     mainwindow.ui
@@ -95,6 +99,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/piel_shot.cpp)
     qt_add_executable(piel_shot
         tests/piel_shot.cpp
         MainWindow.h MainWindow.cpp
+        PantallaEntrada.h PantallaEntrada.cpp
         TimelineWidget.h TimelineWidget.cpp
         Piel.h Piel.cpp
         PanelDividido.h PanelDividido.cpp
@@ -118,3 +123,15 @@ foreach(t checkreport censusmodel extractplan mapamodelo zoom marcas)
         message(STATUS "sin banco para ${t}: falta tests/test_${t}.cpp")
     endif()
 endforeach()
+
+# Banco de la pantalla de entrada. Necesita Widgets (es un QWidget) pero NO el motor ni la
+# ventana principal: la pantalla no sabe nada de ninguno de los dos, y esa independencia es
+# lo que permite probarla suelta.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_entrada.cpp)
+    qt_add_executable(test_entrada
+        tests/test_entrada.cpp
+        PantallaEntrada.h PantallaEntrada.cpp
+        Piel.h Piel.cpp
+    )
+    target_link_libraries(test_entrada PRIVATE Qt6::Widgets)
+endif()

@@ -494,3 +494,36 @@ y esconderlos ahí sería esconderlos en el único sitio donde se buscan.
   veredicto. Es la mitad del programa y hay varias formas de plantearla.
 - El *«lo último: c0887»* del pie del paso 1: útil para quien vuelve al mismo trabajo, pero
   nadie lo pidió.
+
+### Paso 3 · Mientras corre, y al terminar (acordado 2026-08-31)
+
+**3a · Mientras corre.** Hoy hay una barra de porcentaje y un log crudo. Un 62 % suelto no
+dice si el trabajo duro ya pasó; las **fases** sí — referencia leída, reenganchando, comprobar
+el resultado. Y las cuatro cifras que se enseñan arriba (muestras reconstruidas, reenganches
+tras daño, megabytes que el disco no pudo dar, escritos de cuántos) **ya existen en el motor
+desde el primer día** y hoy solo salen al final, enterradas en el log.
+
+**3b · Al terminar.** La pantalla que justifica el programa.
+
+El veredicto no dice «listo» ni «error»: dice lo que pasó. *«Se ve, y se pierden 3,1
+segundos»*. Nada de verde-todo-bien sobre un vídeo con 41 fotogramas perdidos — el sector
+entrega una vista previa y que juzgue el ojo del cliente, y **un ojo no cuenta 41 fotogramas
+rotos de 729**.
+
+Debajo, **la línea de tiempo con la pérdida marcada**. Es lo único que el barrido de 216
+herramientas comerciales y libres no encontró en nadie: cruzar los sectores que el disco no
+pudo dar con el índice del vídeo y decir la pérdida en **segundos de reproducción**, no en
+offsets de byte. Al lado, la misma información como lista: la línea se ve de un vistazo, la
+lista se pega en un correo, y hacen falta las dos.
+
+Y una decisión que conviene defender: **la acción principal cambia según el resultado**. Si
+el material vino de un disco moribundo, lo útil no es «abrir la carpeta» sino volver a por
+lo que falta mientras el disco aguante — con el coste dicho por delante, igual que en el mapa
+del medio.
+
+### Sin dibujar todavía
+
+- **El caso «no se pudo»**, cuando el vídeo no sale. Es el más difícil de escribir bien,
+  porque es donde más tienta suavizar.
+- **Una tanda de 20 clips.** 3b enseña uno; una carpeta entera necesita su propia forma.
+- El «lo último: c0887» del pie del paso 1, que nadie pidió.

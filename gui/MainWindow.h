@@ -4,9 +4,11 @@
 #include <QMainWindow>
 
 class QAction;
+class QStackedWidget;
 #include <QProcess>
 
 #include "CheckReport.h"
+#include "PantallaEntrada.h"
 #include "Piel.h"
 
 QT_BEGIN_NAMESPACE
@@ -93,6 +95,11 @@ private:
     // anadir un control sin tocar el diseno de la ventana, que es la regla que se sigue
     // aqui desde v0.4 porque quien programa esto no puede VERLA.
     void montaMenuApariencia();
+    // La pantalla de entrada (paso 1). Se añade DELANTE de la consola de siempre, que pasa
+    // a ser la segunda pagina del QStackedWidget sin tocar una linea de su logica.
+    void montaEntrada();
+    void eligePuerta(PantallaEntrada::Puerta cual);
+    void vuelveAEntrada();
     void appendLog(const QString &line);
     QString buildCommandPreview() const;
     QString buildProgram() const;
@@ -118,6 +125,9 @@ private:
 private:
     Ui::MainWindow *ui;
     // Las tres opciones del menu de Apariencia, para poder marcar la activa.
+    PantallaEntrada *entrada_ = nullptr;
+    QStackedWidget *pilas_ = nullptr;
+
     QAction *accionSistema_ = nullptr;
     QAction *accionClaro_ = nullptr;
     QAction *accionOscuro_ = nullptr;

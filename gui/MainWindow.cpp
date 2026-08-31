@@ -1,4 +1,10 @@
 #include "MainWindow.h"
+
+#include <QFileDialog>
+#include <QSettings>
+#include <QStackedWidget>
+
+#include "PantallaEntrada.h"
 #include "ui_mainwindow.h"
 #include "TimelineWidget.h"
 
@@ -41,6 +47,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->setupUi(this);
     setupUiState();
     montaMenuApariencia();
+    montaEntrada();
 
     connect(ui->btnBrowseReference, &QPushButton::clicked, this, &MainWindow::browseReference);
     connect(ui->btnBrowseDamaged, &QPushButton::clicked, this, &MainWindow::browseDamaged);
@@ -1535,4 +1542,68 @@ void MainWindow::openOutputFolder()
     const QString outputDir = ui->editOutputPath->text().trimmed();
     if (!outputDir.isEmpty())
         QDesktopServices::openUrl(QUrl::fromLocalFile(outputDir));
+}
+
+// --- la pantalla de entrada (paso 1 de §9 de DISENO-APARIENCIA.md) ----------------------
+//
+// SE AÑADE DELANTE, NO SE REESCRIBE NADA. La pantalla densa de siempre —1.538 lineas de
+// logica ya probada, con su banco de 726 filas comprobando el contrato con el motor— entra
+// tal cual como segunda pagina de un QStackedWidget. Reescribirla para llegar al diseño
+// nuevo habria significado tirar lo que funciona; asi el paso 1 es codigo nuevo y aislado,
+// y el paso 2 es literalmente lo que ya habia.
+void MainWindow::montaEntrada() {
+    entrada_ = new PantallaEntrada(this);
+    pilas_ = new QStackedWidget(this);
+
+    // El orden importa: 0 es la entrada, 1 es la consola. 'setCentralWidget' se lleva el
+    // widget que ui->setupUi() habia puesto, asi que hay que sacarlo antes de reparentarlo
+    // o Qt lo destruye con el central viejo.
+    QWidget *consola = takeCentralWidget();
+    pilas_->addWidget(entrada_);
+    if (consola) pilas_->addWidget(consola);
+    setCentralWidget(pilas_);
+
+    connect(entrada_, &PantallaEntrada::puertaElegida, this, &MainWindow::eligePuerta);
+    connect(entrada_, &PantallaEntrada::modoAvanzado, this, [this]() {
+        // Sin elegir puerta: quien pulsa esto ya sabe lo que quiere y no necesita que le
+        // preguntemos por donde entra.
+        pilas_->setCurrentIndex(1);
+    });
+
+    entrada_->ponEstado(tr("Listo"), true);
+    entrada_->ponUltimoTrabajo(QSettings().value("ultimoTrabajo").toString());
+}
+
+void MainWindow::eligePuerta(PantallaEntrada::Puerta cual) {
+    // La puerta NO elige el modo: eso lo hace la deteccion automatica en cuanto hay fichero.
+    // Lo unico que cambia aqui es QUE se pide y con que dialogo, que es de lo que trataba
+    // la pantalla. Confundir las dos cosas habria devuelto los once modos a la primera
+    // pantalla por la puerta de atras.
+    switch (cual) {
+        case PantallaEntrada::Puerta::Video:
+            pilas_->setCurrentIndex(1);
+            browseDamaged();
+            break;
+        case PantallaEntrada::Puerta::Carpeta: {
+            const QString d = QFileDialog::getExistingDirectory(
+                this, tr("La carpeta con los vídeos a reparar"));
+            if (d.isEmpty()) return;   // cancelar NO deja al usuario en otra pantalla
+            pilas_->setCurrentIndex(1);
+            ui->editDamagedPath->setText(d);
+            break;
+        }
+        case PantallaEntrada::Puerta::Imagen: {
+            const QString f = QFileDialog::getOpenFileName(
+                this, tr("La imagen del disco"), QString(),
+                tr("Imágenes de disco (*.img *.dd *.raw *.bin);;Todos (*)"));
+            if (f.isEmpty()) return;
+            pilas_->setCurrentIndex(1);
+            ui->editDamagedPath->setText(f);
+            break;
+        }
+    }
+}
+
+void MainWindow::vuelveAEntrada() {
+    pilas_->setCurrentIndex(0);
 }

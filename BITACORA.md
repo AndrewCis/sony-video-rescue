@@ -2388,3 +2388,60 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
   Acceso directo en el escritorio de Juan: "Untrunc Rescate NUEVO".
 - **GUI**: en la subcarpeta `gui/` de este repo. Compila headless con Qt
   6.11 (ver PROYECTO.md §build). OJO: cerrar la GUI antes de copiar el exe a dist.
+
+146. **El paso 1 se añadió DELANTE, sin reescribir la consola.** La pantalla densa de siempre
+     son 1.538 líneas de lógica probada, con un banco de 726 filas comprobando el contrato
+     con el motor. Llegar al diseño acordado reescribiéndola habría sido tirar lo que
+     funciona; en vez de eso entra tal cual como **segunda página de un `QStackedWidget`** y
+     el paso 1 es código nuevo y aislado.
+
+     El detalle que hay que saber para no romperlo: `setCentralWidget` **destruye** el central
+     anterior, así que hay que sacarlo con `takeCentralWidget()` antes de meterlo en la pila.
+     Sin eso, la consola entera se va con él y la aplicación arranca con una página vacía.
+
+     Y una frontera que se respetó a propósito: **la puerta elegida NO elige el modo**. Eso lo
+     sigue haciendo la detección automática en cuanto hay fichero. Confundir las dos cosas
+     habría devuelto los once modos a la primera pantalla por la puerta de atrás, que es
+     justo lo que el diseño venía a quitar.
+
+147. **Un enlace pintado del color del daño, y la hoja de estilo que no lo arreglaba.** El
+     «Modo avanzado» del pie salía **rojo**: 248,75,75, medido en el retrato. Qt pinta los
+     `<a>` del texto enriquecido con `QPalette::Link`, y en esta paleta Link es el rojo — que
+     en todo este programa significa **daño**, en el mapa, en las muescas y en los avisos. Un
+     enlace de navegación con el color del daño es exactamente la incoherencia que un sistema
+     de color existe para evitar.
+
+     Lo que enseña es el intento fallido: `QLabel a { color: ... }` **no hace nada**. Qt no
+     soporta selectores de descendiente sobre el HTML interno de un `QLabel`, así que la regla
+     se acepta sin una queja y el enlace sigue rojo. El color hay que escribirlo en el propio
+     `<a style="color:...">`.
+
+     Es la misma familia que la trampa 145 —una hoja de estilo y una paleta compitiendo, y
+     ganando la que no se esperaba— y se cazó igual: **midiendo el píxel**, no mirándolo.
+
+148. **Tres vueltas al mismo hueco, y ninguna era la buena hasta la tercera.** Las tres
+     puertas del paso 1 pasaron por tres repartos de alto antes de quedarse quietas:
+
+     - **Estiramiento suelto** → tres cajas de 600 px con el texto arriba, el botón abajo y
+       medio metro de nada en medio. Peor que la pantalla densa que venían a sustituir.
+     - **Techo fijo de 320 px** → el problema al revés: el vacío se mudó debajo de la banda,
+       cuatro dedos de socavón en una ventana grande.
+     - **Reparto proporcional 3:1** → mejor, pero seguían quedando 250 px muertos *dentro* de
+       cada caja, porque un `addStretch` interno empujaba el botón al fondo.
+
+     Lo que funcionó fue quitar ese estiramiento interno: **las cajas miden lo que mide su
+     contenido**, y siguen alineadas porque en una fila horizontal Qt las iguala a la más
+     alta. El sobrante se va al final, donde no parte nada en dos.
+
+     La forma general, que ya se pagó otras veces en este proyecto: **un hueco que molesta no
+     se arregla moviéndolo de sitio.** Hay que preguntarse qué debería determinar ese tamaño
+     — aquí, el contenido — en vez de repartir píxeles a ojo.
+
+149. **El banco de la pantalla nueva encontró su primer fallo en la primera pasada.** La
+     etiqueta de «lo último» arrancaba **visible con texto vacío**: el constructor nunca la
+     escondía, solo lo hacía `ponUltimoTrabajo()` cuando se le pasaba algo. El layout le
+     reservaba sitio, y quedaba un hueco que nadie entiende justo la primera vez que alguien
+     abre el programa — que es exactamente cuando no hay nada que enseñar ahí.
+
+     No se ve en un retrato, porque un hueco vacío en una pantalla oscura no se distingue de
+     un margen. Se ve preguntándole al widget si está visible, y por eso ese banco existe.
