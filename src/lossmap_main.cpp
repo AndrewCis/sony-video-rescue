@@ -31,6 +31,7 @@
 #include "census.h"
 #include "common.h"
 #include "file.h"
+#include "idioma.h"
 #include "mp4meta.h"
 #include "verify.h"
 
@@ -39,7 +40,31 @@ using namespace std;
 namespace {
 
 void uso() {
-	fprintf(stderr,
+	fprintf(stderr, "%s", tr(
+	    "lossmap — does this video actually play, and what exactly was lost?\n"
+	    "\n"
+	    "  lossmap <video> [options]\n"
+	    "\n"
+	    "  --full              Decode the WHOLE file instead of a short sample.\n"
+	    "                      Slower, and the only way to see damage in the MIDDLE:\n"
+	    "                      a short sample skips it by construction.\n"
+	    "  --map <file>        Cloner rescue map (ddrescue format, decimal or hex).\n"
+	    "                      With it, loss is reported in SECONDS of playback.\n"
+	    "  --map-origin <n>    Where the image starts on the disk. Default: deduced\n"
+	    "                      from the map's lowest offset.\n"
+	    "  --at <n>            Offset of this video INSIDE the image, if carved from one.\n"
+	    "  --json              JSON output instead of text.\n"
+	    "  --quiet             Verdict only.\n"
+	    "  --lang <en|es>      Language of the output. Default: English.\n"
+	    "                      Also read from LOSSMAP_LANG, if set.\n"
+	    "\n"
+	    "Exit codes:  0 = plays clean · 1 = damage found, or the answer could not be\n"
+	    "             established · 2 = could not open · 3 = usage error\n"
+	    "\n"
+	    "Examples:\n"
+	    "  lossmap clip.mp4 --full\n"
+	    "  lossmap clip.mp4 --full --map disk.map --at 4294967296 --json\n",
+
 	    "lossmap — ¿este video se ve, y que se perdio exactamente?\n"
 	    "\n"
 	    "  lossmap <video> [opciones]\n"
@@ -54,13 +79,15 @@ void uso() {
 	    "  --at <n>            offset del video DENTRO de la imagen, si se extrajo de una.\n"
 	    "  --json              salida JSON en vez de texto.\n"
 	    "  --quiet             solo el veredicto.\n"
+	    "  --lang <en|es>      idioma de la salida. Por defecto, ingles.\n"
+	    "                      Tambien se lee de LOSSMAP_LANG, si esta puesta.\n"
 	    "\n"
-	    "Codigos de salida:  0 = se ve limpio · 1 = se ve con danos · 2 = no se pudo abrir\n"
-	    "                    3 = error de uso\n"
+	    "Codigos de salida:  0 = se ve limpio · 1 = hay danos, o no se pudo establecer la\n"
+	    "                    respuesta · 2 = no se pudo abrir · 3 = error de uso\n"
 	    "\n"
 	    "Ejemplos:\n"
 	    "  lossmap clip.mp4 --full\n"
-	    "  lossmap clip.mp4 --full --map disco.mapa.txt --at 4294967296 --json\n");
+	    "  lossmap clip.mp4 --full --map disco.mapa.txt --at 4294967296 --json\n"));
 }
 
 string escapaJson(const string& s) {
@@ -88,11 +115,35 @@ int main(int argc, char** argv) {
 	off_t map_origin = -1, at = 0;
 	bool full = false, json = false, quiet = false;
 
+	// EL IDIOMA SE RESUELVE ANTES QUE NADA, y en este orden: por defecto inglés, luego la
+	// variable de entorno, luego la opción. De menos específico a más — quien escribe
+	// '--lang es' en una orden concreta está diciendo algo más preciso que quien puso la
+	// variable una vez en su perfil, y tiene que ganar.
+	//
+	// Se hace en dos pasadas sobre los argumentos porque si no, el idioma del mensaje de
+	// error de un argumento anterior dependería de dónde cayó '--lang' en la línea. Y NO se
+	// mira la configuración regional del sistema: el valor por defecto es el inglés porque
+	// es donde va esta herramienta, y autodetectar lo convertiría en "depende de la máquina",
+	// que es lo contrario de un valor por defecto.
+	ponIdiomaDeEntorno("LOSSMAP_LANG");
+	for (int i = 1; i + 1 < argc; i++) {
+		if (string(argv[i]) != "--lang") continue;
+		Idioma pedido;
+		if (!idiomaDeTexto(argv[i + 1], &pedido)) {
+			// Un idioma que no se reconoce NO se ignora en silencio: quien lo pidió va a leer
+			// la salida entera creyendo que es la que pidió.
+			fprintf(stderr, "lossmap: no language called '%s' (try: en, es)\n", argv[i + 1]);
+			return 3;
+		}
+		ponIdioma(pedido);
+	}
+
 	for (int i = 1; i < argc; i++) {
 		const string a = argv[i];
 		auto siguiente = [&](const char* que) -> string {
 			if (i + 1 >= argc) {
-				fprintf(stderr, "lossmap: a '%s' le falta su valor\n", que);
+				fprintf(stderr, tr("lossmap: '%s' needs a value after it\n",
+				                   "lossmap: a '%s' le falta su valor\n"), que);
 				exit(3);
 			}
 			return string(argv[++i]);
@@ -103,17 +154,22 @@ int main(int argc, char** argv) {
 		else if (a == "--map") mapa = siguiente("--map");
 		else if (a == "--map-origin") map_origin = (off_t)atoll(siguiente("--map-origin").c_str());
 		else if (a == "--at") at = (off_t)atoll(siguiente("--at").c_str());
+		// Ya se resolvio en la pasada de arriba; aqui solo hay que consumir su valor para que
+		// no se tome por el nombre del fichero.
+		else if (a == "--lang") siguiente("--lang");
 		else if (a == "-h" || a == "--help") { uso(); return 0; }
 		else if (!a.empty() && a[0] == '-') {
 			// Una opcion desconocida NO se ignora en silencio: quien escribio '--fulll' cree
 			// que decodifico el fichero entero y leera un veredicto de la muestra corta.
-			fprintf(stderr, "lossmap: no conozco la opcion '%s'\n\n", a.c_str());
+			fprintf(stderr, tr("lossmap: I do not know the option '%s'\n\n",
+			                   "lossmap: no conozco la opcion '%s'\n\n"), a.c_str());
 			uso();
 			return 3;
 		}
 		else if (video.empty()) video = a;
 		else {
-			fprintf(stderr, "lossmap: solo se juzga un fichero por vez ('%s' sobra)\n", a.c_str());
+			fprintf(stderr, tr("lossmap: one file at a time ('%s' is extra)\n",
+			                   "lossmap: solo se juzga un fichero por vez ('%s' sobra)\n"), a.c_str());
 			return 3;
 		}
 	}
@@ -212,15 +268,20 @@ int main(int argc, char** argv) {
 	// no admite grados —trampa 133— y aqui volvia por la puerta del mapa.
 	string veredicto = c.verdict;
 	if (mapa_ilegible)
-		veredicto += "; y el mapa de daño NO SE PUDO ENTENDER, asi que no se sabe que habia ahi";
+		veredicto += tr("; and the damage map COULD NOT BE UNDERSTOOD, so what was there is unknown",
+		                "; y el mapa de daño NO SE PUDO ENTENDER, asi que no se sabe que habia ahi");
 	else if (mapa_no_aplica)
-		veredicto += "; y el mapa de daño NO CUBRE este fichero, asi que no dice nada de el";
+		veredicto += tr("; and the damage map DOES NOT COVER this file, so it says nothing about it",
+		                "; y el mapa de daño NO CUBRE este fichero, asi que no dice nada de el");
 	else if (sin_posiciones)
-		veredicto += "; hay bytes ilegibles dentro pero el contenedor no da posiciones para fecharlos";
+		veredicto += tr("; there are unreadable bytes inside but the container gives no positions to date them",
+		                "; hay bytes ilegibles dentro pero el contenedor no da posiciones para fecharlos");
 	else if (dano_fuera_de_pistas)
-		veredicto += "; hay bytes ilegibles dentro, pero ninguno toca datos de las pistas";
+		veredicto += tr("; there are unreadable bytes inside, but none touch track data",
+		                "; hay bytes ilegibles dentro, pero ninguno toca datos de las pistas");
 	else if (!perdidos.empty())
-		veredicto += "; y el mapa señala pérdida en " + to_string(perdidos.size()) + " tramo(s)";
+		veredicto += tr("; and the map shows loss in ", "; y el mapa señala pérdida en ")
+		            + to_string(perdidos.size()) + tr(" range(s)", " tramo(s)");
 
 	if (json) {
 		printf("{\n");
@@ -268,38 +329,56 @@ int main(int argc, char** argv) {
 		if (!quiet) {
 			printf("%s\n", video.c_str());
 			if (!c.opened) {
-				printf("  NO SE PUDO ABRIR. Eso es un fallo de lectura, no un dato sobre el video.\n");
+				printf("%s", tr("  COULD NOT OPEN. That is a read failure, not a finding about the video.\n",
+				                "  NO SE PUDO ABRIR. Eso es un fallo de lectura, no un dato sobre el video.\n"));
 			} else {
-				printf("  fotogramas : %d declarados · %d decodificados · %d con error\n",
+				printf(tr("  frames  : %d declared · %d decoded · %d with errors\n",
+				          "  fotogramas : %d declarados · %d decodificados · %d con error\n"),
 				       c.frames_declared, c.frames_decoded, c.decode_errors);
-				printf("  alcance    : %s\n", c.decoded_all
-				    ? "el fichero ENTERO"
-				    : "una MUESTRA del principio — el dano que este en medio NO se ve (usa --full)");
+				printf(tr("  scope   : %s\n", "  alcance    : %s\n"), c.decoded_all
+				    ? tr("the WHOLE file", "el fichero ENTERO")
+				    : tr("a SAMPLE of the opening — damage in the middle is NOT seen (use --full)",
+				         "una MUESTRA del principio — el dano que este en medio NO se ve (usa --full)"));
 			}
 			if (mapa_ilegible)
-				printf("  mapa       : no se pudo entender el fichero de mapa\n");
+				printf("%s", tr("  map     : the map file could not be understood\n",
+				                "  mapa       : no se pudo entender el fichero de mapa\n"));
 			else if (mapa_no_aplica)
-				printf("  mapa       : NO CUBRE este fichero — describe otra parte del disco\n");
+				printf("%s", tr("  map     : DOES NOT COVER this file — it describes another part of the disk\n",
+				                "  mapa       : NO CUBRE este fichero — describe otra parte del disco\n"));
 			else if (hubo_mapa)
-				printf("  ilegible   : %lld bytes que el disco no pudo dar\n", (long long)bytes_ilegibles);
+				printf(tr("  bad     : %lld bytes the drive could not return\n",
+				          "  ilegible   : %lld bytes que el disco no pudo dar\n"),
+				       (long long)bytes_ilegibles);
 
 			if (mapa_no_aplica)
-				printf("  AVISO: el mapa se leyo bien, pero lo que describe no incluye este\n"
-				       "         fichero. Revisa '--at' y '--map-origin'. Que no aparezca daño\n"
-				       "         aqui NO significa que no lo haya: significa que nadie miro.\n");
+				printf("%s", tr(
+				    "  WARNING: the map was read fine, but what it describes does not include\n"
+				    "           this file. Check '--at' and '--map-origin'. No damage showing\n"
+				    "           here does NOT mean there is none: it means nobody looked.\n",
+				    "  AVISO: el mapa se leyo bien, pero lo que describe no incluye este\n"
+				    "         fichero. Revisa '--at' y '--map-origin'. Que no aparezca daño\n"
+				    "         aqui NO significa que no lo haya: significa que nadie miro.\n"));
 
 			if (sin_posiciones)
-				printf("  AVISO: hay zonas ilegibles dentro de este video pero el fichero no da\n"
-				       "         posiciones de byte, asi que no se pueden situar en el tiempo.\n"
-				       "         No es que no haya perdida: es que no se puede fechar.\n");
+				printf("%s", tr(
+				    "  WARNING: there are unreadable areas inside this video, but the file gives\n"
+				    "           no byte positions, so they cannot be placed in time.\n"
+				    "           It is not that there is no loss: it is that it cannot be dated.\n",
+				    "  AVISO: hay zonas ilegibles dentro de este video pero el fichero no da\n"
+				    "         posiciones de byte, asi que no se pueden situar en el tiempo.\n"
+				    "         No es que no haya perdida: es que no se puede fechar.\n"));
 
 			if (dano_fuera_de_pistas)
-				printf("  NOTA: hay %lld bytes ilegibles dentro de este fichero, pero ninguno cae\n"
-				       "        sobre datos de las pistas. La reproduccion no deberia notarlo.\n",
+				printf(tr(
+				    "  NOTE: there are %lld unreadable bytes inside this file, but none of them\n"
+				    "        fall on track data. Playback should not notice.\n",
+				    "  NOTA: hay %lld bytes ilegibles dentro de este fichero, pero ninguno cae\n"
+				    "        sobre datos de las pistas. La reproduccion no deberia notarlo.\n"),
 				       (long long)bytes_ilegibles);
 
 			if (!perdidos.empty()) {
-				printf("\n  SE PIERDE AQUI:\n");
+				printf("%s", tr("\n  LOST HERE:\n", "\n  SE PIERDE AQUI:\n"));
 				for (const TramoPerdido& p : perdidos)
 					printf("    %-11s .. %-11s  %8lld B  %s\n",
 					       comoTiempo(p.t_ini).c_str(), comoTiempo(p.t_fin).c_str(),
@@ -315,10 +394,10 @@ int main(int argc, char** argv) {
 		// puede afirmar, y por que.
 		const bool no_se_sabe = c.opened && c.decode_errors == 0 && perdidos.empty() &&
 		                        (mapa_ilegible || mapa_no_aplica || sin_posiciones);
-		printf("%s\n", !c.opened   ? "NO SE PUDO ABRIR"
-		             : limpio      ? "SE VE LIMPIO"
-		             : no_se_sabe  ? "NO SE PUEDE AFIRMAR"
-		                           : "SE VE CON DAÑOS");
+		printf("%s\n", !c.opened  ? tr("COULD NOT OPEN",   "NO SE PUDO ABRIR")
+		             : limpio     ? tr("PLAYS CLEAN",      "SE VE LIMPIO")
+		             : no_se_sabe ? tr("CANNOT SAY",       "NO SE PUEDE AFIRMAR")
+		                          : tr("PLAYS WITH DAMAGE", "SE VE CON DAÑOS"));
 	}
 
 	if (!c.opened) return 2;

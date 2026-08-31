@@ -25,6 +25,7 @@
 
 #include "libavutil/ffversion.h"
 
+#include "idioma.h"
 #include "mp4.h"
 #include "atom.h"
 #include "common.h"
@@ -161,6 +162,14 @@ void parseRange(const string& s) {
 }
 
 int main(int argc, char *argv[]) {
+	// EL MOTOR HABLA ESPANOL. Es la herramienta de trabajo de quien lo escribio, y solo una
+	// parte pequena de sus mensajes pasa por la capa de idioma —los veredictos que comparte
+	// con lossmap—. Sin esta linea esos veredictos saldrian en ingles en medio de una salida
+	// en espanol, que es peor que cualquiera de los dos idiomas por separado.
+	// Se puede cambiar con UNTRUNC_LANG, por si algun dia hace falta.
+	ponIdioma(Idioma::Es);
+	ponIdiomaDeEntorno("UNTRUNC_LANG");
+
 	const int kExpectArg = -22;
 	bool show_info = false;
 	bool show_tracks = false;

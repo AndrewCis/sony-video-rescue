@@ -54,6 +54,8 @@ lossmap <video> [options]
   --at <n>            Offset of this video INSIDE the image, if carved from one.
   --json              JSON output instead of text.
   --quiet             Verdict only.
+  --lang <en|es>      Language of the output. Default: English.
+                      Also read from LOSSMAP_LANG, if set.
 ```
 
 **Exit codes:** `0` plays clean · `1` anything else — damage found, or the answer could not
@@ -153,7 +155,7 @@ make lossmap         # links the system's shared FFmpeg
 ```
 
 The object list in the makefile is short on purpose and should stay short:
-`lossmap_main`, `verify`, `census`, `mp4meta`, `file`, `common`. If a repairer object ever
+`lossmap_main`, `verify`, `census`, `mp4meta`, `file`, `common`, `idioma`. If a repairer object ever
 needs to be added there, the separation has broken and that's worth investigating rather
 than papering over by lengthening the list.
 
@@ -163,7 +165,7 @@ than papering over by lengthening the list.
 powershell -ExecutionPolicy Bypass -File testbed\run-lossmap-bench.ps1
 ```
 
-50 checks, and it prints how many it ran — a suite that only says "all good" cannot be told
+59 checks, and it prints how many it ran — a suite that only says "all good" cannot be told
 apart from one that skipped half of itself.
 
 It takes about three minutes, and it should: one check decodes a 513 MB file end to end,
@@ -172,16 +174,31 @@ one single file:
 
 | | frames decoded | decode errors | verdict |
 |---|---|---|---|
-| sampled | 43 | 0 | *"opens and decodes clean"* |
-| `--full` | 869 | **43** | *"43 broken frames of 869"* |
+| sampled | 61 of 912 | 2 | *"opens and decodes clean"* |
+| `--full` | 729 of 912 | **41** | *"41 broken frames of 729"* |
+
+Those numbers move with your FFmpeg build, and that is the point: the bench asserts
+**relations** — `--full` sees strictly more than the sample — rather than fixed counts. An
+earlier version asserted `> 800 frames` and went red the first time it ran against a
+dynamically-linked FFmpeg, which decodes 729 of the same file. A threshold tied to a
+dependency's version is a threshold that fails on somebody else's machine.
 
 The damage map used by the timing checks is **generated from the patient's own reference
 JSON**, so the expected answer is known in advance instead of being read back out of the
 tool. The unreadable byte count it reports matches the injected damage exactly:
 12,693,504 of 12,693,504.
 
-Patients are built by `testbed\make-patients.ps1` and are not in the repository — they are
-half a gigabyte each.
+### Test material
+
+The patients are half a gigabyte each and are **not in the repository**. They are made by
+injecting known damage into a clean camera file, and that is what makes the map checks
+possible: the reference JSON records every byte range that was corrupted, so the bench knows
+the right answer before it asks the tool.
+
+To run the suite you need `test/patients/` holding `P0_control.MP4`, `P2_zeros_20x.MP4` and
+`P2_zeros_20x.json`. If you have your own damaged footage and a cloner map, this tool is far
+more interesting on that than on a synthetic patient — open an issue if you want the
+generator, it lives in the parent project.
 
 ## Licence
 

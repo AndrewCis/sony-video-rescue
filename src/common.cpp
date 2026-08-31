@@ -1,5 +1,4 @@
 #include "common.h"
-#include "codec.h"
 
 #include <iostream>
 #include <iomanip>  // setprecision
@@ -19,7 +18,12 @@ extern "C" {
 }
 #include "libavutil/ffversion.h"
 
-#include "atom.h"
+// FileRead, y nada mas. Antes esto incluia "atom.h" y "codec.h", que arrastraban el motor
+// de reparacion entero a un fichero que dice llamarse comun. Los dos sobraban desde que
+// HasHeaderAtom y GlobalStateGuard se fueron a common_repair.cpp (trampa 135): lo unico que
+// quedaba usandose de ahi era FileRead, que vive en file.h.
+#include "file.h"
+
 
 #ifndef UNTR_VERSION
 #define UNTR_VERSION "?"

@@ -179,7 +179,8 @@ $(EXE)-gui: print_info $(filter-out $(DIR)/src/main.o, $(OBJ)) $(OBJ_GUI)
 # pieza suelta. Si algun dia hace falta anadir aqui un objeto del reparador, la separacion
 # se rompio y hay que mirar por que, en vez de alargar la lista.
 LOSSMAP_OBJ := $(DIR)/src/lossmap_main.o $(DIR)/src/verify.o $(DIR)/src/census.o \
-               $(DIR)/src/mp4meta.o $(DIR)/src/file.o $(DIR)/src/common.o
+               $(DIR)/src/mp4meta.o $(DIR)/src/file.o $(DIR)/src/common.o \
+               $(DIR)/src/idioma.o
 
 lossmap-60: lossmap
 

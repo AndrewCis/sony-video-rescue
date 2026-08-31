@@ -21,6 +21,8 @@
 
 #include "verify.h"
 
+#include "idioma.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -302,14 +304,16 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 	// quiere mirar, y llamarlo "resultado" le hace creer que esta juzgando una reparacion
 	// que nunca ocurrio. Es el mismo criterio que ya se aplicaba mas abajo al quitar el
 	// "sospecha de referencia equivocada" cuando no hay referencia de la que sospechar.
-	const string sujeto = damaged.empty() ? "este fichero" : "el resultado";
+	const string sujeto = damaged.empty() ? tr("this file", "este fichero")
+	                                      : tr("the result", "el resultado");
 
 	// veredicto
 	if (!c.opened) {
-		c.verdict = sujeto + " NO se puede abrir";
+		c.verdict = sujeto + tr(" CANNOT be opened", " NO se puede abrir");
 		c.worrying = true;
 	} else if (c.frames_decoded == 0) {
-		c.verdict = "abre pero no decodifica ni un fotograma";
+		c.verdict = tr("opens but does not decode a single frame",
+		               "abre pero no decodifica ni un fotograma");
 		c.worrying = true;
 	} else if (c.decode_errors > c.frames_decoded / 10) {
 		// El "sospecha de referencia equivocada" solo tiene sentido DESPUES de reparar.
@@ -317,16 +321,20 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 		// la que sospechar, y ese texto mandaba a buscar una causa que no existe. Lo que
 		// dice el dato ahi es otra cosa: cuantos fotogramas del fichero estan rotos.
 		if (damaged.empty())
-			c.verdict = ss("decodifica con errores: ", c.decode_errors, " fotogramas rotos de ",
-				c.frames_decoded, " leidos");
+			c.verdict = ss(tr("decodes with errors: ", "decodifica con errores: "), c.decode_errors,
+				tr(" broken frames out of ", " fotogramas rotos de "), c.frames_decoded,
+				tr(" read", " leidos"));
 		else
-			c.verdict = ss("decodifica con errores (", c.decode_errors, " en ", c.frames_decoded,
-				" fotogramas): sospecha de referencia equivocada");
+			c.verdict = ss(tr("decodes with errors (", "decodifica con errores ("), c.decode_errors,
+				tr(" of ", " en "), c.frames_decoded,
+				tr(" frames): the reference file looks wrong",
+				   " fotogramas): sospecha de referencia equivocada"));
 		c.worrying = true;
 	} else if (c.expected_frames > 0 && c.frames_declared > 0 &&
 	           c.frames_declared < c.expected_frames * 3 / 4) {
-		c.verdict = ss("solo se recuperaron ", c.frames_declared, " de ~", c.expected_frames,
-			" fotogramas que habia");
+		c.verdict = ss(tr("only ", "solo se recuperaron "), c.frames_declared,
+			tr(" frames were recovered out of ~", " de ~"), c.expected_frames,
+			tr(" that were there", " fotogramas que habia"));
 		c.worrying = true;
 	} else if (c.decode_errors > 0) {
 		// "LIMPIO" ES UNA AFIRMACION ABSOLUTA, y se estaba diciendo con errores dentro.
@@ -346,11 +354,12 @@ RepairCheck verifyRepairOutput(const string& out_path, const string& damaged, bo
 		// Ahora son DOS preguntas distintas y se contestan por separado:
 		//   ¿es limpio?    -> cero errores, sin margen.
 		//   ¿es alarmante? -> el 10 % sigue mandando, y solo eso enciende 'worrying'.
-		c.verdict = ss(sujeto, " decodifica, pero con ", c.decode_errors,
-			" fotograma(s) roto(s) de ", c.frames_decoded, " leidos");
+		c.verdict = ss(sujeto, tr(" decodes, but with ", " decodifica, pero con "), c.decode_errors,
+			tr(" broken frame(s) out of ", " fotograma(s) roto(s) de "), c.frames_decoded,
+			tr(" read", " leidos"));
 		c.worrying = false;
 	} else {
-		c.verdict = sujeto + " abre y decodifica limpio";
+		c.verdict = sujeto + tr(" opens and decodes clean", " abre y decodifica limpio");
 	}
 	return c;
 }

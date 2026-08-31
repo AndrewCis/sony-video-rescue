@@ -88,10 +88,17 @@ try { $j_full    = $r_full.salida    | ConvertFrom-Json } catch {}
 if ($null -eq $j_muestra -or $null -eq $j_full) {
     Mal "no se pudo parsear el JSON de los dos modos — el resto de la seccion no se puede medir"
 } else {
-    Cierto "la muestra decodifica POCOS fotogramas ($($j_muestra.frames_decoded))" `
-           ($j_muestra.frames_decoded -lt 200)
-    Cierto "--full decodifica MUCHOS mas ($($j_full.frames_decoded))" `
-           ($j_full.frames_decoded -gt 800)
+    # EN PROPORCION, NO EN CIFRAS ABSOLUTAS. Este aserto pedia "--full > 800 fotogramas" y
+    # salio rojo al correr el banco contra un binario enlazado con el ffmpeg DINAMICO del
+    # sistema: 729 en vez de 869, porque otra version de ffmpeg tolera el dano de otra forma.
+    # Un umbral absoluto ata el banco a una version de una dependencia, que es la misma clase
+    # de error que atarlo a la velocidad de la maquina.
+    Cierto "la muestra decodifica una PARTE de los declarados ($($j_muestra.frames_decoded) de $($j_muestra.frames_declared))" `
+           ($j_muestra.frames_decoded -lt $j_muestra.frames_declared / 2)
+    Cierto "--full decodifica la mayoria ($($j_full.frames_decoded) de $($j_full.frames_declared))" `
+           ($j_full.frames_decoded -gt $j_full.frames_declared / 2)
+    Cierto "y muchos mas que la muestra (x$([math]::Round($j_full.frames_decoded / [math]::Max(1,$j_muestra.frames_decoded),1)))" `
+           ($j_full.frames_decoded -gt $j_muestra.frames_decoded * 3)
     # NO SE APUESTA CONTRA EL RELOJ.
     #
     # La muestra se corta a 60 fotogramas O 4 s de RELOJ, lo que llegue antes — y en esta
@@ -306,10 +313,48 @@ if ($null -eq $j_otro) {
     Cierto "y no sale con codigo 0 (salio $($r_otro.codigo))" ($r_otro.codigo -ne 0)
     # Y no puede decir "con danos" tampoco: no se sabe si los hay. Afirmar dano donde solo
     # hay ignorancia suena prudente y es igual de falso que afirmar que esta limpio.
+    # Los patrones cubren LOS DOS IDIOMAS. El banco corre en el idioma por defecto (ingles),
+    # pero quien tenga LOSSMAP_LANG=es en su perfil lanzaria este mismo banco contra otra
+    # salida y mediria otra cosa sin enterarse: un banco no puede depender del entorno de
+    # quien lo corre.
     $r_texto = Correr @($sano, '--map', $otro, '--map-origin', '0', '--quiet')
     Cierto "el veredicto dice que NO SE PUEDE AFIRMAR, no que haya danos" `
-           ($r_texto.salida -match 'NO SE PUEDE AFIRMAR')
+           ($r_texto.salida -match 'CANNOT SAY|NO SE PUEDE AFIRMAR')
 }
+
+# --- 8. EL IDIOMA -----------------------------------------------------------------------
+Write-Host "`n=== 8. el idioma se configura, y por defecto es ingles ==="
+# Por defecto ingles porque es donde va esta herramienta. Y NO se autodetecta la
+# configuracion regional: eso convertiria el valor por defecto en "depende de la maquina".
+$l_def = Correr @($sano, '--quiet')
+Cierto "sin decir nada, la salida es en INGLES" ($l_def.salida -match 'PLAYS CLEAN')
+
+$l_es = Correr @($sano, '--quiet', '--lang', 'es')
+Cierto "con --lang es, en espanol" ($l_es.salida -match 'SE VE LIMPIO')
+
+# La variable de entorno, que es la forma comoda para quien la usa todos los dias.
+$viejo = $env:LOSSMAP_LANG
+$env:LOSSMAP_LANG = 'es'
+$l_env = Correr @($sano, '--quiet')
+Cierto "LOSSMAP_LANG=es tambien vale" ($l_env.salida -match 'SE VE LIMPIO')
+
+# Y LA PRECEDENCIA: la opcion gana a la variable. Quien escribe '--lang' en una orden
+# concreta esta diciendo algo mas preciso que quien puso la variable una vez en su perfil.
+$l_gana = Correr @($sano, '--quiet', '--lang', 'en')
+Cierto "y --lang GANA a la variable de entorno" ($l_gana.salida -match 'PLAYS CLEAN')
+if ($null -eq $viejo) { Remove-Item env:LOSSMAP_LANG -ErrorAction SilentlyContinue }
+else { $env:LOSSMAP_LANG = $viejo }
+
+# Las formas en que la gente escribe esto de verdad, no solo el codigo de dos letras.
+foreach ($forma in @('es_EC.UTF-8', 'Spanish', 'ES')) {
+    $r = Correr @($sano, '--quiet', '--lang', $forma)
+    Cierto "'$forma' se entiende como espanol" ($r.salida -match 'SE VE LIMPIO')
+}
+
+# Un idioma que no existe NO se ignora en silencio: quien lo pidio leeria la salida entera
+# creyendo que es la que pidio.
+$l_mal = Correr @($sano, '--quiet', '--lang', 'klingon')
+Cierto "un idioma inventado da error de uso (salio $($l_mal.codigo))" ($l_mal.codigo -eq 3)
 
 # --- resumen ----------------------------------------------------------------------------
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

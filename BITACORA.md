@@ -2050,6 +2050,61 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      retroceso de más de un par de segundos ya no lo explica el reordenamiento y delataría un
      `time_base` mal aplicado o una traducción que mezcla pistas. La forma general del error:
      **antes de llamar fallo a un desorden, comprobar si el formato permite ese desorden.**
+
+142. **Un umbral atado a la versión de una dependencia falla en la máquina de otro.** El banco
+     de `lossmap` afirmaba que `--full` decodifica *más de 800 fotogramas*, y era cierto: 869,
+     medidos. La primera vez que ese mismo banco corrió contra el binario del repositorio
+     publicable —enlazado con el FFmpeg **dinámico** del sistema en vez del estático del
+     árbol— salió rojo: **729 de los mismos 912 declarados**, sobre el mismo fichero.
+
+     Otra versión de FFmpeg tolera el daño de otra forma y llega hasta otro sitio. Las dos
+     cifras son correctas; el umbral no lo era.
+
+     Es exactamente el mismo error que el del reloj (trampa 138) con otra cara: **atar una
+     afirmación a algo del entorno en vez de a una propiedad del programa.** Allí era la
+     velocidad de la máquina, aquí la versión de una biblioteca. Ahora se afirma la relación
+     —`--full` ve estrictamente más que la muestra, y decodifica la mayoría de los
+     declarados—, que se cumple con cualquier FFmpeg.
+
+     Lo que lo destapó merece anotarse: **generar el artefacto y probarlo fuera**. El banco
+     llevaba dos pasadas en verde en su casa. Un entorno distinto lo rompió a la primera.
+
+143. **La separación era aparente, no real, y el compilador no se quejaba.** Al montar el
+     repositorio publicable había que copiar solo los módulos que `lossmap` necesita. El
+     primer intento falló al comprobar las cabeceras: `common.cpp` incluía `atom.h` y
+     `codec.h`, que son del reparador.
+
+     Sobraban desde el refactor de la trampa 135 —lo que los usaba se fue a
+     `common_repair.cpp`— pero nadie los quitó, y **nada avisa de un `#include` que ya no hace
+     falta**. El enlace funcionaba, el binario pesaba lo que debía, y el makefile presumía en
+     un comentario de que la lista de objetos era corta. La separación estaba escrita en la
+     documentación y rota en el código.
+
+     Al quitarlos apareció la dependencia de verdad: `FileRead`, que vive en `file.h`.
+     `atom.h` la traía de rebote, o sea que además de sobrar, ocultaba una dependencia real.
+
+     El script generador **comprueba esto antes de copiar nada**: si un fuente de `lossmap`
+     incluye una cabecera del reparador, no genera y dice cuál. Una comprobación que solo
+     existe en un comentario no es una comprobación.
+
+144. **El repositorio publicable es un ARTEFACTO, no una copia.** Se genera con
+     `testbed\hacer-repo-lossmap.ps1`, y esa decisión merece quedar escrita porque la
+     alternativa —copiar los ficheros una vez y mantener las dos a mano— es lo que se hace por
+     defecto y falla siempre igual: **de dos copias del mismo código, la que se queda vieja es
+     la que no se usa a diario, o sea la publicada.**
+
+     Consecuencia que hay que respetar: no se edita nada en el repo generado. Lo que haya que
+     cambiar se cambia en el original y se vuelve a generar.
+
+     Dos cosas que el generador tiene que hacer y no son obvias:
+     - **Reescribir las rutas del banco.** Aquí vive en `testbed\`, allí en `test\`. Copiarlo
+       tal cual deja un banco que no arranca — y un banco que no arranca en el repo publicado
+       es peor que no incluirlo, porque quien lo pruebe concluye que la herramienta no sirve.
+     - **Volver a poner el BOM** al reescribir el fichero, o vuelve la trampa 137 entera.
+
+     Y un efecto secundario que resuelve un problema viejo: enlazado contra el FFmpeg del
+     sistema, el binario pesa **705 KB** en vez de los 85 MB del estático. Para una
+     herramienta que solo juzga un fichero, esa era una primera impresión cara.
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—
