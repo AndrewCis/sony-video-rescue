@@ -2105,6 +2105,50 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
      Y un efecto secundario que resuelve un problema viejo: enlazado contra el FFmpeg del
      sistema, el binario pesa **705 KB** en vez de los 85 MB del estático. Para una
      herramienta que solo juzga un fichero, esa era una primera impresión cara.
+
+145. **«Se ve terrible, solo negro» — y el color bueno llevaba nueve meses en el fichero.**
+     Juan abrió la ventana y dijo eso, sin mirar el código. Tenía razón, y la causa eran dos
+     líneas puestas en el mismo valor por descuido:
+
+     - `QPalette::Base` —el fondo de campos, listas y áreas de texto— estaba a `t.papel`, **el
+       mismo valor que `QPalette::Window`**, el fondo de la ventana. Sin diferencia entre un
+       campo donde se escribe y el hueco que lo rodea no queda más límite que un borde de un
+       píxel, que en la piel oscura casi no se ve.
+     - Y la hoja de estilo hacía lo mismo por su cuenta: `QLineEdit, QComboBox, ... {
+       background: papel; }`, con una regla suelta más abajo que rescataba **solo** las áreas
+       de texto a `panel`. Dos controles del mismo tipo con superficies distintas y ninguna
+       razón de diseño detrás.
+
+     Lo llamativo: **el color bueno ya existía**. `t.panel` (L=0.185 contra 0.13) está en
+     `Piel.cpp` desde el primer día, especificado en `DISENO-APARIENCIA.md`, y solo se usaba
+     en botones y tooltips. El sistema de color estaba bien pensado y mal cableado. No hizo
+     falta inventar ni un color.
+
+     Medido antes y después, en la piel oscura:
+
+     | superficie | antes | ahora |
+     |---|---|---|
+     | fondo de ventana | 7 | 7 |
+     | campo de una línea | **7** | 19 |
+     | desplegable | **7** | 19 |
+     | área de log | 19 | 19 |
+     | botón | 26 | 26 |
+
+     **Y el primer arreglo no bastó, que es la parte que enseña algo.** Cambiar la paleta era
+     correcto y no se notó: la hoja de estilo la pisa. Una `QPalette` y un `setStyleSheet`
+     compiten por lo mismo y **gana la hoja siempre**, en silencio. Si se estiliza un control
+     por hoja, la paleta deja de ser la fuente de verdad para ese control y hay que arreglar
+     los dos sitios o ninguno.
+
+     Cómo se vio que faltaba: **midiendo el PNG del retrato píxel a píxel** en vez de mirarlo.
+     A ojo, entre el primer arreglo y el segundo no hay casi diferencia; en los números, los
+     campos pasan de 7 a 19 y ese es todo el asunto. Es la trampa 119 otra vez —las casillas
+     invisibles— y se caza igual: una medida global no ve un fallo local, y el ojo tampoco
+     ve doce niveles sobre 255 hasta que están al lado.
+
+     Queda dicho lo que esto NO arregla: la pantalla sigue enseñando seis cajas y veinte
+     controles a la vez, que es un problema de diseño y no de color. Para eso está el flujo
+     de dos pasos acordado con Juan (paso 1: tres puertas; paso 2: revisar antes de empezar).
 88. **La muestra corta de la autocomprobación NO ve el daño que está EN MEDIO, y dice
     "limpio".** La comprobación decodifica 60 fotogramas con tope de 4 s, y eso está bien
     para el fallo que la motivó —un fichero que sale gris lo hace en TODOS los fotogramas—

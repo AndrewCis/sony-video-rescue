@@ -443,3 +443,54 @@ Persiguiendo uno de los hallazgos apareció el más grave de todos, y no era del
 como **cero tramos ilegibles**, o sea como *un disco entero sin un byte dañado*. El error se
 disfrazaba de buena noticia. Arreglado en los dos sitios, con la trampa añadida de que el
 arreglo obvio (`%lli`) leía `00000016` como 14 por tomarlo por octal.
+
+---
+
+## 9. La pantalla de entrada (acordado 2026-08-31)
+
+Juan abrió la aplicación y dijo: *«se ve terrible, solo negro»*. Tenía razón por dos motivos
+distintos, y conviene no confundirlos porque se arreglan en sitios distintos:
+
+**El color estaba mal cableado** — trampa 145, ya arreglado. `QPalette::Base` y la hoja de
+estilo ponían los campos al mismo negro que el fondo de la ventana, mientras el token `panel`
+que este documento especifica desde el primer día se usaba solo en botones. Medido: los
+campos han pasado de 7 a 19 sobre 255, y ahora hay tres superficies con jerarquía —
+fondo 7 · campos 19 · botones 26.
+
+**Y la pantalla enseña demasiado a la vez**, que es lo que el color no puede arreglar: seis
+cajas, veinte controles, un desplegable de once modos y dos paneles de log vacíos ocupando
+media pantalla. Es una consola de trabajo densa — correcta para quien la conoce, ilegible
+como primera impresión.
+
+### Lo acordado: dos pasos
+
+Se dibujaron tres direcciones y Juan eligió una mezcla de las tres.
+
+**Paso 1 · ¿Qué tienes delante?** Tres puertas nombradas por el **problema de quien llega**,
+no por la técnica: *un vídeo que no abre* · *una tarjeta entera* · *un disco que falla*. Los
+once modos viven detrás. Abajo, una banda discreta de compatibilidad (Sony · cámara ·
+vigilancia · disco) que contesta *«¿servirá para lo mío?»* sin ser una decisión.
+
+**Paso 2 · Revisa antes de empezar.** Aquí va la consola, y al ponerla **detrás** de la
+elección cambia de trabajo: ya no pide tres datos vacíos, sino que enseña lo que va a hacer
+con lo que detectó y deja cambiar cualquier cosa. Una pantalla que pregunta y una que propone
+se leen distinto aunque tengan los mismos controles.
+
+Dos cosas salen de ahí y no existen hoy:
+
+- **La ficha del archivo.** El motor ya detecta formato, códec, resolución y fps, y esa
+  detección **no se le enseña a nadie**. Puesta de primera, contesta *«¿reconoció bien lo
+  mío?»* antes de que nadie pulse nada.
+- **La columna «qué va a pasar».** Los tres pasos, el sitio que hace falta, el tiempo, y que
+  el original no se toca. Es el lema del proyecto puesto en pantalla: la verdad por delante,
+  no después.
+
+Los ajustes finos van **desplegados** en el paso 2, no plegados: es *la* pantalla de ajustar,
+y esconderlos ahí sería esconderlos en el único sitio donde se buscan.
+
+### Sin decidir
+
+- **La tercera pantalla**: qué se ve mientras corre y al terminar — log, barra, mapa del daño,
+  veredicto. Es la mitad del programa y hay varias formas de plantearla.
+- El *«lo último: c0887»* del pie del paso 1: útil para quien vuelve al mismo trabajo, pero
+  nadie lo pidió.

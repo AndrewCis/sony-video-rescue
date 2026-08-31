@@ -116,8 +116,22 @@ void aplicaPiel(QApplication &app, Piel p) {
 	QPalette pal;
 	pal.setColor(QPalette::Window, t.papel);
 	pal.setColor(QPalette::WindowText, t.ink);
-	pal.setColor(QPalette::Base, t.papel);
-	pal.setColor(QPalette::AlternateBase, t.panel);
+	// 'Base' ES OTRA SUPERFICIE QUE 'Window', y ponerlas al mismo valor fue lo que hizo que
+	// la ventana entera se viera como una sola masa negra.
+	//
+	// Base es el fondo de los campos de texto, las listas y las areas de log; Window es el
+	// de la ventana y las cajas. Con los dos en 'papel' no queda NINGUN limite visible entre
+	// un campo donde se escribe y el hueco que lo rodea: solo un borde de un pixel, que en
+	// oscuro casi no se ve. Juan lo dijo mirandolo, sin abrir el codigo: "se ve terrible,
+	// solo negro".
+	//
+	// Y lo llamativo es que la paleta YA tenia el valor bueno: 't.panel' (L=0.185 contra
+	// 0.13) existe desde el primer dia y solo se usaba en botones y tooltips. El sistema de
+	// color estaba bien pensado y mal cableado; no hizo falta inventar ningun color.
+	pal.setColor(QPalette::Base, t.panel);
+	// Y entonces AlternateBase tiene que separarse de Base, o las filas alternas de una
+	// lista dejan de alternar. Vuelve al fondo de la ventana, que es el contraste natural.
+	pal.setColor(QPalette::AlternateBase, t.papel);
 	pal.setColor(QPalette::Text, t.ink);
 	pal.setColor(QPalette::PlaceholderText, t.tenue);
 	pal.setColor(QPalette::Button, t.panel);
@@ -173,12 +187,20 @@ void aplicaPiel(QApplication &app, Piel p) {
 	const QString panel = t.panel.name();
 	const QString tenue = t.tenue.name();
 	app.setStyleSheet(QString(
+		// TODO LO QUE SE ESCRIBE O SE ELIGE COMPARTE SUPERFICIE, y esa superficie NO es la
+		// de la ventana. Esta regla decia '%1' —papel, el fondo de la ventana— y era la
+		// segunda mitad del problema del "todo negro": aunque la paleta ya diera 'panel'
+		// para Base, esta hoja lo pisaba y devolvia los campos al fondo.
+		//
+		// Solo las areas de texto se salvaban, por una regla suelta mas abajo que ahora
+		// sobra. Medido antes de tocar nada: un QLineEdit daba 7,7,7 y el area de log
+		// 19,19,19 — dos controles del mismo tipo con superficies distintas, sin ninguna
+		// razon de diseno detras.
 		"QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QAbstractSpinBox {"
-		"  background: %1; color: %2; border: 1px solid %3; padding: 2px 4px; }"
+		"  background: %5; color: %2; border: 1px solid %3; padding: 2px 4px; }"
 		"QLineEdit:disabled, QComboBox:disabled { color: %4; border-color: %4; }"
 		"QGroupBox { border: 1px solid %3; margin-top: 8px; }"
 		"QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; }"
-		"QPlainTextEdit, QTextEdit { background: %5; }"
 
 		// EL MARCO DE LAS CASILLAS, dicho a mano y no dejado a Fusion.
 		//
