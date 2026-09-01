@@ -2554,3 +2554,25 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
      El banco lo comprueba ahora explícitamente —que el texto del botón contenga la misma
      palabra que la ida— y el botón lleva `objectName` para que renombrarlo no vuelva a
      romper tres asertos que en realidad no dependen del texto.
+
+156. **El modo claro estaba roto, y solo si cambiabas de tema con la ventana abierta.** Juan
+     mandó una captura: los tres iconos casi blancos sobre blanco, los botones secundarios
+     ilegibles, «Modo avanzado» invisible. La pantalla de entrada llevaba **dos horas de
+     retratos en verde** en las dos pieles.
+
+     Y las dos cosas eran ciertas a la vez, porque los retratos construían la ventana con la
+     piel **ya puesta**. El fallo solo aparece **cambiando de piel en caliente**: los colores
+     de esa pantalla no salen de la paleta, son hojas de estilo con valores literales y un
+     pixmap dibujado a mano, todo fijado **en el constructor**. Al cambiar de tema el fondo sí
+     cambiaba —ese lo pinta `paintEvent` pidiendo la piel actual, que fue el arreglo de la
+     trampa 120— y todo lo demás se quedaba con los colores viejos.
+
+     Un `update()` no arregla esto: no hay nada que recalcular, los colores ya están escritos
+     en las hojas de estilo. Se **reconstruye la pantalla entera**, y eso es deliberado:
+     repasar widget por widget deja el mismo fallo esperando en el primer widget que alguien
+     añada mañana. La pantalla se crea en milisegundos; olvidarse de uno cuesta otra ronda.
+
+     Lo que enseña sobre los bancos: **un banco que solo prueba estados iniciales no ve las
+     transiciones**. Los dos retratos cubrían «abrir en oscuro» y «abrir en claro», y el hueco
+     entre ellos era todo lo interesante. Ahora `shot_consola` cambia de piel a mitad y mide
+     el icono: contraste 241 sobre papel 252, donde antes desaparecía.

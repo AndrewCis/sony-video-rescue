@@ -77,6 +77,47 @@ int main(int argc, char **argv) {
 		}
 	}
 
+	// --- EL CAMBIO DE PIEL EN CALIENTE -------------------------------------------------
+	//
+	// Los dos retratos de arriba construyen la ventana con la piel YA PUESTA, y así todo sale
+	// bien. El fallo que Juan mandó en una captura —«roto el modo claro»— solo aparece
+	// CAMBIANDO de tema con la ventana abierta: los colores de la pantalla de entrada se
+	// fijan en su constructor y un repintado no los toca. Iconos casi blancos sobre blanco,
+	// botones ilegibles, el enlace del pie invisible.
+	//
+	// Ningún banco lo veía porque ninguno cambiaba de piel A MITAD. Este sí.
+	{
+		std::printf("\n=== cambio de piel con la ventana abierta ===\n");
+		aplicaPiel(app, Piel::Oscuro);
+		MainWindow w;
+		w.resize(1180, 860);
+		w.show();
+		app.processEvents();
+
+		w.cambiaPielPublica(Piel::Claro);
+		app.processEvents();
+
+		const QImage img = w.grab().toImage();
+		img.save("C:/work/untrunc-master/gui/entrada-tras-cambiar.png");
+
+		// El icono de la primera puerta: sobre papel claro tiene que ser OSCURO. Si la
+		// pantalla no se rehizo, sigue dibujado en tinta clara y desaparece.
+		const int papel = qGray(img.pixel(w.width() / 2, 500));
+		int masOscuro = 255;
+		for (int x = 60; x < 100; x++)
+			for (int y = 180; y < 215; y++)
+				masOscuro = std::min(masOscuro, qGray(img.pixel(x, y)));
+		const int contraste = std::abs(papel - masOscuro);
+		std::printf("  icono tras cambiar de piel: contraste %d sobre papel %d\n",
+		            contraste, papel);
+		if (contraste < 100) {
+			std::printf("   FALLO: el icono no se rehizo con la piel nueva\n");
+			fallos++;
+		} else {
+			std::printf("   ok: el icono se rehizo con la piel nueva\n");
+		}
+	}
+
 	if (fallos == 0) { std::printf("\nRETRATO consola: TODO LLEGA\n"); return 0; }
 	std::printf("\nRETRATO consola: %d FALLO(S)\n", fallos);
 	return 1;

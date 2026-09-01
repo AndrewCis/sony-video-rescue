@@ -170,6 +170,57 @@ void MainWindow::cambiaPiel(Piel p)
     // llegado ahi.
     update();
     for (QWidget *w : findChildren<QWidget *>()) w->update();
+
+    // Y LA PANTALLA DE ENTRADA SE REHACE ENTERA, porque un 'update()' no le sirve.
+    //
+    // Sus colores no salen de la paleta: son hojas de estilo con valores literales y un
+    // pixmap dibujado a mano, todo fijado EN EL CONSTRUCTOR con la piel que hubiera
+    // entonces. Al cambiar de tema el fondo cambiaba —ese si lo pinta 'paintEvent' pidiendo
+    // la piel actual— y lo demas se quedaba con los colores viejos: en la piel clara los
+    // iconos salian casi blancos sobre blanco, los botones secundarios ilegibles y el enlace
+    // del pie invisible. Juan lo mando en una captura: "roto el modo claro".
+    //
+    // Se reconstruye en vez de repasar widget por widget A PROPOSITO: la pantalla se crea en
+    // milisegundos y asi es IMPOSIBLE olvidarse de uno. Repasarlos a mano habria dejado el
+    // mismo fallo esperando en el primer widget que alguien añada mañana.
+    rehazEntrada();
+}
+
+void MainWindow::rehazEntrada()
+{
+    if (!entrada_ || !pilas_) return;
+
+    const QString ultimo = QSettings().value("ultimoTrabajo").toString();
+    const int visible = pilas_->currentIndex();
+
+    PantallaEntrada *nueva = new PantallaEntrada(this);
+    connect(nueva, &PantallaEntrada::puertaElegida, this, &MainWindow::eligePuerta);
+    connect(nueva, &PantallaEntrada::modoAvanzado, this, [this]() {
+        pilas_->setCurrentIndex(1);
+    });
+    nueva->ponEstado(tr("Listo"), true);
+    nueva->ponUltimoTrabajo(ultimo);
+
+    pilas_->insertWidget(0, nueva);
+    pilas_->removeWidget(entrada_);
+    entrada_->deleteLater();
+    entrada_ = nueva;
+    pilas_->setCurrentIndex(visible);
+
+    // El boton de salida de la consola tiene el mismo problema y la misma cura, pero el si
+    // se puede reestilar suelto: es uno solo y se encuentra por su nombre.
+    if (QPushButton *b = findChild<QPushButton *>("botonModoFacil")) {
+        const PielTokens tk = tokensActuales();
+        b->setStyleSheet(QString("QPushButton { border: 1px solid %1; background: %2; "
+                                 "padding: 5px 14px; font-size: 13px; color: %3; }"
+                                 "QPushButton:hover { border-color: %3; }")
+                             .arg(tk.tenue.name(), tk.papel.name(), tk.ink.name()));
+        if (QWidget *barra = b->parentWidget()) {
+            QPalette pb = barra->palette();
+            pb.setColor(QPalette::Window, tk.panel);
+            barra->setPalette(pb);
+        }
+    }
 }
 
 

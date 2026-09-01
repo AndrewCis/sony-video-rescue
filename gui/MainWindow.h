@@ -86,6 +86,11 @@ private slots:
     void handleDetectFinished(int exitCode, QProcess::ExitStatus exitStatus);
     // v0.5, paso 1 de DISENO-APARIENCIA.md: cambiar de piel en caliente.
     void cambiaPiel(Piel p);
+public:
+    // Para el banco: cambiar de piel por el mismo camino que el menu, que es el unico donde
+    // aparece el fallo de los colores fijados en el constructor.
+    void cambiaPielPublica(Piel p) { cambiaPiel(p); }
+private slots:
     // Abre la ventana del mapa del medio sobre la imagen que haya en el campo de arriba.
     void abreMapaDelMedio();
 
@@ -100,6 +105,9 @@ private:
     void montaEntrada();
     void eligePuerta(PantallaEntrada::Puerta cual);
     void vuelveAEntrada();
+    // Reconstruye la pantalla de entrada al cambiar de piel: sus colores se fijan en el
+    // constructor y un repintado no los toca.
+    void rehazEntrada();
     void appendLog(const QString &line);
     QString buildCommandPreview() const;
     QString buildProgram() const;
