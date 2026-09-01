@@ -88,6 +88,61 @@ int main(int argc, char **argv) {
 		std::printf("  %-7s -> %s  (%dx%d, luminosidad media %.0f de 255)\n",
 		            c.nombre, ruta.toLocal8Bit().constData(), img.width(), img.height(), lum[i]);
 
+		// LA JERARQUIA DE LOS BORDES NO PUEDE INVERTIRSE AL CAMBIAR DE PIEL.
+		//
+		// La caja destacada del paso 1 lleva un borde mas marcado que las otras dos. Con las
+		// luminosidades escritas como numeros absolutos —0,42 la destacada, 0,26 el resto—
+		// eso valia en oscuro y se DABA LA VUELTA en claro: sobre papel blanco, 0,26 es mas
+		// oscuro que 0,42, asi que las cajas normales acababan gritando mas que la
+		// destacada. Nadie lo ve mirando una sola piel; se ve poniendo los dos retratos uno
+		// al lado del otro, o midiendo, que es lo que hace esto.
+		//
+		// "Mas fuerte" es una DIRECCION —alejarse del papel—, no un numero, y esa es la
+		// afirmacion que se comprueba aqui: pase lo que pase con los valores, el borde de la
+		// destacada tiene que quedar mas lejos del fondo que el de las normales.
+		{
+			const int papel = qGray(img.pixel(img.width() / 2, img.height() * 4 / 5));
+			// Se buscan los dos primeros bordes verticales recorriendo una fila que cruza
+			// las cajas: el de la primera (destacada) y el de la segunda.
+			// Se busca el borde IZQUIERDO de cada caja arrancando en su propia zona. El
+			// primer intento recorria la fila entera saltando 300 px y encontraba el borde
+			// izquierdo Y EL DERECHO de la primera caja: dos medidas del mismo borde, que
+			// naturalmente salian iguales y el aserto cantaba "invertida" siempre.
+			// Se recogen TODOS los cambios de la fila y se toman el 1.º y el 3.º.
+			//
+			// Los bordes salen en pares —izquierdo y derecho de cada caja— asi que van
+			// 34, 432 | 449, 847 | 864, 1262. Los dos intentos anteriores fallaron por no
+			// tener eso en cuenta: uno saltaba 300 px y otro empezaba en un tercio del
+			// ancho, y los dos acababan midiendo el borde IZQUIERDO Y EL DERECHO de la
+			// misma caja. Dos medidas del mismo borde salen iguales, claro, y el aserto
+			// cantaba "invertida" siempre — un falso positivo que parecia un fallo del
+			// programa y era del banco.
+			const int y = 220;
+			QVector<int> todos;
+			for (int x = 30; x < img.width() - 1; x++) {
+				const int v = qGray(img.pixel(x, y));
+				const int prev = qGray(img.pixel(x - 1, y));
+				if (std::abs(v - papel) > 6 && std::abs(v - prev) > 6) todos.push_back(x);
+			}
+			int bordes[2] = { -1, -1 };
+			if (todos.size() >= 3) { bordes[0] = todos[0]; bordes[1] = todos[2]; }
+			const int cuantos = (bordes[0] > 0 && bordes[1] > 0) ? 2 : 0;
+			if (cuantos == 2) {
+				const int dDest = std::abs(qGray(img.pixel(bordes[0], y)) - papel);
+				const int dNorm = std::abs(qGray(img.pixel(bordes[1], y)) - papel);
+				if (dDest > dNorm) {
+					std::printf("    ok: el borde de la caja destacada se marca mas (%d contra %d)\n",
+					            dDest, dNorm);
+				} else {
+					std::printf("    FALLO: la jerarquia de bordes esta INVERTIDA en esta piel "
+					            "(destacada %d, normal %d)\n", dDest, dNorm);
+					fallos++;
+				}
+			} else {
+				std::printf("    (no se encontraron los dos bordes; la pantalla habra cambiado)\n");
+			}
+		}
+
 		// SE VEN LAS CASILLAS SIN MARCAR?
 		//
 		// Esta comprobacion existe por un fallo real de este mismo dia. Fusion dibuja el

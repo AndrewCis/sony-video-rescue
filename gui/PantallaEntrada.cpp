@@ -3,6 +3,8 @@
 #include <QFrame>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -11,13 +13,81 @@
 
 namespace {
 
-// Una puerta: icono, titulo, la frase que describe el PROBLEMA, y el boton.
+// LOS TRES ICONOS, DIBUJADOS A MANO.
 //
-// El icono se dibuja a mano en un QLabel con un pixmap y no se usa un emoji ni una fuente de
-// iconos: un emoji se pinta con los colores del sistema y se ve distinto en cada maquina,
-// que es justo lo que no puede pasar en una pantalla que se acaba de arreglar por un
-// problema de color.
-QWidget *hazPuerta(const QString &titulo, const QString &frase, const QString &boton,
+// El boceto tenia uno por puerta y la primera version del codigo se quedo sin ninguno —
+// el comentario decia que se dibujaban y no se dibujaba nada. Juan lo vio de inmediato:
+// "no se ve como los ejemplos que me mostraste".
+//
+// No son emoji: un emoji lo pinta el sistema con sus propios colores y se ve distinto en
+// cada maquina, que es justo lo que no puede pasar en una pantalla que se acaba de arreglar
+// por un problema de color. Y no son SVG, para no arrastrar Qt6::Svg por tres dibujos de
+// veinte lineas. Mismo trazo (1,4 px) y misma rejilla de 24 que el boceto, y toman el color
+// del texto, asi que cambian solos con la piel.
+enum class Icono { Video, Carpeta, Disco };
+
+QPixmap dibujaIcono(Icono cual, int lado, const QColor &color) {
+	// Al doble de pixeles: sin esto los trazos finos salen sucios en las pantallas a 150 % o
+	// 200 %, que son las de los portatiles donde mas se va a usar esto.
+	const qreal dpr = 2.0;
+	QPixmap pm(int(lado * dpr), int(lado * dpr));
+	pm.setDevicePixelRatio(dpr);
+	pm.fill(Qt::transparent);
+
+	QPainter p(&pm);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.scale(lado / 24.0, lado / 24.0);
+	QPen lapiz(color, 1.4);
+	lapiz.setCapStyle(Qt::RoundCap);
+	lapiz.setJoinStyle(Qt::RoundJoin);
+	p.setPen(lapiz);
+	p.setBrush(Qt::NoBrush);
+
+	switch (cual) {
+		case Icono::Video:
+			// Pantalla con el triangulo de reproducir dentro.
+			p.drawRoundedRect(QRectF(2, 4, 20, 16), 2, 2);
+			{
+				QPainterPath t;
+				t.moveTo(10, 9); t.lineTo(15, 12); t.lineTo(10, 15); t.closeSubpath();
+				p.drawPath(t);
+			}
+			break;
+
+		case Icono::Carpeta: {
+			QPainterPath c;
+			c.moveTo(4, 20);
+			c.lineTo(20, 20);
+			c.cubicTo(21.1, 20, 22, 19.1, 22, 18);
+			c.lineTo(22, 8);
+			c.cubicTo(22, 6.9, 21.1, 6, 20, 6);
+			c.lineTo(12.1, 6);
+			c.cubicTo(11.4, 6, 10.8, 5.66, 10.41, 5.1);
+			c.lineTo(9.6, 3.9);
+			c.cubicTo(9.23, 3.34, 8.6, 3, 7.93, 3);
+			c.lineTo(4, 3);
+			c.cubicTo(2.9, 3, 2, 3.9, 2, 5);
+			c.lineTo(2, 18);
+			c.cubicTo(2, 19.1, 2.9, 20, 4, 20);
+			p.drawPath(c);
+			break;
+		}
+
+		case Icono::Disco:
+			// Cilindro: la tapa, los dos costados y las dos lineas de dentro.
+			p.drawEllipse(QRectF(3, 2, 18, 6));
+			p.drawLine(QLineF(3, 5, 3, 19));
+			p.drawLine(QLineF(21, 5, 21, 19));
+			p.drawArc(QRectF(3, 16, 18, 6), 180 * 16, 180 * 16);
+			p.drawArc(QRectF(3, 9, 18, 6), 180 * 16, 180 * 16);
+			break;
+	}
+	return pm;
+}
+
+// Una puerta: icono, titulo, la frase que describe el PROBLEMA, y el boton.
+QWidget *hazPuerta(Icono icono, const QString &titulo, const QString &frase,
+                   const QString &boton,
                    bool destacada, const PielTokens &t, QPushButton **botonOut) {
 	QFrame *caja = new QFrame();
 	caja->setFrameShape(QFrame::NoFrame);
@@ -25,12 +95,42 @@ QWidget *hazPuerta(const QString &titulo, const QString &frase, const QString &b
 	QPalette p = caja->palette();
 	p.setColor(QPalette::Window, t.panel);
 	caja->setPalette(p);
+	// LOS BORDES SON GRISES MEDIOS, no blanco — y SE INVIERTEN CON LA PIEL.
+	//
+	// Dos cosas aprendidas aqui, en este orden:
+	//
+	// 1. La primera version usaba 't.ink' (L=0,97) para marcar la caja destacada. Un marco
+	//    blanco puro alrededor de una caja casi negra grita mas que lo que hay dentro: se
+	//    lleva la mirada al borde en vez de al contenido.
+	//
+	// 2. Y poner las luminosidades del boceto tal cual —0,42 la destacada, 0,26 el resto—
+	//    funcionaba en oscuro y SE INVERTIA EN CLARO. Sobre papel blanco, 0,26 es MAS
+	//    oscuro que 0,42, asi que las cajas normales acababan con el borde mas marcado que
+	//    la destacada: la jerarquia justo al reves, y solo visible poniendo los dos retratos
+	//    uno al lado del otro.
+	//
+	// "Mas fuerte" no es un numero: es una DIRECCION, alejarse del papel. En la piel oscura
+	// eso significa subir de luminosidad y en la clara, bajarla.
+	const bool oscura = t.papel.lightness() < t.ink.lightness();
+	const QColor bordeFuerte = oscura ? oklchToColor(0.42, 0.0, 0.0) : oklchToColor(0.58, 0.0, 0.0);
+	const QColor bordeSuave  = oscura ? oklchToColor(0.26, 0.0, 0.0) : oklchToColor(0.82, 0.0, 0.0);
 	caja->setStyleSheet(QString("QFrame { border: 1px solid %1; }")
-	                        .arg(destacada ? t.ink.name() : t.tenue.darker(160).name()));
+	                        .arg((destacada ? bordeFuerte : bordeSuave).name()));
 
 	QVBoxLayout *v = new QVBoxLayout(caja);
-	v->setContentsMargins(24, 24, 24, 24);
-	v->setSpacing(15);
+	v->setContentsMargins(26, 26, 26, 26);
+	v->setSpacing(16);
+
+	// EL ICONO Y LA ETIQUETA VAN EN LA MISMA FILA, como en el boceto: el icono a la
+	// izquierda y "LO HABITUAL" empujada al extremo derecho. Puestos en filas distintas —que
+	// es como estaba— la caja destacada arrancaba dos lineas mas abajo que las otras dos y
+	// los titulos dejaban de alinearse.
+	QHBoxLayout *arriba = new QHBoxLayout();
+	QLabel *ico = new QLabel(caja);
+	ico->setPixmap(dibujaIcono(icono, 32, t.ink));
+	ico->setStyleSheet("QLabel { border: none; }");
+	arriba->addWidget(ico);
+	arriba->addStretch(1);
 
 	if (destacada) {
 		QLabel *marca = new QLabel(QObject::tr("LO HABITUAL"), caja);
@@ -38,11 +138,9 @@ QWidget *hazPuerta(const QString &titulo, const QString &frase, const QString &b
 		                             "border: none; font-size: 10px; letter-spacing: 1px; }")
 		                         .arg(t.ink.name(), t.papel.name()));
 		marca->setAlignment(Qt::AlignCenter);
-		QHBoxLayout *h = new QHBoxLayout();
-		h->addWidget(marca);
-		h->addStretch(1);
-		v->addLayout(h);
+		arriba->addWidget(marca, 0, Qt::AlignTop);
 	}
+	v->addLayout(arriba);
 
 	QLabel *tit = new QLabel(titulo, caja);
 	QFont ft = tit->font();
@@ -65,12 +163,21 @@ QWidget *hazPuerta(const QString &titulo, const QString &frase, const QString &b
 	v->addSpacing(6);
 
 	QPushButton *b = new QPushButton(boton, caja);
-	b->setMinimumHeight(36);
+	b->setMinimumHeight(38);
 	b->setCursor(Qt::PointingHandCursor);
+	// Los dos estilos del boceto: el de la puerta habitual es un bloque macizo, y los otros
+	// dos llevan solo el marco. Sin decirlo a mano, Fusion los pinta a los tres iguales y la
+	// jerarquia que la pantalla entera esta montando se pierde en el ultimo centimetro.
 	if (destacada) {
 		b->setStyleSheet(QString("QPushButton { background: %1; color: %2; border: none; "
-		                         "font-weight: bold; } QPushButton:hover { background: %3; }")
-		                     .arg(t.ink.name(), t.papel.name(), t.tenue.lighter(140).name()));
+		                         "font-weight: bold; padding: 9px; }"
+		                         "QPushButton:hover { background: %3; }")
+		                     .arg(t.ink.name(), t.papel.name(), t.tenue.lighter(150).name()));
+	} else {
+		b->setStyleSheet(QString("QPushButton { background: transparent; color: %1; "
+		                         "border: 1px solid %2; padding: 9px; }"
+		                         "QPushButton:hover { border-color: %1; }")
+		                     .arg(t.ink.name(), bordeFuerte.name()));
 	}
 	v->addWidget(b);
 	if (botonOut) *botonOut = b;
@@ -128,15 +235,18 @@ PantallaEntrada::PantallaEntrada(QWidget *parent) : QWidget(parent) {
 
 	QPushButton *bVideo = nullptr, *bCarpeta = nullptr, *bImagen = nullptr;
 	fila->addWidget(hazPuerta(
+	    Icono::Video,
 	    tr("Un vídeo que no abre"),
 	    tr("La grabación se cortó, la batería murió, el reproductor dice que el archivo "
 	       "está dañado."),
 	    tr("Elegir el vídeo"), true, t, &bVideo), 1);
 	fila->addWidget(hazPuerta(
+	    Icono::Carpeta,
 	    tr("Una tarjeta entera"),
 	    tr("Varios clips de la misma cámara. Se reparan en tanda y comparten la referencia."),
 	    tr("Elegir la carpeta"), false, t, &bCarpeta), 1);
 	fila->addWidget(hazPuerta(
+	    Icono::Disco,
 	    tr("Un disco que falla"),
 	    tr("Se clona primero, se buscan los vídeos dentro, y se dice qué sectores costaron "
 	       "cuánto."),

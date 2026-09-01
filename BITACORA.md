@@ -2445,3 +2445,40 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
 
      No se ve en un retrato, porque un hueco vacío en una pantalla oscura no se distingue de
      un margen. Se ve preguntándole al widget si está visible, y por eso ese banco existe.
+
+150. **«No se ve como los ejemplos que me mostraste» — porque faltaban los iconos.** Juan
+     abrió el paso 1 recién construido y lo dijo en una frase. Tenía razón, y la diferencia
+     más gorda era la más tonta: **el boceto tenía tres iconos y el código no tenía ninguno**.
+
+     Lo humillante es que el comentario del propio fichero decía *«el icono se dibuja a mano
+     en un QLabel con un pixmap…»* y explicaba muy bien por qué no se usaban emoji. Ese
+     comentario describía una intención que nunca llegó a código, y como el resto de la
+     pantalla estaba montado, nada avisaba: compilaba, el banco pasaba, el retrato salía
+     limpio. Solo faltaba lo que se ve.
+
+     La regla que queda: **un comentario que describe lo que el código hace es documentación;
+     uno que describe lo que uno pensaba hacer es una mentira esperando a que alguien la
+     lea.** Si se explica una decisión de dibujo, tiene que haber dibujo.
+
+     Y comparar boceto contra implementación a ojo no bastaba. Lo que lo dejó claro fue
+     contar: `grep -c "<svg"` en el boceto daba **3**, y en el código, **0**.
+
+151. **Una jerarquía de color escrita en números absolutos se invierte al cambiar de piel.**
+     La caja destacada del paso 1 lleva un borde más marcado que las otras dos. Se copiaron
+     del boceto las luminosidades tal cual —L=0,42 la destacada, L=0,26 el resto— y en la
+     piel oscura quedaba perfecto.
+
+     En la clara quedaba **al revés**: sobre papel blanco, 0,26 es más oscuro que 0,42, así
+     que las cajas normales gritaban más que la destacada. La jerarquía invertida, y solo
+     visible poniendo los dos retratos uno al lado del otro.
+
+     **«Más fuerte» no es un número: es una dirección — alejarse del papel.** En la piel
+     oscura eso significa subir de luminosidad; en la clara, bajarla. Medido después de
+     arreglarlo, como distancia al fondo: claro 130 contra 56, oscuro 70 contra 29.
+
+     Ahora lo vigila el retrato, que es el único banco capaz de verlo. Y de paso, ese aserto
+     nuevo dio **dos falsos positivos seguidos** antes de funcionar: buscando los bordes en
+     una fila, las dos primeras versiones acababan midiendo el borde izquierdo *y el derecho
+     de la misma caja*. Dos medidas del mismo borde salen iguales, claro, y el banco cantaba
+     «invertida» siempre — un fallo que parecía del programa y era del que lo medía. Los
+     bordes salen en pares: hay que tomar el primero y el **tercero**.
