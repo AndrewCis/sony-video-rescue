@@ -82,8 +82,14 @@ int main(int argc, char **argv) {
 		// comprobaciones de abajo era: no hay boton, no hay menu, y no se vuelve nunca.
 		QPushButton *atras = nullptr;
 		for (QPushButton *b : w.findChildren<QPushButton *>())
-			if (b->text().contains("Volver al inicio")) atras = b;
-		cierto("hay un boton de volver, y a la vista", atras != nullptr && atras->isVisible());
+			if (b->objectName() == "botonModoFacil") atras = b;
+		cierto("hay un boton de salida, y a la vista", atras != nullptr && atras->isVisible());
+
+		// Y SE LLAMA COMO LA IDA. Se salia por "Modo avanzado" y se volvia por "Volver al
+		// inicio": dos nombres para la misma puerta, y Juan no la encontraba con el boton
+		// delante y bien visible. Un control se busca por su NOMBRE antes que por su sitio.
+		cierto("y se llama como la ida, no con otra palabra",
+		       atras != nullptr && atras->text().contains("fácil", Qt::CaseInsensitive));
 
 		if (atras) {
 			atras->click();
@@ -93,7 +99,7 @@ int main(int argc, char **argv) {
 
 		// La misma salida en el menu: quien no ve el boton la busca ahi, y una sola forma de
 		// volver es una forma de perderse.
-		QAction *aInicio = accionPorTexto(w.menuBar(), "Volver al inicio");
+		QAction *aInicio = accionPorTexto(w.menuBar(), "Modo fácil");
 		cierto("y tambien esta en el menu", aInicio != nullptr);
 		if (aInicio) {
 			cierto("con un atajo de teclado", !aInicio->shortcut().isEmpty());
@@ -115,7 +121,7 @@ int main(int argc, char **argv) {
 			if (l->text().contains("Modo avanzado")) enlace = l;
 		QPushButton *atras = nullptr;
 		for (QPushButton *b : w.findChildren<QPushButton *>())
-			if (b->text().contains("Volver al inicio")) atras = b;
+			if (b->objectName() == "botonModoFacil") atras = b;
 
 		if (enlace && atras) {
 			for (int i = 0; i < 3; i++) {

@@ -2523,3 +2523,34 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
      debajo de 120 de contraste. Es la misma medicina de la trampa 119 (las casillas
      invisibles) y de la 147 (el enlace del color del daño), aplicada al tercer sitio donde
      el mismo error volvió a caber.
+
+154. **Una captura de pantalla del usuario valió más que tres rondas de medir.** Tres veces
+     seguidas Juan dijo que la pantalla no se parecía al boceto; tres veces ajusté a ciegas y
+     tres veces seguía sin parecerse. El motivo es concreto y hay que tenerlo presente: el
+     retrato corre **sin fuentes instaladas** —sale texto de reemplazo— y con una ventana más
+     alta que la real. No podía juzgar tipografía, ajuste de línea ni reparto vertical.
+
+     Su captura enseñó el fallo en cinco segundos: **todo el contenido en el tercio superior
+     y 350 px de nada debajo**. Y era culpa de un arreglo mío. Dos rondas antes había quitado
+     el crecimiento de las cajas porque en el retrato veía vacío dentro de cada una — leí mal
+     la evidencia: ese vacío venía del estiramiento INTERNO, no del externo, y el boceto
+     lleva **los dos** (`flex-grow: 1` en la fila y otro dentro de cada caja). Restaurado, el
+     contenido llega al 94 % del alto en vez del 45 %.
+
+     La regla: **cuando el usuario repite la misma queja después de un arreglo, deja de
+     ajustar y consigue su evidencia.** Pedirle una captura antes habría ahorrado tres
+     rondas; se la pedí a la cuarta.
+
+155. **Se salía por «Modo avanzado» y se volvía por «Volver al inicio».** Dos nombres para la
+     misma puerta. Juan dijo *«no veo el botón para salir al modo fácil»* **con el botón
+     delante, bien visible y con contraste 226** — porque buscaba la palabra que le habían
+     dado al entrar, y esa palabra no estaba en ningún sitio de la pantalla.
+
+     Es el tercer intento sobre el mismo problema, y cada uno atacó una capa distinta: primero
+     faltaba el botón (152), luego no se veía (153), y al final no se **llamaba** como lo que
+     hacía. **Un control se busca por su nombre antes que por su sitio o su contraste**, y si
+     la ida se llama X, la vuelta se llama X.
+
+     El banco lo comprueba ahora explícitamente —que el texto del botón contenga la misma
+     palabra que la ida— y el botón lleva `objectName` para que renombrarlo no vuelva a
+     romper tres asertos que en realidad no dependen del texto.

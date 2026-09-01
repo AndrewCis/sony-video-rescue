@@ -144,7 +144,7 @@ void MainWindow::montaMenuApariencia()
     QMenu *ver = menuBar()->addMenu(tr("&Ver"));
     // La misma salida que el boton de la barra, tambien en el menu: quien no ve el boton lo
     // busca aqui, y una sola forma de volver es una forma de perderse.
-    QAction *aInicio = ver->addAction(tr("Volver al inicio"));
+    QAction *aInicio = ver->addAction(tr("Modo fácil"));
     aInicio->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Home));
     connect(aInicio, &QAction::triggered, this, &MainWindow::vuelveAEntrada);
     ver->addSeparator();
@@ -1601,7 +1601,17 @@ void MainWindow::montaEntrada() {
         // Es la trampa 119 por tercera vez y con la misma leccion: 'isVisible()' NO es 'se
         // ve'. Ahora lleva el color del texto principal y un marco, como cualquier otro boton.
         const PielTokens tk = tokensActuales();
-        QPushButton *atras = new QPushButton(tr("←  Volver al inicio"), barra);
+        // EL NOMBRE TIENE QUE SER SIMETRICO CON LA IDA.
+        //
+        // Se salia por "Modo avanzado" y se volvia por "Volver al inicio": dos nombres para
+        // la misma puerta. Juan lo dijo con el boton DELANTE y bien visible —"no veo el boton
+        // para salir al modo facil"— porque estaba buscando la palabra que le habian dado al
+        // entrar, y esa palabra no estaba en ningun sitio.
+        //
+        // Un control se encuentra por su NOMBRE antes que por su sitio o su contraste. Si la
+        // ida se llama X, la vuelta se llama X.
+        QPushButton *atras = new QPushButton(tr("←  Modo fácil"), barra);
+        atras->setObjectName("botonModoFacil");
         atras->setCursor(Qt::PointingHandCursor);
         atras->setMinimumHeight(30);
         atras->setStyleSheet(QString("QPushButton { border: 1px solid %1; background: %2; "

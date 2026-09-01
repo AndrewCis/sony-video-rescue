@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
 
 		QPushButton *b = nullptr;
 		for (QPushButton *x : w.findChildren<QPushButton *>())
-			if (x->text().contains("Volver")) b = x;
+			if (x->objectName() == "botonModoFacil") b = x;
 		if (!b) {
 			std::printf("%s: NO HAY BOTON DE VOLVER\n", n);
 			fallos++;

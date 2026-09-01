@@ -272,7 +272,14 @@ PantallaEntrada::PantallaEntrada(QWidget *parent) : QWidget(parent) {
 	// contrario: en una ventana grande sobraban cuatro dedos de vacio debajo de la banda.
 	// Repartiendo 3 a 1 con el sobrante del final, las puertas ocupan lo que tienen que
 	// ocupar en cualquier tamaño de ventana y siempre queda aire, nunca un socavon.
-	v->addLayout(fila);
+	// LAS PUERTAS CRECEN, como en el boceto — que lleva flex-grow:1 en la fila.
+	//
+	// Se les habia quitado el crecimiento porque en el retrato se veian 250 px de vacio
+	// dentro de cada caja. Eso fue leer mal la evidencia: el retrato usa una ventana mas
+	// alta que la real, y el vacio de dentro venia del estiramiento INTERNO, no del externo.
+	// Quitando el de fuera, en la pantalla de Juan el contenido se apelotonaba arriba y
+	// quedaban 350 px de nada debajo de la banda. Se vio en su captura, no en el retrato.
+	v->addLayout(fila, 1);
 
 	connect(bVideo,   &QPushButton::clicked, this, [this]() { emit puertaElegida(Puerta::Video); });
 	connect(bCarpeta, &QPushButton::clicked, this, [this]() { emit puertaElegida(Puerta::Carpeta); });
@@ -293,9 +300,6 @@ PantallaEntrada::PantallaEntrada(QWidget *parent) : QWidget(parent) {
 	banda->addWidget(hazColumna(tr("Vigilancia"), tr("MPEG-TS · AVCHD"), t), 1);
 	banda->addWidget(hazColumna(tr("Disco"),      tr("Imagen cruda · tarjeta · exFAT"), t), 1);
 	v->addLayout(banda);
-	// Y el sobrante AQUI, no entre las puertas y la banda: puesto en medio partia en dos lo
-	// que se lee como un bloque.
-	v->addStretch(1);
 
 	// --- el pie -------------------------------------------------------------------------
 	v->addSpacing(18);
