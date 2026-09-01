@@ -135,3 +135,25 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_entrada.cpp)
     )
     target_link_libraries(test_entrada PRIVATE Qt6::Widgets)
 endif()
+
+# Banco de la navegacion entre pantallas. Necesita la ventana ENTERA —es lo unico que puede
+# comprobar que se vuelve de una pantalla a otra— asi que comparte los mismos fuentes que la
+# aplicacion, igual que PreviewDump y el retrato.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_navegacion.cpp)
+    qt_add_executable(test_navegacion
+        tests/test_navegacion.cpp
+        MainWindow.h MainWindow.cpp
+        PantallaEntrada.h PantallaEntrada.cpp
+        TimelineWidget.h TimelineWidget.cpp
+        Piel.h Piel.cpp
+        PanelDividido.h PanelDividido.cpp
+        VentanaMedio.h VentanaMedio.cpp
+        MapaModelo.h MapaModelo.cpp
+        Marcas.h Marcas.cpp
+        Ajustes.h Ajustes.cpp
+        mainwindow.ui
+        resources.qrc
+        ${UNTRUNC_GUI_LOGICA}
+    )
+    target_link_libraries(test_navegacion PRIVATE Qt6::Widgets)
+endif()

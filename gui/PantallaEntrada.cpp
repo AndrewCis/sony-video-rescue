@@ -119,7 +119,7 @@ QWidget *hazPuerta(Icono icono, const QString &titulo, const QString &frase,
 
 	QVBoxLayout *v = new QVBoxLayout(caja);
 	v->setContentsMargins(26, 26, 26, 26);
-	v->setSpacing(16);
+	v->setSpacing(17);
 
 	// EL ICONO Y LA ETIQUETA VAN EN LA MISMA FILA, como en el boceto: el icono a la
 	// izquierda y "LO HABITUAL" empujada al extremo derecho. Puestos en filas distintas —que
@@ -135,32 +135,48 @@ QWidget *hazPuerta(Icono icono, const QString &titulo, const QString &frase,
 	if (destacada) {
 		QLabel *marca = new QLabel(QObject::tr("LO HABITUAL"), caja);
 		marca->setStyleSheet(QString("QLabel { background: %1; color: %2; padding: 3px 9px; "
-		                             "border: none; font-size: 10px; letter-spacing: 1px; }")
+		                             "border: none; font-size: 10px; letter-spacing: 1.2px; }")
 		                         .arg(t.ink.name(), t.papel.name()));
 		marca->setAlignment(Qt::AlignCenter);
 		arriba->addWidget(marca, 0, Qt::AlignTop);
 	}
 	v->addLayout(arriba);
 
-	QLabel *tit = new QLabel(titulo, caja);
-	QFont ft = tit->font();
-	ft.setPointSizeF(ft.pointSizeF() * 1.32);
-	ft.setBold(true);
-	tit->setFont(ft);
-	tit->setStyleSheet("QLabel { border: none; }");
+	// EL TITULO Y LA FRASE VAN JUNTOS, separados 8 px, y ese grupo separado del icono por
+	// los 17 del boceto. Sueltos los tres con el mismo hueco, el titulo flotaba a la misma
+	// distancia del icono que de su propia frase y la caja perdia la estructura.
+	//
+	// Y LOS TAMAÑOS VAN EN PIXELES, no en multiplos de la fuente del sistema. Qt arranca en
+	// 9 pt —12 px a 96 ppp— asi que "x1,32" daba 16 px donde el boceto pedia 18, y lo mismo
+	// en cada texto de la pantalla: todo salia un 15 % mas pequeño, que es de las cosas que
+	// se notan enseguida y no se sabe nombrar.
+	QWidget *texto = new QWidget(caja);
+	texto->setStyleSheet("QWidget { border: none; }");
+	QVBoxLayout *vt = new QVBoxLayout(texto);
+	vt->setContentsMargins(0, 0, 0, 0);
+	vt->setSpacing(8);
+
+	QLabel *tit = new QLabel(titulo, texto);
+	tit->setStyleSheet("QLabel { font-size: 18px; font-weight: 600; border: none; }");
 	tit->setWordWrap(true);
-	v->addWidget(tit);
+	vt->addWidget(tit);
 
-	QLabel *des = new QLabel(frase, caja);
+	QLabel *des = new QLabel(frase, texto);
 	des->setWordWrap(true);
-	des->setStyleSheet(QString("QLabel { color: %1; border: none; }").arg(t.tenue.name()));
-	v->addWidget(des);
+	des->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; border: none; }")
+	                       .arg(t.tenue.name()));
+	vt->addWidget(des);
+	v->addWidget(texto);
 
-	// SIN estiramiento entre el texto y el boton. Empujarlo al fondo alineaba los tres
-	// botones —que estaba bien— a costa de dejar 250 px de nada dentro de cada caja. Pegado
-	// al texto, las tres cajas miden lo que mide su contenido y siguen alineadas, porque en
-	// una fila horizontal Qt las iguala al mas alto.
-	v->addSpacing(6);
+	// EL ESTIRAMIENTO VUELVE, ahora que no hace daño. Empuja el boton al fondo, que es lo
+	// que hace el boceto y lo que mantiene los tres alineados aunque las frases ocupen
+	// distinto numero de lineas.
+	//
+	// La primera vez hubo que quitarlo porque las cajas crecian sin limite y dejaba 250 px
+	// de nada dentro de cada una. Ese era el problema de fondo —las cajas— y no este
+	// estiramiento: con las cajas ajustadas a su contenido, aqui solo reparte los pocos
+	// pixeles que sobran entre la mas alta y las otras dos.
+	v->addStretch(1);
 
 	QPushButton *b = new QPushButton(boton, caja);
 	b->setMinimumHeight(38);
@@ -170,12 +186,12 @@ QWidget *hazPuerta(Icono icono, const QString &titulo, const QString &frase,
 	// jerarquia que la pantalla entera esta montando se pierde en el ultimo centimetro.
 	if (destacada) {
 		b->setStyleSheet(QString("QPushButton { background: %1; color: %2; border: none; "
-		                         "font-weight: bold; padding: 9px; }"
+		                         "font-weight: 600; font-size: 14px; padding: 11px; }"
 		                         "QPushButton:hover { background: %3; }")
 		                     .arg(t.ink.name(), t.papel.name(), t.tenue.lighter(150).name()));
 	} else {
 		b->setStyleSheet(QString("QPushButton { background: transparent; color: %1; "
-		                         "border: 1px solid %2; padding: 9px; }"
+		                         "border: 1px solid %2; font-size: 14px; padding: 11px; }"
 		                         "QPushButton:hover { border-color: %1; }")
 		                     .arg(t.ink.name(), bordeFuerte.name()));
 	}
@@ -196,12 +212,12 @@ QWidget *hazColumna(const QString &rotulo, const QString &lista, const PielToken
 	v->setSpacing(5);
 
 	QLabel *r = new QLabel(rotulo.toUpper(), w);
-	r->setStyleSheet(QString("QLabel { color: %1; font-size: 10px; letter-spacing: 1.2px; }")
+	r->setStyleSheet(QString("QLabel { color: %1; font-size: 11px; letter-spacing: 1.2px; }")
 	                     .arg(t.tenue.name()));
 	v->addWidget(r);
 
 	QLabel *l = new QLabel(lista, w);
-	l->setStyleSheet(QString("QLabel { color: %1; }").arg(t.tenue.name()));
+	l->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; }").arg(t.tenue.name()));
 	l->setWordWrap(true);
 	v->addWidget(l);
 	return w;
@@ -217,15 +233,13 @@ PantallaEntrada::PantallaEntrada(QWidget *parent) : QWidget(parent) {
 	v->setSpacing(0);
 
 	QLabel *titulo = new QLabel(tr("¿Qué tienes delante?"), this);
-	QFont ft = titulo->font();
-	ft.setPointSizeF(ft.pointSizeF() * 1.9);
-	ft.setBold(true);
-	titulo->setFont(ft);
+	titulo->setStyleSheet("QLabel { font-size: 24px; font-weight: 600; }");
 	v->addWidget(titulo);
+	v->addSpacing(6);
 
 	QLabel *sub = new QLabel(
 	    tr("Los tres caminos llevan al mismo motor. Cambia por dónde se entra."), this);
-	sub->setStyleSheet(QString("QLabel { color: %1; }").arg(t.tenue.name()));
+	sub->setStyleSheet(QString("QLabel { color: %1; font-size: 14px; }").arg(t.tenue.name()));
 	v->addWidget(sub);
 	v->addSpacing(22);
 
@@ -287,12 +301,12 @@ PantallaEntrada::PantallaEntrada(QWidget *parent) : QWidget(parent) {
 	v->addSpacing(18);
 	QHBoxLayout *pie = new QHBoxLayout();
 	estado_ = new QLabel(this);
-	estado_->setStyleSheet(QString("QLabel { color: %1; }").arg(t.tenue.name()));
+	estado_->setStyleSheet(QString("QLabel { color: %1; font-size: 12px; }").arg(t.tenue.name()));
 	pie->addWidget(estado_);
 	pie->addStretch(1);
 
 	ultimo_ = new QLabel(this);
-	ultimo_->setStyleSheet(QString("QLabel { color: %1; }").arg(t.tenue.name()));
+	ultimo_->setStyleSheet(QString("QLabel { color: %1; font-size: 12px; }").arg(t.tenue.name()));
 	pie->addWidget(ultimo_);
 	pie->addSpacing(20);
 

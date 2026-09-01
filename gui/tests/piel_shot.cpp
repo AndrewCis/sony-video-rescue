@@ -117,16 +117,35 @@ int main(int argc, char **argv) {
 			// misma caja. Dos medidas del mismo borde salen iguales, claro, y el aserto
 			// cantaba "invertida" siempre — un falso positivo que parecia un fallo del
 			// programa y era del banco.
-			const int y = 220;
+			// UN BORDE ES UNA COLUMNA CONTINUA; una letra, no.
+			//
+			// Las dos versiones anteriores escaneaban UNA FILA y contaban cambios de color.
+			// Frágil por los dos lados: la primera medía el borde izquierdo y el derecho de
+			// la misma caja, y la segunda empezó a tropezar con el TEXTO en cuanto los
+			// tamaños de fuente cambiaron y el layout se movió (241 sobre papel 252 no es un
+			// borde: es una letra). Un banco que se rompe cada vez que se mueve un texto no
+			// vigila nada, solo estorba.
+			//
+			// Lo que sí distingue un borde de cualquier otra cosa es que ocupa la columna
+			// ENTERA de la caja. Se cuenta la racha vertical y se exige casi completa.
+			const int yIni = 150, yFin = 300;
+			const int minRacha = (yFin - yIni) * 9 / 10;
 			QVector<int> todos;
 			for (int x = 30; x < img.width() - 1; x++) {
-				const int v = qGray(img.pixel(x, y));
-				const int prev = qGray(img.pixel(x - 1, y));
-				if (std::abs(v - papel) > 6 && std::abs(v - prev) > 6) todos.push_back(x);
+				int racha = 0;
+				for (int y = yIni; y < yFin; y++)
+					if (std::abs(qGray(img.pixel(x, y)) - papel) > 6) racha++;
+				if (racha < minRacha) continue;
+				// Un borde de 1 px puede salir en dos columnas por el suavizado; se queda la
+				// primera de cada grupo.
+				if (todos.isEmpty() || x > todos.last() + 3) todos.push_back(x);
 			}
+			// Los bordes salen en pares —izquierdo y derecho de cada caja—, así que el de la
+			// caja destacada es el 1.º y el de la siguiente, el 3.º.
 			int bordes[2] = { -1, -1 };
 			if (todos.size() >= 3) { bordes[0] = todos[0]; bordes[1] = todos[2]; }
 			const int cuantos = (bordes[0] > 0 && bordes[1] > 0) ? 2 : 0;
+			const int y = (yIni + yFin) / 2;
 			if (cuantos == 2) {
 				const int dDest = std::abs(qGray(img.pixel(bordes[0], y)) - papel);
 				const int dNorm = std::abs(qGray(img.pixel(bordes[1], y)) - papel);

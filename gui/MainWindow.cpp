@@ -142,6 +142,12 @@ void MainWindow::montaMenuApariencia()
     // formulario y esto es un lienzo, y meterlo dentro moveria la unica pantalla que ya
     // funciona.
     QMenu *ver = menuBar()->addMenu(tr("&Ver"));
+    // La misma salida que el boton de la barra, tambien en el menu: quien no ve el boton lo
+    // busca aqui, y una sola forma de volver es una forma de perderse.
+    QAction *aInicio = ver->addAction(tr("Volver al inicio"));
+    aInicio->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Home));
+    connect(aInicio, &QAction::triggered, this, &MainWindow::vuelveAEntrada);
+    ver->addSeparator();
     QAction *aMapa = ver->addAction(tr("Mapa del medio…"));
     connect(aMapa, &QAction::triggered, this, &MainWindow::abreMapaDelMedio);
 
@@ -1560,7 +1566,45 @@ void MainWindow::montaEntrada() {
     // o Qt lo destruye con el central viejo.
     QWidget *consola = takeCentralWidget();
     pilas_->addWidget(entrada_);
-    if (consola) pilas_->addWidget(consola);
+
+    // LA SALIDA DE VUELTA, que faltaba. 'vuelveAEntrada()' estaba escrita y NO SE LLAMABA
+    // desde ningun sitio: una funcion muerta que se suponia que era la unica forma de
+    // regresar. Se entraba a la consola y ya no se salia — Juan lo dijo con estas palabras:
+    // "no hay forma obvia de acceder al modo facil desde el modo avanzado".
+    //
+    // Una puerta de ida sin puerta de vuelta no es un flujo, es una trampa. Y esto no lo
+    // caza ningun banco de los que hay: todos comprueban que las cosas PASAN, y aqui el
+    // fallo es que algo no pasa nunca.
+    if (consola) {
+        QWidget *envuelta = new QWidget(this);
+        QVBoxLayout *ve = new QVBoxLayout(envuelta);
+        ve->setContentsMargins(0, 0, 0, 0);
+        ve->setSpacing(0);
+
+        QWidget *barra = new QWidget(envuelta);
+        barra->setAutoFillBackground(true);
+        QPalette pb = barra->palette();
+        pb.setColor(QPalette::Window, tokensActuales().panel);
+        barra->setPalette(pb);
+        QHBoxLayout *hb = new QHBoxLayout(barra);
+        hb->setContentsMargins(12, 7, 12, 7);
+
+        QPushButton *atras = new QPushButton(tr("←  Volver al inicio"), barra);
+        atras->setFlat(true);
+        atras->setCursor(Qt::PointingHandCursor);
+        atras->setStyleSheet(QString("QPushButton { border: none; padding: 4px 8px; "
+                                     "font-size: 13px; color: %1; text-align: left; }"
+                                     "QPushButton:hover { color: %2; }")
+                                 .arg(tokensActuales().tenue.name(),
+                                      tokensActuales().ink.name()));
+        connect(atras, &QPushButton::clicked, this, &MainWindow::vuelveAEntrada);
+        hb->addWidget(atras);
+        hb->addStretch(1);
+
+        ve->addWidget(barra);
+        ve->addWidget(consola, 1);
+        pilas_->addWidget(envuelta);
+    }
     setCentralWidget(pilas_);
 
     connect(entrada_, &PantallaEntrada::puertaElegida, this, &MainWindow::eligePuerta);

@@ -2482,3 +2482,23 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
      de la misma caja*. Dos medidas del mismo borde salen iguales, claro, y el banco cantaba
      «invertida» siempre — un fallo que parecía del programa y era del que lo medía. Los
      bordes salen en pares: hay que tomar el primero y el **tercero**.
+
+152. **Una puerta de ida sin puerta de vuelta.** El paso 1 se construyó con su salida hacia la
+     consola y `vuelveAEntrada()` quedó escrita **sin llamarla desde ningún sitio**: una
+     función muerta que se suponía que era la única forma de regresar. Se entraba al modo
+     avanzado y ya no se salía. Juan lo dijo usándolo: *«no hay forma obvia de acceder al modo
+     fácil desde el modo avanzado»*.
+
+     Lo que enseña no es el olvido, sino **por qué ninguno de los diez bancos podía cazarlo**:
+     todos comprueban que las cosas PASAN. Que se pueda pulsar, que emita, que cambie el
+     estado. Aquí el fallo era que algo **no pasaba nunca**, y una ausencia no aparece leyendo
+     asertos verdes — hay que ir a buscarla.
+
+     El banco nuevo (`test_navegacion`) es el primero que afirma un CAMINO COMPLETO en vez de
+     un paso suelto: entra, vuelve, y lo repite tres veces. Esa última parte tampoco es
+     adorno: un camino que solo funciona la primera vez es peor que uno que no funciona,
+     porque se aprende y luego falla.
+
+     Y la salida se puso en dos sitios —un botón a la vista y una entrada de menú con atajo—
+     porque **una sola forma de volver es una forma de perderse**: quien no ve el botón lo
+     busca en el menú, y viceversa.
