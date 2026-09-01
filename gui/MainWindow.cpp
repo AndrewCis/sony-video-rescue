@@ -1589,14 +1589,25 @@ void MainWindow::montaEntrada() {
         QHBoxLayout *hb = new QHBoxLayout(barra);
         hb->setContentsMargins(12, 7, 12, 7);
 
+        // TIENE QUE PARECER UN CONTROL, no una etiqueta apagada.
+        //
+        // La primera version era un QPushButton PLANO, en color 'tenue' y sin borde. El banco
+        // decia que existia y que estaba visible, y era cierto — pero Juan repitio la misma
+        // queja despues de arreglarlo, y al retratar la consola se vio por que: contraste 115
+        // en la piel oscura y 137 en la clara, cuando el texto normal de esta ventana ronda
+        // 230. La MITAD. Y en una pantalla donde todo lo demas son cajas con borde y botones
+        // con relieve, un texto gris plano en una esquina no se lee como algo pulsable.
+        //
+        // Es la trampa 119 por tercera vez y con la misma leccion: 'isVisible()' NO es 'se
+        // ve'. Ahora lleva el color del texto principal y un marco, como cualquier otro boton.
+        const PielTokens tk = tokensActuales();
         QPushButton *atras = new QPushButton(tr("←  Volver al inicio"), barra);
-        atras->setFlat(true);
         atras->setCursor(Qt::PointingHandCursor);
-        atras->setStyleSheet(QString("QPushButton { border: none; padding: 4px 8px; "
-                                     "font-size: 13px; color: %1; text-align: left; }"
-                                     "QPushButton:hover { color: %2; }")
-                                 .arg(tokensActuales().tenue.name(),
-                                      tokensActuales().ink.name()));
+        atras->setMinimumHeight(30);
+        atras->setStyleSheet(QString("QPushButton { border: 1px solid %1; background: %2; "
+                                     "padding: 5px 14px; font-size: 13px; color: %3; }"
+                                     "QPushButton:hover { border-color: %3; }")
+                                 .arg(tk.tenue.name(), tk.papel.name(), tk.ink.name()));
         connect(atras, &QPushButton::clicked, this, &MainWindow::vuelveAEntrada);
         hb->addWidget(atras);
         hb->addStretch(1);

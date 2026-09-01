@@ -2502,3 +2502,24 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
      Y la salida se puso en dos sitios —un botón a la vista y una entrada de menú con atajo—
      porque **una sola forma de volver es una forma de perderse**: quien no ve el botón lo
      busca en el menú, y viceversa.
+
+153. **«isVisible()» no es «se ve», y esta fue la tercera vez.** Se añadió el botón de volver
+     (trampa 152), el banco confirmó que existía y estaba visible, se dio por arreglado — y
+     **Juan repitió la misma queja, palabra por palabra**. Esa repetición es el dato: cuando
+     alguien vuelve a decir lo mismo después de un arreglo, el arreglo no era el arreglo.
+
+     Medido al retratar la consola por primera vez: **contraste 115** en la piel oscura y 137
+     en la clara, sobre un fondo donde el texto normal de esa ventana ronda **230**. La mitad.
+     Un `QPushButton` plano, en gris tenue y sin borde, en una pantalla donde todo lo demás
+     son cajas con marco y botones con relieve — no se leía como algo pulsable, aunque lo
+     fuera. Con marco y color de texto principal: 226 y 231.
+
+     Lo que hay detrás y merece quedar como regla: **la consola nunca se había fotografiado**.
+     `piel_shot` retrata la primera pantalla, y durante todo el rediseño nadie miró la
+     segunda. Un banco que mira una pantalla de dos no cubre la mitad de la aplicación, y esa
+     mitad es donde se trabaja.
+
+     Ahora hay `shot_consola`, que no pregunta si el botón está: **mide el píxel** y falla por
+     debajo de 120 de contraste. Es la misma medicina de la trampa 119 (las casillas
+     invisibles) y de la 147 (el enlace del color del daño), aplicada al tercer sitio donde
+     el mismo error volvió a caber.

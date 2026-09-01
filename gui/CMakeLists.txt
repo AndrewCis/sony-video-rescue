@@ -157,3 +157,24 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_navegacion.cpp)
     )
     target_link_libraries(test_navegacion PRIVATE Qt6::Widgets)
 endif()
+
+# Retrato de la CONSOLA (la segunda pantalla). El retrato normal solo fotografia la primera,
+# asi que nada miraba nunca como se ve la de trabajo — ni si el boton de volver se distingue.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_consola.cpp)
+    qt_add_executable(shot_consola
+        tests/shot_consola.cpp
+        MainWindow.h MainWindow.cpp
+        PantallaEntrada.h PantallaEntrada.cpp
+        TimelineWidget.h TimelineWidget.cpp
+        Piel.h Piel.cpp
+        PanelDividido.h PanelDividido.cpp
+        VentanaMedio.h VentanaMedio.cpp
+        MapaModelo.h MapaModelo.cpp
+        Marcas.h Marcas.cpp
+        Ajustes.h Ajustes.cpp
+        mainwindow.ui
+        resources.qrc
+        ${UNTRUNC_GUI_LOGICA}
+    )
+    target_link_libraries(shot_consola PRIVATE Qt6::Widgets)
+endif()
