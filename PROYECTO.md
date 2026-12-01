@@ -1,7 +1,7 @@
 # Proyecto de rescate de video Sony — Pipeline, Roadmap y Estado
 
 > Documento vivo. Última actualización: 2026-08-20.
-> Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto privado: github.com/AndrewCis/sony-video-rescue.
+> Un repo: `C:\work\untrunc-master` (motor + GUI en `gui/` + docs). Remoto **público** desde 2026-11-30: github.com/AndrewCis/sony-video-rescue (historial original, privado, en `sony-video-rescue-archivo`; ver `LEEME-PRIMERO.md` §Git).
 > Distribuible listo: `C:\work\untrunc-master\dist\` (UntruncGui.exe + untrunc.exe estático + Qt).
 >
 > **Para retomar el proyecto desde cero: empieza por `LEEME-PRIMERO.md`, luego este
@@ -62,11 +62,11 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 | **v0.3c — El programa se comprueba solo** | Autoverificación tras reparar, `-verify`, elección automática de referencia, firma de MODO | ✅ **Completa** (cada pieza nace de un fallo real del rescate; arnés byte-idéntico + banco de censo propio) |
 | **v0.4 — Endurecido y con vista** | Once arreglos de corrección; segmentador H.264 sin AUD y reconstrucción desde el recorrido; plan por valor; módulo de censo; la GUI con diez modos | ✅ ~95% (**bloques 1 y 2 completos**, GUI incluida. `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. Falta el clonador en C++ y lo que solo cierra el ojo de Juan. Ver `PLAN-v0.4.md`) |
 | **v0.5 — Lo que se leía sin dar error** | Segmentador H.264 de 189 a **381 de 435** ficheros sanos exactos; **audio** en `-avc-rebuild` sacado de los huecos del recorrido; la comprobación dice **en qué segundo** falla; informe de **los megabytes que el disco no pudo leer**; **los nombres y fechas ORIGINALES**, sacados de las entradas de directorio del propio disco (`-fs-names`); y **el mapa del medio** — la ventana que enseña el disco entero, deja bajar hasta los bytes y convierte las marcas en el plan de relectura | ✅ (siete capacidades sin plan previo, salidas de perseguir una cifra mal medida y de dos preguntas de Juan. Trampas 96-131. Ver `PLAN-v0.5.md` y `DISENO-APARIENCIA.md`) |
-| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ privado; falta la biblioteca comunitaria de perfiles —alojamiento y licencia—; la GUI ya expone todo) |
+| **v1.0 — Para el mundo** | GUI, docs, GitHub, biblioteca de perfiles | ⚠️ ~60% (GUI ✅, docs ✅, GitHub ✅ público; falta la biblioteca comunitaria de perfiles —alojamiento y licencia—; la GUI ya expone todo) |
 
 **Resumen honesto:** avanzamos en profundidad antes que en anchura, porque el
 caso real (Sony) mandaba. La v0.1 quedó más profunda de lo prometido y funciona
-de punta a punta. Publicar en GitHub ya está hecho (repo privado). El camino a
+de punta a punta. Publicar en GitHub ya está hecho (repo público desde 2026-11-30). El camino a
 v1.0 pasa hoy por **un solo desafío grande** —el segmentador H.264 sin AUD, que
 es lo que impide generalizar de verdad más allá de las balizas Sony (paso 9 de
 `PLAN-v0.4.md`)— más un trámite de 10 minutos de Juan: validar H.264 con un clip
@@ -392,10 +392,10 @@ El resto es el untrunc heredado (parser de átomos MP4, tracks, escritura).
 ### ⚠️ v1.0 — Para el mundo
 - [x] GUI (con mapa de daño — más completa de lo prometido).
 - [x] Documentación técnica (README_RSV_PATCH.md + este documento).
-- [x] **Publicar en GitHub**: repo **privado** `AndrewCis/sony-video-rescue`, un solo
-  repositorio con motor + GUI (`gui/`) + banco de pruebas + documentación. Nota: al
-  heredar de untrunc el proyecto es **GPL** — al hacerlo público habrá que publicar
-  también el código, que es justo la intención.
+- [x] **Publicar en GitHub**: repo **público** `AndrewCis/sony-video-rescue` desde el
+  2026-11-30, un solo repositorio con motor + GUI (`gui/`) + banco de pruebas +
+  documentación, con licencia **GPL** heredada de untrunc. El historial se limpió de datos
+  personales antes de abrirlo (ver `LEEME-PRIMERO.md` §Git).
 - [ ] **Exponer lo nuevo en la GUI** — ⚠️ **esta entrada estaba mal y la investigación del
   16-08 lo comprobó contra el código**: la GUI ya tiene **cuatro** modos y ya invoca
   `-tolerant`, `-tolerant-deep`, los tres `-*-scan`, los tres `-*-carve`, `-profile-save`,
@@ -551,7 +551,7 @@ se comprueba con `dist\untrunc.exe -V` + un `-h` que liste los comandos nuevos.
 1. ✅ **Auto-emparejamiento de referencia por modo** (`-refs`). Verificado: clip 3
    (GOP ~7.1MB) elige C2490 (~6.7MB) sobre C7418 (~12.5MB). **Prueba de oídos de Juan
    ✅ hecha** (2026-07-08, clip 1 del pendrive: *"funciona el audio perfecto"*).
-2. ✅ **Publicar en GitHub** — repo privado `AndrewCis/sony-video-rescue`.
+2. ✅ **Publicar en GitHub** — repo público `AndrewCis/sony-video-rescue` (2026-11-30).
 3. ✅ **Salto multi-marca** — v0.2 entero: MPEG-TS (`-ts-*`, AAC y AC-3), genérico
    (`-tolerant`, `-mp4-scan/-carve`) y perfiles de cámara (`-profile-repair`).
 4. ✅ **v0.4 bloque 1** — once arreglos de corrección, todos medidos (commit `2043c08`).

@@ -292,8 +292,17 @@ Se apaga con `-no-check`.
 
 ## Git
 
-Un solo repo: `C:\work\untrunc-master` (motor + `gui/` + docs). Publicado como repo
-**privado** en GitHub: `https://github.com/AndrewCis/sony-video-rescue` (respaldo y
-continuidad desde cualquier máquina; `git clone` trae todo). El proyecto es GPL por
-herencia de untrunc; se dejó privado a propósito por contener datos personales — para
-abrirlo al mundo habría que sanitizar nombre/correo/rutas primero.
+Un solo repo: `C:\work\untrunc-master` (motor + `gui/` + docs). **Público** en GitHub desde el
+2026-11-30: `https://github.com/AndrewCis/sony-video-rescue` (`git clone` trae todo). Es GPL por
+herencia de untrunc; el README de la raíz es la cara en inglés del proyecto.
+
+Antes de abrirlo se **reescribió el historial** para quitar datos personales: el correo del autor
+pasó a la dirección noreply de GitHub, `extraer.log` (la lista de clips de un rescate real) salió de
+todos los commits, y se cambiaron una ruta personal, cuatro nombres de clip (hoy `escena-a` a
+`escena-d`) y el usuario de Windows en las rutas (hoy `Users\usuario`). Por eso **cambiaron todos
+los hashes**; los que citan estos documentos ya son los nuevos. El historial original sigue,
+privado, en `AndrewCis/sony-video-rescue-archivo` y en la carpeta `C:\work\untrunc-master-archivo`.
+
+⚠️ **Al ser público, en los commits nuevos no entran** correos, rutas con el nombre del usuario,
+ni nombres o listados de clips de nadie. Los logs de un rescate concreto se quedan fuera de git
+(`.gitignore` ya excluye `extraer.log`, `diag-*.txt`, `censo-datos.log`…).
