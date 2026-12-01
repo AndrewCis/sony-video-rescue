@@ -51,7 +51,7 @@ constexpr double kExactIntLimit = 9.0e15;
 // recortado, status() escribia "continuacion del clip 2147483647", un parentesco inventado
 // entre dos clips que nadie relaciono.
 //
-// El modulo hermano, nacido en el mismo commit 9e44b38, ya hacia lo contrario:
+// El modulo hermano, nacido en el mismo commit cd2ac34, ya hacia lo contrario:
 // CheckReport.cpp:101 readInt() devuelve -1 = "no se sabe" y quien pinta lo respeta
 // (MainWindow.cpp:1035, 'if (r.expected >= 0)'). Aqui se copia ese contrato. Es la trampa 93
 // de BITACORA.md otra vez: un dato que no se pudo leer no absuelve a nadie ni inventa nada.

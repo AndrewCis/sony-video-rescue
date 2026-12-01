@@ -74,3 +74,6 @@ diseno/vistas/*.html
 # binario del juez (se reconstruye con 'make lossmap-60')
 lossmap
 lossmap.exe
+
+# log de un rescate concreto: nombres y fechas de clips personales, nunca al repo
+extraer.log

@@ -66,7 +66,7 @@ en vez de ruido) que fingir magia.
     fichero. Medido sobre los tres clips que quedaron sin recuperar del rescate real —
     **c0876 pasa de 2,2 MB (0 %) a 1767 MB**, y los tres se verificaron decodificándolos
     ENTEROS, no por muestra.
-  - **v0.4 bloque 1 ✅** (2026-08-16, commit `d95bb3b`): **once arreglos de corrección**
+  - **v0.4 bloque 1 ✅** (2026-08-16, commit `2043c08`): **once arreglos de corrección**
     salidos de dos revisiones multiagente adversariales, todos medidos. Cuatro mataban o
     falseaban una corrida entera, dos corrompían el fichero de salida, y tres los encontró
     la revisión — dos de ellos regresiones del mismo diff. El más caro: una fuga de

@@ -158,7 +158,7 @@ carve comprueba al empezar si `-dst` apunta a un fichero habiendo más de un cli
 un error que explica qué se perdería y qué hacer. Medido sobre la imagen del banco: 8 clips,
 «se perderían 7». Una pérdida silenciosa convertida en un error accionable.
 
-### A3 — Los tres hallazgos medidos y no arreglados ✅ **HECHO** (commit `4c02e39`)
+### A3 — Los tres hallazgos medidos y no arreglados ✅ **HECHO** (commit `d8e0d1c`)
 
 De la auditoría de v0.4, anotados con honestidad y nunca cerrados:
 
@@ -181,7 +181,7 @@ fase de auditoría y que están arregladas (trampas **109** y **110**):
 
 Verificado: los cinco bancos de la GUI en verde y 661 filas de comandos idénticas.
 
-### A4 — `readAllCensuses` sin usar desde la interfaz ✅ **HECHO** (commit `4c02e39`)
+### A4 — `readAllCensuses` sin usar desde la interfaz ✅ **HECHO** (commit `d8e0d1c`)
 
 Los censos se leen uno a uno. Función escrita, probada y apagada — exactamente el patrón de
 la trampa 97, que costó un día entero de encontrar.

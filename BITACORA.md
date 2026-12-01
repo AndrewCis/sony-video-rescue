@@ -21,7 +21,7 @@
 > Antes, **v0.4**: `-recovery-plan`, `-check`/`-check-full`, y los DIEZ modos de la interfaz
 > con un banco que la EJECUTA sin pantalla. Y el
 > **bloque 1**: once arreglos de corrección salidos de dos revisiones multiagente
-> adversariales, todos medidos (commit `d95bb3b`);
+> adversariales, todos medidos (commit `2043c08`);
 > trampas 74-95 (las 78-87 son deuda de documentación saldada auditando el
 > transcripto completo del proyecto contra el repo — lecciones ya vividas que nunca se
 > habían escrito). Antes: **v0.3c**, el programa se comprueba a sí mismo (autoverificación,
@@ -161,29 +161,29 @@ bytes, que sirven de faro para navegar el archivo.
 ## 2. Cronología (los primeros 19 commits, agrupados por tema; el resto está en git log y en los registros de DISENO-*)
 
 **Base y tolerancia a sobrescritura** (fases 2/3a/3b):
-- `76d62c8` estado inicial (rsv.cpp con el modo RSV heredado + primeras mejoras)
-- `3a4e25f` informe JSON de daños
-- `6dc982b` paridad H.264 (análisis estructural + validación por decodificador)
-- `fddc367` anti-glitch: decoder estricto, IRAP a mitad de GOP, audio anti-ruido, fix del audio de cola
-- `eea86c3` validación POC (picture order count) contra slices foráneos
-- `6739776` sembrar histogramas de patrón desde la referencia
-- `f12ed41` POC por-slice + recorte preventivo del frame "rozado"
+- `97182f0` estado inicial (rsv.cpp con el modo RSV heredado + primeras mejoras)
+- `c23f0b9` informe JSON de daños
+- `2916ae5` paridad H.264 (análisis estructural + validación por decodificador)
+- `dd37938` anti-glitch: decoder estricto, IRAP a mitad de GOP, audio anti-ruido, fix del audio de cola
+- `c95b895` validación POC (picture order count) contra slices foráneos
+- `0c0d65c` sembrar histogramas de patrón desde la referencia
+- `ccb3027` POC por-slice + recorte preventivo del frame "rozado"
 
 **Carving (imágenes de disco)**:
-- `208b4a1` pasada 1: `-rsv-scan` censa islas rtmd
-- `2d2ae50` pasada 2: `-rsv-carve` reconstruye cada clip
-- `ae9c73c` fusión de cadenas de continuación (clip partido → un MP4)
-- `6eba38f` compactar el mdat de salida (solo bytes referenciados)
+- `ec6cde7` pasada 1: `-rsv-scan` censa islas rtmd
+- `fb2767a` pasada 2: `-rsv-carve` reconstruye cada clip
+- `7d0ca5f` fusión de cadenas de continuación (clip partido → un MP4)
+- `ebc7610` compactar el mdat de salida (solo bytes referenciados)
 
 **Robustez y entrega**:
-- `5329306` documentar los modos (README_RSV_PATCH.md)
-- `247720b` enlace estático (`-static`)
-- `7c185d1` no escribir MP4 vacío cuando no se recupera nada
-- `cc64e38` documento maestro PROYECTO.md
-- `fbc28fa` hardening de la auditoría (bit reader acotado, etc.)
-- `2edb06b` banco de imagen fragmentada
-- `f70de5a` umbral de continuación 2s + selector `-carve-only`
-- `e2c90be` audio anti-ruido por ratio de correlación
+- `418ec82` documentar los modos (README_RSV_PATCH.md)
+- `9654ebc` enlace estático (`-static`)
+- `8353b17` no escribir MP4 vacío cuando no se recupera nada
+- `b3b62f9` documento maestro PROYECTO.md
+- `ae5b09a` hardening de la auditoría (bit reader acotado, etc.)
+- `cfed11e` banco de imagen fragmentada
+- `da236d3` umbral de continuación 2s + selector `-carve-only`
+- `2cc9c6a` audio anti-ruido por ratio de correlación
 
 ---
 
@@ -746,7 +746,7 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
 
 > **Dónde está la lista completa.** Este bloque son **once arreglos**, todos medidos: el
 > detalle de los once, con sus cifras de antes/después, está en el mensaje del commit
-> `d95bb3b` y resumido en **`PLAN-v0.4.md`**. Aquí abajo van solo las **lecciones** que
+> `2043c08` y resumido en **`PLAN-v0.4.md`**. Aquí abajo van solo las **lecciones** que
 > valen para el futuro (trampas 74-77). Cuando estas trampas dicen "el arreglo N de este
 > bloque", se refieren a esa numeración del 1 al 11.
 >
@@ -842,7 +842,7 @@ Estas son las cosas no obvias. Si tocas el código, ten esto presente:
     bytes. Sirve para decirle a alguien qué esperar antes de reparar nada.
 
 80. **El POC por-slice salió limpio pero no atrapó nada nuevo: el glitch lo mató el recorte
-    preventivo.** En `f12ed41` entraron dos capas a la vez y la cronología las dejó en una
+    preventivo.** En `ccb3027` entraron dos capas a la vez y la cronología las dejó en una
     sola línea, así que la eficacia quedó repartida a medias entre las dos. Medido por
     separado: la validación POC por-slice **no produjo ni una captura nueva** sobre el banco
     Sony —los headers ajenos ya caían en las capas anteriores—, porque lo que quedaba era daño
@@ -2197,7 +2197,7 @@ revisores en dimensiones distintas + verificación adversarial de cada hallazgo)
 positivos correctamente filtrados). **Ninguno en el happy path** — todos se
 disparan con entradas malformadas (por eso nunca se vieron en pruebas normales).
 
-4 causas raíz, todas arregladas en `fbc28fa`:
+4 causas raíz, todas arregladas en `ae5b09a`:
 1. **7 hallazgos = parsers de bits HEVC sin límites** → `struct BitReader`
    (bounds-checked) reemplaza readBits/readGolomb en parseH265SpsMini/PpsMini/
    hevcSlicePocLsb. Mata los 7 (OOB heap read con hvcC/SPS/PPS truncado o slices
@@ -2266,7 +2266,7 @@ huecos internos (sobrescritura parcial) en algunos clips.
 **HALLAZGO del test real** (que los sintéticos escondían): la heurística de
 continuación usaba ≤600s de gap de timecode, y sobre datos reales fusionaba
 grabaciones SEPARADAS (clips 10,11 vs clip4, gaps de 49s/32s = tomas distintas, no
-fragmentos). Fix `f70de5a`: umbral a 2s (una continuación real = fragmento de una
+fragmentos). Fix `da236d3`: umbral a 2s (una continuación real = fragmento de una
 toma partida, resume en el frame casi exacto siguiente). También se añadió
 `-carve-only <i,j>` para recuperar clips específicos sin el maratón completo.
 
@@ -2290,7 +2290,7 @@ Juan reportó: clip 3 video bien pero **audio destrozado**. Investigación profu
 - Clip 3 es de OTRO modo de grabación (GOP ~7.4MB vs ~12.7MB de C7418) y además
   **genuinamente no tiene audio** (ceros reales z100% donde iría). El walker leía
   `next_rtmd−192KB` que caía sobre la cola del video comprimido → ruido.
-- Fix `e2c90be`: la heurística anti-ruido (`audioLooksLikePcmS16be`) ahora usa el
+- Fix `2cc9c6a`: la heurística anti-ruido (`audioLooksLikePcmS16be`) ahora usa el
   **RATIO |delta|/|amplitud|** como discriminador (PCM real correlacionado <1;
   ruido/video >1.3), no la amplitud (el umbral viejo de 12000 dejaba pasar ruido de
   |s|~2794). Resultado: clip 3 → silencio limpio en vez de ruido. Video intacto.
@@ -2351,7 +2351,7 @@ esto es solo el estado resumido (ver también PROYECTO.md §9):
 - ✅ Salto multi-marca — hecho en v0.2: MPEG-TS con `-ts-*` y genérico con la
   tolerancia sobre el camino clásico (no hizo falta una segunda estrategia de
   navegación: medir antes de construir demostró que el camino clásico ya servía).
-- ✅ v0.4 bloque 1 — once arreglos de corrección, todos medidos (commit `d95bb3b`).
+- ✅ v0.4 bloque 1 — once arreglos de corrección, todos medidos (commit `2043c08`).
 - ⬜ Verificaciones VLC pendientes de Juan: los 2 clips del Nivel A sintético
   (`testbed/carving/image2-frag.bin_..._clip0/1.MP4`).
 - ⬜ Re-carvear c888 desde `H:\rescate\datos.img` (su `ftyp` cae en offset no alineado:

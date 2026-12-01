@@ -3,7 +3,7 @@
 > Documento vivo. Ultima actualizacion: **2026-08-16**.
 > Estado: **CERRADO** salvo el paso 15 (clonador en C++), que necesita hardware que falle.
 > Lo que vino despues esta en **`PLAN-v0.5.md`**.
-> **Bloque 1 ✅** (`d95bb3b`). **Bloque 2 ✅** — los cinco pasos, incluido el 10, que
+> **Bloque 1 ✅** (`2043c08`). **Bloque 2 ✅** — los cinco pasos, incluido el 10, que
 > era el más arriesgado: `-avc-rebuild` lleva a c0876 de **0 % a 1767 MB**. **La GUI ✅**, con
 > diez modos y un banco que la ejecuta sin pantalla. Queda el clonador en C++ (paso 15) y
 > lo que solo puede cerrar Juan mirando.
@@ -28,7 +28,7 @@
 
 ---
 
-## Bloque 1 — Corrección ✅ COMPLETO (commit `d95bb3b`, 2026-08-16)
+## Bloque 1 — Corrección ✅ COMPLETO (commit `2043c08`, 2026-08-16)
 
 Ocho arreglos planificados + **tres que encontró la revisión adversarial**, dos de ellos
 regresiones introducidas por este mismo diff. Todos **medidos**, ninguno razonado.

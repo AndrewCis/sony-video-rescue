@@ -251,7 +251,7 @@ cada uno de esos puntos. Si sí, el modo está firmado. Si se va corriendo, hay 
 sincronismo y hay que medirlo.
 
 > ⚠️ Estos siete ficheros se generaron el 2026-08-17 entre las 13:43 y las 13:46, y el commit
-> del audio (`09f90f7`) es de las 13:56 — **son de una versión intermedia, anterior al ajuste
+> del audio (`601187d`) es de las 13:56 — **son de una versión intermedia, anterior al ajuste
 > del tamaño de los rellenos**. Antes de que los firmes conviene regenerarlos con el binario de
 > hoy, para que no estés firmando algo que ya no existe.
 

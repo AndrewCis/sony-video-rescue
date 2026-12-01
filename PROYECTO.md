@@ -554,7 +554,7 @@ se comprueba con `dist\untrunc.exe -V` + un `-h` que liste los comandos nuevos.
 2. ✅ **Publicar en GitHub** — repo privado `AndrewCis/sony-video-rescue`.
 3. ✅ **Salto multi-marca** — v0.2 entero: MPEG-TS (`-ts-*`, AAC y AC-3), genérico
    (`-tolerant`, `-mp4-scan/-carve`) y perfiles de cámara (`-profile-repair`).
-4. ✅ **v0.4 bloque 1** — once arreglos de corrección, todos medidos (commit `d95bb3b`).
+4. ✅ **v0.4 bloque 1** — once arreglos de corrección, todos medidos (commit `2043c08`).
 
 **Abierto, por orden:**
 5. **Paso 9 — segmentador H.264 sin AUD** *(el siguiente)*. Cierra la limitación más
