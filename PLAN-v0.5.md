@@ -325,6 +325,32 @@ nadie ha abierto todavía el mapa del medio sobre el clon real y ha navegado has
 Eso es el bloque C, y solo lo puede cerrar Juan.
 
 ---
+## Bloque F — La pantalla de entrada ✅ **CERRADA la parte funcional** (2026-09-01)
+
+Juan abrió la aplicación y dijo *«se ve terrible, solo negro»*. Eran **dos** cosas distintas:
+color mal cableado (trampa 145) y una primera pantalla que enseñaba seis cajas, veinte
+controles, un desplegable de once modos y dos paneles de log vacíos. Se construyó un paso 1
+delante de la consola de siempre **sin reescribir una línea de ella**: la consola entra tal
+cual como segunda página de un `QStackedWidget`.
+
+| Qué | Estado | Verificado |
+|---|---|---|
+| Paso 1 · tres puertas por el problema, no por la técnica | ✅ | retratos en las dos pieles |
+| Ida **y vuelta** entre entrada y consola | ✅ | `test_navegacion`, tres ciclos completos |
+| Modo claro al cambiar de piel **en caliente** | ✅ | trampa 156; la pantalla se reconstruye entera |
+| **Las opciones dentro de cada puerta: los once modos alcanzables** | ✅ | `test_entrada` (44) + `test_navegacion` (23) |
+| Paso 2 · «Revisa antes de empezar» | ⬜ | dibujado y aprobado, **sin construir** |
+| Paso 3a/3b · mientras corre y al terminar | ⬜ | dibujados, **sin construir** |
+
+**Lo que cerró de verdad la última tanda**, dicho sin adornos: hasta el 2026-09-01 la pantalla
+de entrada **solo sabía reparar**. Las tres puertas elegían qué fichero se pedía y el modo lo
+ponía siempre la detección automática; los otros diez modos del motor seguían llegando solo
+por el desplegable del modo avanzado. La pantalla que existe para no enseñar el desplegable
+obligaba a ir al desplegable, y **ningún banco podía cazarlo** porque todos comprobaban que
+las tres puertas emitían valores distintos — cierto e inútil. Ver trampa 157.
+
+Bancos de la GUI: **once, todos en verde**. Los dos de esta pantalla suman 67 comprobaciones.
+
 ## Bloque C — Solo puede cerrarlos Juan
 
 | qué | coste | por qué |

@@ -103,7 +103,7 @@ private:
     // La pantalla de entrada (paso 1). Se añade DELANTE de la consola de siempre, que pasa
     // a ser la segunda pagina del QStackedWidget sin tocar una linea de su logica.
     void montaEntrada();
-    void eligePuerta(PantallaEntrada::Puerta cual);
+    void eligePuerta(PantallaEntrada::Puerta cual, int modo);
     void vuelveAEntrada();
     // Reconstruye la pantalla de entrada al cambiar de piel: sus colores se fijan en el
     // constructor y un repintado no los toca.

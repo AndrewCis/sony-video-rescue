@@ -2576,3 +2576,74 @@ necesiten (NO están en git — el .gitignore excluye testbed/carving y testbed/
      transiciones**. Los dos retratos cubrían «abrir en oscuro» y «abrir en claro», y el hueco
      entre ellos era todo lo interesante. Ahora `shot_consola` cambia de piel a mitad y mide
      el icono: contraste 241 sobre papel 252, donde antes desaparecía.
+
+157. **Once modos escondidos detrás de tres botones.** La pantalla de entrada se construyó
+     para que la primera impresión no fuera *«seis cajas y veinte controles»*, y lo consiguió:
+     tres puertas, una banda de compatibilidad, un botón por puerta. Lo que nadie miró es que
+     **las tres puertas hacían lo mismo**. Elegías el material, se abría el diálogo de
+     fichero, y el modo lo ponía siempre la detección automática — que solo sabe **reparar**.
+
+     Los otros diez modos del motor seguían existiendo, y la única forma de llegar a ellos era
+     saltar al modo avanzado y buscarlos en un desplegable de once líneas. O sea: la pantalla
+     que existía para no enseñar el desplegable te obligaba a ir al desplegable.
+
+     **Ningún banco podía cazarlo, y la razón merece quedar escrita.** El banco comprobaba
+     *«cada puerta avisa de la suya»* — que las tres emitieran valores distintos. Era cierto y
+     era inútil: las tres emitían un valor distinto y las tres acababan en el mismo sitio. Un
+     aserto puede ser verdadero, pasar siempre, y no estar midiendo nada que importe. Lo que
+     faltaba era una afirmación sobre **cobertura**: que los once modos del motor sean
+     alcanzables desde la pantalla. Ahora está, y es la comprobación que sobrevivirá a los
+     rediseños que vengan.
+
+     La cura fue de diseño, no de código: cada puerta lleva **dentro** lo que se puede hacer
+     con ese material (4 · 3 · 5, con `Reparar` en dos puertas porque es el mismo modo con dos
+     entradas), la puerta abierta enseña su lista, y la primera de cada lista va marcada — así
+     la puerta sigue funcionando de un clic para quien no quiera leer nada.
+
+158. **`deleteLater()` no saca el widget del árbol, y eso se ve.** La fila de puertas se
+     reconstruye entera cada vez que cambia algo — la piel, la puerta abierta, la opción
+     marcada — porque guardar colores en el constructor fue lo que rompió el modo claro
+     (trampa 156). Las tarjetas viejas se tiraban con `deleteLater()`, que es lo correcto
+     cuando la reconstrucción se dispara **desde el filtro de eventos de una de esas mismas
+     tarjetas**: borrarla ahí a secas es destruir el suelo que se está pisando.
+
+     Pero `deleteLater()` solo programa la destrucción. Hasta que ocurra —y **no ocurre en un
+     `processEvents()` normal**; `QEvent::DeferredDelete` se procesa al salir del bucle de
+     eventos— el widget sigue **vivo, visible y colgando del padre**: pintado en su última
+     posición encima de la fila nueva, y contado por cualquiera que recorra los hijos. Tres
+     juegos de tarjetas podían coexistir: el del constructor, el de abrir puerta y el de
+     elegir opción.
+
+     Lo cazó el banco de navegación contando botones tras un cambio de piel: la forma dice que
+     hay **uno** y había más. La cura es separar las dos cosas que `deleteLater()` mezcla:
+     `hide()` + `setParent(nullptr)` lo sacan del árbol **ahora**, y `deleteLater()` sigue
+     encargándose de liberarlo cuando sea seguro.
+
+     Lo mismo pasaba un nivel más arriba con la pantalla entera: `QStackedWidget::removeWidget`
+     la saca de la **pila** pero la deja colgando de la ventana, así que
+     `findChild<PantallaEntrada*>()` devolvía la **vieja** — es la primera de la lista de
+     hijos. Y ahí el banco se estaba engañando solo: comprobaba que la pantalla nueva
+     conservaba la puerta abierta, leyendo la vieja, que trivialmente la tenía. Dos asertos en
+     verde que nunca habían mirado el objeto del que hablaban. Ahora el banco exige primero
+     que **haya una sola** pantalla de entrada y que el puntero sea **distinto** del de antes.
+
+159. **El punto de «● Listo» era invisible en el modo claro: 255 contra un papel de 252.**
+     Llevaba el token `sano` —el gris de *«leído bien»* del mapa del daño— aclarado un 150 %.
+     Dos errores encima del mismo color: `sano` está especificado en `DISENO-APARIENCIA.md`
+     como **fondo, nunca protagonista**, y aclararlo lo empujaba justo al blanco del papel.
+
+     **Ningún banco podía verlo, y ese es el hallazgo.** El retrato *offscreen* de Qt sale
+     **sin fuentes** —todo el texto son cuadraditos— así que sirve para juzgar la estructura y
+     no sirve para nada que dependa de pintar un glifo. El punto es un carácter. Apareció al
+     sacar el retrato con la plataforma real, que hasta ahora no se hacía porque abre ventanas.
+
+     La cura no fue buscar un verde mejor: **en esta paleta el rojo es el único acento**, así
+     que «bien» no tiene color propio — lo dice la palabra, no el punto, y el punto solo tiene
+     que verse. Ahora usa `tenue`, el gris del texto secundario: se despega del papel 127 en la
+     piel oscura y 147 en la clara, contra los 3 de antes.
+
+     Y el banco que faltaba mide **las dos pieles**, no una. Comprobado que puede fallar:
+     devolviendo el color viejo, la piel oscura seguía en verde (84) y solo caía la clara (3)
+     — que es exactamente la forma del fallo. Es la cuarta vez en esta pantalla que
+     `isVisible()` no es «se ve» (trampas 119, 147, 153), y la primera en que la prueba es una
+     **medida** en las dos pieles en vez de una presencia.

@@ -493,7 +493,64 @@ y esconderlos ahí sería esconderlos en el único sitio donde se buscan.
 - **La tercera pantalla**: qué se ve mientras corre y al terminar — log, barra, mapa del daño,
   veredicto. Es la mitad del programa y hay varias formas de plantearla.
 - El *«lo último: c0887»* del pie del paso 1: útil para quien vuelve al mismo trabajo, pero
-  nadie lo pidió.
+  nadie lo pidió. **Sigue abierto** — ver «Sin decidir» más abajo.
+
+### Lo que el paso 1 no hacía, y ahora sí (2026-09-01)
+
+El paso 1 quedó construido y **no llevaba a ninguna parte más que a reparar**. Las tres
+puertas decían qué se pedía —un fichero, una carpeta, una imagen— y el modo lo ponía siempre
+la detección automática. Los otros diez modos del motor seguían solo en el desplegable del
+modo avanzado: la pantalla que existe para no enseñar el desplegable obligaba a ir al
+desplegable. Está contado en la trampa 157.
+
+Se dibujaron tres direcciones para meter más opciones sin volver a la consola:
+
+- **A · Seis puertas.** Mezclaba dos preguntas distintas — *¿qué tienes?* y *¿qué quieres
+  hacer?* — en seis tarjetas iguales, y eso las hace parecer alternativas del mismo tipo.
+- **B · Puertas + fila de acciones.** Separaba bien las dos preguntas, pero dejaba lo
+  secundario en una banda fácil de pasar por alto.
+- **C · Las opciones viven dentro de cada puerta.** ✅ **Elegida.**
+
+**La forma de C es parte de la decisión, y una versión posterior ya la perdió una vez.** Las
+dos tarjetas **cerradas son más bajas y NO llevan botón**: son secundarias y se ve. Al
+hacerlas clicables se igualaron las tres alturas y se le dio botón a cada una — la composición
+se aplanó y las tres pasaron a pesar lo mismo. Juan: *«me gustaba c antes»*. Queda escrito en
+el código y en el banco, porque es lo que se pierde primero cuando alguien «mejora» la
+pantalla.
+
+**El reparto de los once modos**, por *qué hace falta tener* para usarlos:
+
+| Puerta | Opciones | Modos del motor |
+|---|---|---|
+| Un vídeo que no abre | 4 | Reparar · Buscar la mejor referencia · Leer fotograma a fotograma · ¿Está bien? |
+| Una tarjeta entera | 3 | Repararlos todos · Comprobar que salió todo · Aprender esta cámara |
+| Un disco que falla | 5 | Sacar los vídeos con su nombre · Ver qué hay dentro · Rescatar todo · Qué merece releerse · Solo nombres y fechas |
+
+Los once salen y ninguno queda suelto. `Reparar` aparece dos veces porque es el mismo modo con
+dos entradas —un fichero o una carpeta—, que es justo la diferencia que la puerta ya resolvió.
+
+Tres reglas que sostienen esto y no son obvias:
+
+- **La primera de cada lista va marcada.** Es lo que hace el botón si nadie toca nada, así la
+  puerta sigue funcionando de un clic para quien no quiera leer.
+- **La cuenta de las cerradas sale de la lista**, no de un número escrito a mano. En el boceto
+  ese número se quedó desfasado dos veces seguidas.
+- **La puerta abierta es la marcada «LO HABITUAL».** Estaba sin decidir; se decide así porque
+  marcar una y abrir otra es una pantalla que se contradice sola.
+
+**El número de modo es el contrato entre dos ficheros que no se incluyen entre sí.**
+`PantallaEntrada` no sabe nada del motor: emite el índice del desplegable de `MainWindow`. Esa
+independencia tiene un precio — reordenar el desplegable no rompe la compilación ni ningún
+otro banco, y manda a la gente al modo equivocado. `test_navegacion` ata los dos por el
+**texto** del desplegable, y exige además que la propia tabla del banco cubra todas las
+opciones que la pantalla enseña.
+
+### Sin decidir (queda del paso 1)
+
+- **El mapa del daño** ya existe como ventana aparte. Entrar también desde la puerta del disco
+  sería una segunda puerta a lo mismo: bien si ayuda, mal si confunde. Hoy **no** está en la
+  lista.
+- El *«lo último: c0887»* del pie: útil para quien vuelve al mismo trabajo, pero nadie lo pidió.
 
 ### Paso 3 · Mientras corre, y al terminar (acordado 2026-08-31)
 

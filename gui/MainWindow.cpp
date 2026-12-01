@@ -192,8 +192,18 @@ void MainWindow::rehazEntrada()
 
     const QString ultimo = QSettings().value("ultimoTrabajo").toString();
     const int visible = pilas_->currentIndex();
+    // LA PUERTA ABIERTA Y LA OPCION ELEGIDA SE CONSERVAN.
+    //
+    // Reconstruir la pantalla entera es lo correcto para el color y era gratis mientras la
+    // pantalla no tuviera memoria. Ahora la tiene: si alguien abre la puerta del disco,
+    // baja a «Qué merece releerse» y cambia de piel, la pantalla nueva nace con la primera
+    // puerta y la primera opcion, y su eleccion se pierde sin que nada lo diga.
+    const PantallaEntrada::Puerta puerta = entrada_->puertaAbierta();
+    const int opcion = entrada_->opcionElegida();
 
     PantallaEntrada *nueva = new PantallaEntrada(this);
+    nueva->abrePuerta(puerta);
+    nueva->eligeOpcion(opcion);
     connect(nueva, &PantallaEntrada::puertaElegida, this, &MainWindow::eligePuerta);
     connect(nueva, &PantallaEntrada::modoAvanzado, this, [this]() {
         pilas_->setCurrentIndex(1);
@@ -203,6 +213,12 @@ void MainWindow::rehazEntrada()
 
     pilas_->insertWidget(0, nueva);
     pilas_->removeWidget(entrada_);
+    // Igual que en la fila de tarjetas: 'removeWidget' la saca de la PILA pero la deja
+    // colgando de la ventana, asi que 'findChild<PantallaEntrada*>()' devuelve la VIEJA
+    // —es la primera de la lista de hijos— hasta que la destruccion diferida ocurra. Un
+    // banco que consulte el estado ahi mira la pantalla que se acaba de tirar.
+    entrada_->hide();
+    entrada_->setParent(nullptr);
     entrada_->deleteLater();
     entrada_ = nueva;
     pilas_->setCurrentIndex(visible);
@@ -1690,11 +1706,20 @@ void MainWindow::montaEntrada() {
     entrada_->ponUltimoTrabajo(QSettings().value("ultimoTrabajo").toString());
 }
 
-void MainWindow::eligePuerta(PantallaEntrada::Puerta cual) {
-    // La puerta NO elige el modo: eso lo hace la deteccion automatica en cuanto hay fichero.
-    // Lo unico que cambia aqui es QUE se pide y con que dialogo, que es de lo que trataba
-    // la pantalla. Confundir las dos cosas habria devuelto los once modos a la primera
-    // pantalla por la puerta de atras.
+void MainWindow::eligePuerta(PantallaEntrada::Puerta cual, int modo) {
+    // EL MODO LO TRAE LA PANTALLA, y se pone ANTES de pedir el fichero.
+    //
+    // Antes no lo traia: la puerta solo decia QUE se pedia y el modo lo elegia siempre la
+    // deteccion automatica, asi que desde la pantalla de entrada solo se podia REPARAR.
+    // Los otros diez modos existian y no habia forma de llegar a ellos sin saltar al modo
+    // avanzado y buscarlos en el desplegable.
+    //
+    // Y va antes del dialogo a proposito: 'modeChanged()' reordena la pantalla densa segun
+    // el modo, y hacerlo despues de meter la ruta deja los controles de un modo con los
+    // ficheros de otro durante un instante — visible al volver del dialogo.
+    if (modo >= 0 && modo < ui->comboMode->count())
+        ui->comboMode->setCurrentIndex(modo);
+
     switch (cual) {
         case PantallaEntrada::Puerta::Video:
             pilas_->setCurrentIndex(1);
