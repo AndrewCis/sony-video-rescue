@@ -52,10 +52,10 @@ Detalle y fuentes en `BITACORA.md` §1.
 
 ### Créditos de desarrollo
 
-**Juan Cisneros** dirige Sony Video Rescue y desarrolló las funciones principales
-de rescate con **ChatGPT (OpenAI)**, incluido el reenganche de Sony RSV.
-**Claude Code (Anthropic)** ayudó a desarrollar muchas funciones adicionales,
-ejecutar las pruebas y documentar los resultados.
+**[Juan Cisneros](https://github.com/AndrewCis)** creó y mantiene Sony Video Rescue.
+
+El desarrollo contó principalmente con asistencia de ChatGPT y con apoyo de
+Claude Code en ampliaciones y pruebas.
 
 ---
 

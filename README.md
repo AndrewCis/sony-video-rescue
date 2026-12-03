@@ -44,6 +44,7 @@ files.
 
 ### Measured on real material
 
+- Sony RSV re-synchronization recovered 29 min 38 s of 4K footage from a 21.7 GB file.
 - A real USB stick (28.9 GB exFAT): 13 recordings, about 57 minutes, recovered end to end,
   with the audio checked by ear.
 - A real rescue of **1,015 videos from a failing hard drive.** Content-guided recovery turned
@@ -120,16 +121,16 @@ sh barrido-nal.sh                                        # H.264 walker against 
 Test footage is not in the repository (size and privacy); the harnesses generate or point
 to their own material.
 
-## How it was made
+## Author and upstream credits
 
-**Juan Cisneros** leads the project and checks repairs on real footage in VLC.
-He developed the fork's core recovery features with **ChatGPT (OpenAI)**, including
-Sony RSV re-synchronization. That work recovered 29 min 38 s of 4K footage from a
-21.7 GB RSV file. **Claude Code (Anthropic)** helped develop many additional features,
-run the test harnesses, and document the results.
+Sony Video Rescue was created and is maintained by **[Juan Cisneros](https://github.com/AndrewCis)**,
+who checks repairs on real footage in VLC.
 
 The fork builds on Federico Ponchio's original **untrunc** MP4 repair engine and
 the Sony RSV support for truncated files in [anthwlock's fork](https://github.com/anthwlock/untrunc).
+
+Development was assisted primarily by ChatGPT, with Claude Code supporting
+additional features and testing.
 
 [`BITACORA.md`](BITACORA.md) keeps more than 150 numbered "traps" — non-obvious failures
 found the hard way, most of them false data that reads back without raising an error.
