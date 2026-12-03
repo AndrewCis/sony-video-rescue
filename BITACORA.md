@@ -109,8 +109,9 @@ tramos, y conviene tenerlos separados para no atribuir mal el trabajo:
 Fuentes de los números: `464` = `gh api repos/anthwlock/untrunc/contents/src/rsv.cpp?ref=master`;
 `1.393` = `git show <primer-commit>:src/rsv.cpp | wc -l`; `3.137` = estado actual.
 
-En el repositorio completo (~24.500 líneas, medido 2026-08-08): **untrunc ~38 %, Juan+ChatGPT ~4 %, este
-proyecto ~58 %** (tras sumar v0.3b: extractor, mp4meta, clonador; la medición del 08-02 daba 47 % con ~19.500 líneas).
+El repositorio pasó de unas 19.500 líneas el 2 de agosto de 2026 a unas 24.500 el 8
+de agosto de 2026, tras sumar el extractor, mp4meta y el clonador de v0.3b.
+Los créditos de desarrollo están en [PROYECTO.md](PROYECTO.md#créditos-de-desarrollo).
 
 ### Por qué el untrunc original se quedaba corto (verificado en el código)
 

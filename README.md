@@ -122,20 +122,17 @@ to their own material.
 
 ## How it was made
 
-The code arrived in three layers, measured on the whole repository (about 24,500 lines,
-8 Aug 2026):
+**Juan Cisneros** leads the project and checks repairs on real footage in VLC.
+He developed the fork's core recovery features with **ChatGPT (OpenAI)**, including
+Sony RSV re-synchronization. That work recovered 29 min 38 s of 4K footage from a
+21.7 GB RSV file. **Claude Code (Anthropic)** helped develop many additional features,
+run the test harnesses, and document the results.
 
-| Layer | Share | What it added |
-| --- | --- | --- |
-| untrunc (Federico Ponchio, anthwlock) | ~38 % | The original MP4 repair engine and the first Sony RSV support for truncated files. |
-| Juan Cisneros + ChatGPT (Mar–Jul 2026) | ~4 % | Re-synchronization for RSV: a 21.7 GB file rebuilt to 29 min 38 s of 4K. |
-| Juan Cisneros + Claude Code (Jul–Aug 2026) | ~58 % | Damage tolerance, decoder validation, timeline freezing, audio rescue, carving, MPEG-TS and generic MP4, camera profiles, self-verification, disk-rescue tools and the Qt GUI. |
+The fork builds on Federico Ponchio's original **untrunc** MP4 repair engine and
+the Sony RSV support for truncated files in [anthwlock's fork](https://github.com/anthwlock/untrunc).
 
-Juan directs the project and is the final judge: every repair is checked by his eye and
-ear in VLC, because the assistant cannot see pixels or hear audio. Claude Code writes the
-code with him, runs the harnesses and records what it learns. [`BITACORA.md`](BITACORA.md)
-keeps more than 150 numbered "traps" — non-obvious failures found the hard way, most of
-them false data that reads back without raising an error.
+[`BITACORA.md`](BITACORA.md) keeps more than 150 numbered "traps" — non-obvious failures
+found the hard way, most of them false data that reads back without raising an error.
 
 ## License
 

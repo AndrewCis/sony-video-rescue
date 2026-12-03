@@ -39,8 +39,9 @@ El código llega hasta aquí en **tres fases**, medidas sobre `src/rsv.cpp`:
 3. **Este proyecto** (jul–ago 2026) — **+1.744**. Tolerancia al contenido *dañado*: POC,
    validación por decodificador, freeze de la línea de tiempo, rescate de audio, carving.
 
-En el repositorio completo (~24.500 líneas, medido 2026-08-08): untrunc **~38 %**, Juan+ChatGPT **~4 %**,
-este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos de v0.3b: extractor, mp4meta y clonador). Detalle y fuentes en `BITACORA.md` §1.
+La medición del 8 de agosto de 2026 contó unas 24.500 líneas en el repositorio.
+Desde la medición anterior se habían incorporado el extractor, mp4meta y el clonador.
+Detalle y fuentes en `BITACORA.md` §1.
 
 **Diferenciadores frente a lo que existe:**
 - untrunc clásico: solo truncamiento; corrupción a mitad de archivo lo rompe.
@@ -48,6 +49,13 @@ este proyecto **~58 %** (el salto desde la medición del 08-02 son los módulos 
 - FFmpeg: decodifica tolerando errores, pero no reconstruye índices ni entiende la cámara.
 - **Nadie** hace bien: fragmentos carveados + regiones sobrescritas + línea de
   tiempo preservada + informe honesto del daño. Ese es el hueco que llenamos.
+
+### Créditos de desarrollo
+
+**Juan Cisneros** dirige Sony Video Rescue y desarrolló las funciones principales
+de rescate con **ChatGPT (OpenAI)**, incluido el reenganche de Sony RSV.
+**Claude Code (Anthropic)** ayudó a desarrollar muchas funciones adicionales,
+ejecutar las pruebas y documentar los resultados.
 
 ---
 
